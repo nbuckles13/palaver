@@ -310,7 +310,11 @@ pub fn map_disc(places: &[(f32, f32)], width: f32, height: f32) -> f32 {
     if across > 36.0 { across } else { 36.0 }
 }
 
-/// How `name`'s picture comes to this machine, for under the pointer: through `by`,
+/// What the map says where the way a picture comes is written, while nobody is
+/// pointed at.
+pub const ROUTE_HINT: &str = "Point at someone to see the way their picture comes to you.";
+
+/// How `name`'s picture comes to this machine, in words: through `by`,
 /// nearest `name` first; directly, if through nobody.
 #[must_use]
 pub fn route_said(name: &str, by: &[&str]) -> String {

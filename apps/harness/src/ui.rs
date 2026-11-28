@@ -859,7 +859,10 @@ impl Window {
                 .pictures
                 .iter()
                 .any(|pictured| pictured.id == person.id);
-            let wall = wall.as_deref().filter(|_| pictured);
+            // Whoever has the floor keeps their place on the ring, without their
+            // picture: it is in the middle, and one of anyone is enough.
+            let here = pictured && !on_floor.contains(&person.id);
+            let wall = wall.as_deref().filter(|_| here);
             self.person_disc(&mut placed, person, wall, at, disc);
         }
     }
@@ -949,25 +952,23 @@ impl Window {
             )
         };
         // Whoever is pointed at: the way sound, and so their picture, takes from them,
-        // drawn on the map and said in words.
+        // drawn on the map and said in words under it.
         let mut route: Vec<(usize, usize)> = Vec::new();
+        let mut said = String::from(words::ROUTE_HINT);
         for (place, spot) in map.places.iter().enumerate() {
-            if place == me {
+            let within = Rect::from_center_size(centre(place), Vec2::splat(across));
+            if place == me || !ui.rect_contains_pointer(within) {
                 continue;
             }
-            let within = Rect::from_center_size(centre(place), Vec2::splat(across));
-            let pointed = ui.interact(within, ui.scope_id().with(("map", place)), Sense::hover());
-            if pointed.hovered() {
-                route = words::map_route(map.places.len(), &map.links, me, place);
-                // Whoever it passes through: every stop but this machine.
-                let by: Vec<&str> = route
-                    .iter()
-                    .filter(|(_, nearer)| *nearer != me)
-                    .filter_map(|(_, nearer)| map.places.get(*nearer))
-                    .map(|spot| spot.name.as_str())
-                    .collect();
-                pointed.on_hover_text(words::route_said(&spot.name, &by));
-            }
+            route = words::map_route(map.places.len(), &map.links, me, place);
+            // Whoever it passes through: every stop but this machine.
+            let by: Vec<&str> = route
+                .iter()
+                .filter(|(_, nearer)| *nearer != me)
+                .filter_map(|(_, nearer)| map.places.get(*nearer))
+                .map(|spot| spot.name.as_str())
+                .collect();
+            said = words::route_said(&spot.name, &by);
         }
         for (one, other, sound) in &map.links {
             let on_route = route.contains(&(*one, *other)) || route.contains(&(*other, *one));
@@ -997,6 +998,12 @@ impl Window {
         self.tiles.retain(|id, _| everyone.contains(id));
         // The plan's roster and the people listed are the same, in the same order.
         let mut board = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let foot = Rect::from_min_max(
+            Pos2::new(area.left(), area.bottom() - 16.0),
+            area.right_bottom(),
+        );
+        let said = RichText::new(said).small().color(ember::QUIET);
+        board.put(foot, egui::Label::new(said).halign(egui::Align::LEFT));
         for (place, person) in view.people.iter().enumerate().take(map.places.len()) {
             let pictured = view
                 .pictures
