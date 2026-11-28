@@ -357,11 +357,11 @@ fn the_grid_has_a_tile_for_everyone_else_a_page_at_a_time() {
     desk.click("Auto");
     assert!(desk.shows("Bo") && desk.shows("Eve") && !desk.shows("Page 1 of 2"));
 
-    // Round the ring there are no pages, and nobody who has not spoken is watched.
+    // Round the ring there are no pages, and everyone is watched, for their disc.
     desk.click("Fewer");
     desk.click("Circle");
     assert!(!desk.shows("Tiles to a page"));
-    assert!((2..=5).all(|seed| !wall.shows(&id(seed))));
+    assert!((2..=5).all(|seed| wall.shows(&id(seed))));
     desk.click("Grid");
     assert!(desk.shows("Tiles to a page"));
 }
@@ -429,7 +429,7 @@ fn details_of_two_voices_and_a_link() -> Details {
 }
 
 #[test]
-fn the_circle_pictures_whoever_has_spoken_lately_and_nobody_else() {
+fn the_circle_has_everyone_on_the_ring_and_whoever_spoke_lately_in_the_middle() {
     let mut desk = Desk::named("Ana");
     let wall = Arc::new(Wall::default());
     desk.harness.state_mut().watch_wall(Arc::clone(&wall));
@@ -445,21 +445,44 @@ fn the_circle_pictures_whoever_has_spoken_lately_and_nobody_else() {
         view.pictures = vec![bo.clone(), cy.clone()];
     });
     desk.click("Circle");
-    // Both have pictures and neither has spoken: nobody has the floor, nothing is watched.
-    assert!(!wall.shows(&bo.id) && !wall.shows(&cy.id));
-    assert!(!desk.shows("Bo's picture") && !desk.shows("Cy's picture"));
-
-    // Cy speaks, and has the floor: Cy's picture is watched and shown, and not Bo's.
-    desk.show(|view| view.people[2].speaking = true);
-    assert!(wall.shows(&cy.id) && !wall.shows(&bo.id));
-    wall.of(&cy.id)
-        .slot
-        .put(Pattern::new(size, 3).next_picture());
+    let shown = |desk: &Desk, label: &str| desk.harness.query_all_by_label(label).count();
+    // Both are watched, for their discs on the ring; neither has a picture yet.
+    assert!(wall.shows(&bo.id) && wall.shows(&cy.id));
+    assert_eq!(
+        (shown(&desk, "Bo's picture"), shown(&desk, "Cy's picture")),
+        (0, 0)
+    );
+    for seated in [&bo, &cy] {
+        let picture = Pattern::new(size, 2).next_picture();
+        wall.of(&seated.id).slot.put(picture);
+    }
     desk.show(|_| {});
-    assert!(desk.shows("Cy's picture") && !desk.shows("Bo's picture"));
+    // Each is pictured once, on the ring: nobody has spoken, so nobody has the floor.
+    assert_eq!(
+        (shown(&desk, "Bo's picture"), shown(&desk, "Cy's picture")),
+        (1, 1)
+    );
+    assert_eq!(wall.tall_of(&bo.id), wall.tall_of(&cy.id));
+
+    // Cy speaks, and has the floor as well: pictured twice, and watched larger.
+    desk.show(|view| view.people[2].speaking = true);
+    desk.show(|_| {});
+    assert_eq!(
+        (shown(&desk, "Bo's picture"), shown(&desk, "Cy's picture")),
+        (1, 2)
+    );
+    assert!(wall.tall_of(&cy.id) > wall.tall_of(&bo.id));
     // Having stopped, Cy keeps the floor a while.
     desk.show(|view| view.people[2].speaking = false);
-    assert!(desk.shows("Cy's picture"));
+    assert_eq!(shown(&desk, "Cy's picture"), 2);
+    // What stands under the ring stays under it.
+    let lowest = desk
+        .harness
+        .query_all_by_label("Cy's picture")
+        .map(|picture| picture.rect().bottom())
+        .fold(0.0, f32::max);
+    let mute = desk.harness.get_by_label("Mute").rect().top();
+    assert!(mute > lowest, "Mute at {mute}, a picture down to {lowest}");
 }
 
 #[test]
@@ -492,6 +515,22 @@ fn the_map_puts_everyone_where_they_sit_and_watches_them_all() {
     assert!(top("Cy") < top("Bo"), "Cy {} Bo {}", top("Cy"), top("Bo"));
     assert!(wall.shows(&id(2)) && wall.shows(&id(3)));
     assert!(!desk.shows("Tiles to a page"));
+    // Pointing at Cy says the way Cy's picture comes: through Bo.
+    let size = Size::new(64, 36).unwrap();
+    wall.of(&id(3))
+        .slot
+        .put(Pattern::new(size, 3).next_picture());
+    desk.show(|view| {
+        view.pictures = vec![Pictured {
+            id: id(3),
+            name: String::from("Cy"),
+        }];
+    });
+    desk.harness.get_by_label("Cy's picture").hover();
+    for _ in 0..60 {
+        desk.harness.step();
+    }
+    assert!(desk.shows("Cy's picture comes to you through Bo."));
     // Before the plan is known there is nothing to place.
     desk.show(|view| view.details.map = Map::default());
     assert!(!desk.shows("Bo") && !desk.shows("Cy"));

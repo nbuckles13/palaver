@@ -280,18 +280,17 @@ pub fn shortened(text: &str, most: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// How large a tile of a map may be, across and down, for people at `places` in a
-/// room `width` by `height`.
+/// How far across a person's disc on a map may be, for people at `places` in a room
+/// `width` by `height`.
 ///
-/// As large as leaves each tile clear of its neighbours, beside it in the fullest row
-/// and above and below it with its name; in the shape of a screen, and no more than
-/// 200 across.
+/// As large as leaves each clear of its neighbours, beside it in the fullest row and
+/// above and below it with its name; no more than 140, and no less than 36.
 #[must_use]
 #[expect(
     clippy::cast_precision_loss,
     reason = "counts of people in a meeting, as sizes on the screen"
 )]
-pub fn map_tile(places: &[(f32, f32)], width: f32, height: f32) -> (f32, f32) {
+pub fn map_disc(places: &[(f32, f32)], width: f32, height: f32) -> f32 {
     // How many share the fullest row, and how many rows there are.
     let alike = |one: f32, other: f32| (one - other).abs() < 1e-4;
     let mut rows: Vec<(f32, usize)> = Vec::new();
@@ -303,14 +302,26 @@ pub fn map_tile(places: &[(f32, f32)], width: f32, height: f32) -> (f32, f32) {
     }
     let fullest = rows.iter().map(|(_, count)| *count).max().unwrap_or(1) as f32;
     let rows = rows.len().max(1) as f32;
-    // Those of a row stand a share of the room apart, less a tile's own width: the
+    // Those of a row stand a share of the room apart, less a disc's own width: the
     // row is one more share wide than it has people. The rows fill the height.
     let wide = (width - GRID_GAP * (fullest + 1.0)) / (fullest + 2.0);
     let tall = (height - (GRID_NAME + GRID_GAP) * (rows - 1.0) - GRID_NAME) / rows;
-    let tall = tall.min(wide * 9.0 / 16.0).min(112.5);
-    // Never so small that nothing can be made out.
-    let tall = if tall > 27.0 { tall } else { 27.0 };
-    (tall * 16.0 / 9.0, tall)
+    let across = wide.min(tall).min(140.0);
+    if across > 36.0 { across } else { 36.0 }
+}
+
+/// How `name`'s picture comes to this machine, for under the pointer: through `by`,
+/// nearest `name` first; directly, if through nobody.
+#[must_use]
+pub fn route_said(name: &str, by: &[&str]) -> String {
+    match by {
+        [] => format!("{name}'s picture comes to you directly."),
+        [one] => format!("{name}'s picture comes to you through {one}."),
+        [first @ .., last] => format!(
+            "{name}'s picture comes to you through {} and {last}.",
+            first.join(", ")
+        ),
+    }
 }
 
 /// The links sound takes from `from` to `me` on a map, as pairs of people by number,
@@ -1047,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn a_maps_tiles_are_smaller_the_more_rows_and_the_fuller_they_are() {
+    fn a_maps_discs_are_smaller_the_more_rows_and_the_fuller_they_are() {
         let few = map_places(3, &[(0, 1, true), (0, 2, true)], 0);
         let many = map_places(
             7,
@@ -1061,16 +1072,27 @@ mod tests {
             ],
             0,
         );
-        let (wide_few, high_few) = map_tile(&few, 840.0, 400.0);
-        let (wide_many, high_many) = map_tile(&many, 840.0, 400.0);
-        assert!(wide_few <= 200.0 && high_few <= 112.5);
-        assert!(wide_many < wide_few && high_many < high_few);
+        let (small, large) = (map_disc(&many, 840.0, 400.0), map_disc(&few, 840.0, 400.0));
+        assert!(large <= 140.0 && small < large);
         // Three rows with their names fit the height, and four in a row the width.
-        assert!(3.0 * (high_many + GRID_NAME) <= 400.0);
-        assert!(4.0 * wide_many + 5.0 * GRID_GAP <= 840.0);
-        // The shape of a screen, and something even for nobody.
-        assert!((wide_many * 9.0 / 16.0 - high_many).abs() < 0.01);
-        assert!(map_tile(&[], 840.0, 400.0).0 > 0.0);
+        assert!(3.0 * (small + GRID_NAME) <= 400.0);
+        assert!(4.0 * small + 5.0 * GRID_GAP <= 840.0);
+        // Never too small to make out, even with no room at all; nor for nobody.
+        assert!((map_disc(&many, 100.0, 60.0) - 36.0).abs() < 0.01);
+        assert!(map_disc(&[], 840.0, 400.0) > 36.0);
+    }
+
+    #[test]
+    fn the_way_a_picture_comes_is_said_in_words() {
+        assert_eq!(route_said("Cy", &[]), "Cy's picture comes to you directly.");
+        assert_eq!(
+            route_said("Cy", &["Bo"]),
+            "Cy's picture comes to you through Bo."
+        );
+        assert_eq!(
+            route_said("Cy", &["Dee", "Eve", "Bo"]),
+            "Cy's picture comes to you through Dee, Eve and Bo."
+        );
     }
 
     #[test]
