@@ -70,6 +70,8 @@ pub struct LocalView {
     pub addresses: Vec<Redacted<SocketAddr>>,
     /// Every media track this node can send, whether or not it is sending it now.
     pub tracks: Vec<MediaTrack>,
+    /// The video tracks this node is watching for itself, by alias.
+    pub watching: Vec<u64>,
 }
 
 /// Something for the caller to do.
@@ -333,6 +335,23 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             }
             Err(e) => ReportVerdict::Invalid(e),
         }
+    }
+
+    /// How many nodes watch each video track, by alias: this node, and every other by
+    /// its latest report. A track nobody watches is not listed.
+    #[must_use]
+    pub fn watchers(&self) -> BTreeMap<u64, u32> {
+        let mut count: BTreeMap<u64, u32> = BTreeMap::new();
+        let others = self
+            .reports
+            .iter()
+            .filter(|(id, _)| **id != self.me)
+            .flat_map(|(_, heard)| &heard.report.watching);
+        for alias in self.view.watching.iter().chain(others) {
+            let watchers = count.entry(*alias).or_default();
+            *watchers = watchers.saturating_add(1);
+        }
+        count
     }
 
     /// The reports that are still believed at `now`.
@@ -612,6 +631,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             unreachable: self.view.unreachable.clone(),
             addresses: self.view.addresses.clone(),
             tracks: self.view.tracks.clone(),
+            watching: self.view.watching.clone(),
         };
         let object = report.seal(&self.config.meeting, &self.signer);
         self.next_sequence = self.next_sequence.saturating_add(1);
@@ -1439,6 +1459,32 @@ mod tests {
         for output in drain(&mut n, at(0)) {
             assert!(matches!(output, Output::PublishReport { .. }));
         }
+    }
+
+    #[test]
+    fn who_watches_a_track_is_counted_from_everyones_reports_and_this_nodes_own() {
+        let [mut c, mut j] = two_with_tracks();
+        assert!(c.watchers().is_empty());
+        // 2 watches two tracks and says so; 1 watches one of them itself.
+        j.set_view(LocalView {
+            watching: vec![16_384, 16_385],
+            ..j.view().clone()
+        });
+        report(&mut j, &mut c, at(1000));
+        c.set_view(LocalView {
+            watching: vec![16_385],
+            ..c.view().clone()
+        });
+        let count: Vec<(u64, u32)> = c.watchers().into_iter().collect();
+        assert_eq!(count, [(16_384, 1), (16_385, 2)]);
+        // 2 looks away from one: its next report says so, and the count follows.
+        j.set_view(LocalView {
+            watching: vec![16_384],
+            ..j.view().clone()
+        });
+        report(&mut j, &mut c, at(2000));
+        let count: Vec<(u64, u32)> = c.watchers().into_iter().collect();
+        assert_eq!(count, [(16_384, 1), (16_385, 1)]);
     }
 
     #[test]

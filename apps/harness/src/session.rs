@@ -241,6 +241,7 @@ impl Gauges {
             .map(|track| Filmed {
                 name: String::from_utf8_lossy(&track.rendition).into_owned(),
                 size: track.shape.map(|shape| (shape.width, shape.height)),
+                watchers: track.watchers,
                 counted: coded
                     .iter()
                     .find(|(name, _)| *name == track.rendition)

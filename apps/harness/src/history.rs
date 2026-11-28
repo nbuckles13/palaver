@@ -92,6 +92,8 @@ pub struct Filmed {
     /// Across and down, if the plan says.
     pub size: Option<(u32, u32)>,
     pub counted: Counted,
+    /// How many in the meeting say they watch it.
+    pub watchers: u32,
 }
 
 /// Someone else's picture, as its decoding stands.
@@ -123,6 +125,8 @@ pub struct SentLine {
     pub name: String,
     pub size: Option<(u32, u32)>,
     pub flowed: Flowed,
+    /// How many in the meeting say they watch it.
+    pub watchers: u32,
     /// Thousands of bits a second.
     pub rate_past: Past,
 }
@@ -329,6 +333,7 @@ impl History {
             let (line, flowing) = self.sent.entry(now.name.clone()).or_default();
             line.name = now.name;
             line.size = now.size;
+            line.watchers = now.watchers;
             flowing.now = now.counted;
         }
         self.shown
@@ -536,6 +541,7 @@ mod tests {
                 name: String::from("360p"),
                 size: Some((640, 360)),
                 counted: sent,
+                watchers: 2,
             };
             let seen = Shown {
                 id: bo.clone(),
@@ -557,6 +563,7 @@ mod tests {
         );
         let (sent, shown) = (history.sent().remove(0), history.shown().remove(0));
         assert_eq!((sent.name.as_str(), sent.size), ("360p", Some((640, 360))));
+        assert_eq!(sent.watchers, 2);
         let flowed = |rate, pace, cost| Flowed {
             rate,
             pace,

@@ -1043,7 +1043,7 @@ impl<E: Endpoint> Run<E> {
                 microphones.sort();
                 microphones
             }),
-            videos: self.node.video_tracks().to_vec(),
+            videos: self.node.video_tracks(),
         };
         self.status.send_if_modified(|held| {
             if *held == status {

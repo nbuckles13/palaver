@@ -81,6 +81,9 @@ pub struct VideoTrack {
     pub shape: Option<Shape>,
     /// This node's own: made here, not watched.
     pub own: bool,
+    /// How many nodes watch it for themselves, by what each last reported (this node
+    /// among them, if it does). It follows the truth by a report's delay.
+    pub watchers: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,6 +139,8 @@ pub struct Node<S, V> {
     /// The same for video, and the tracks it was made from.
     video: VideoPlan<ParticipantId>,
     video_tracks: Vec<VideoTrack>,
+    /// The video tracks this node's own client watches, by alias.
+    watching: BTreeSet<u64>,
     counters: Counters,
     outputs: VecDeque<Output>,
 }
@@ -176,6 +181,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             audio: AudioPlan::default(),
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
+            watching: BTreeSet::new(),
             counters: Counters::default(),
             outputs: VecDeque::new(),
         };
@@ -397,22 +403,38 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             .local_audio(self.mic_alias?, group, level, payload, out, now)
     }
 
-    /// Every video track in the plan this node follows.
+    /// Every video track in the plan this node follows, each with how many nodes
+    /// watch it now.
     #[must_use]
-    pub fn video_tracks(&self) -> &[VideoTrack] {
-        &self.video_tracks
+    pub fn video_tracks(&self) -> Vec<VideoTrack> {
+        let watchers = self.control.watchers();
+        self.video_tracks
+            .iter()
+            .map(|track| VideoTrack {
+                watchers: watchers.get(&track.alias).copied().unwrap_or(0),
+                ..track.clone()
+            })
+            .collect()
     }
 
     /// Begin to watch the video track with `alias`. It stays wanted, through changes of
     /// plan, until [`Node::unwatch`]; its groups come as [`Output::Video`].
     pub fn watch(&mut self, alias: u64, now: Timestamp) {
         self.khef.watch(alias, now);
+        // The meeting is told, in this node's next report: who watches what is how
+        // anyone counts a track's watchers.
+        if self.watching.insert(alias) {
+            self.refresh_view();
+        }
         self.service(now);
     }
 
     /// Stop watching a video track.
     pub fn unwatch(&mut self, alias: u64, now: Timestamp) {
         self.khef.unwatch(alias, now);
+        if self.watching.remove(&alias) {
+            self.refresh_view();
+        }
         self.service(now);
     }
 
@@ -470,6 +492,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             unreachable: self.unreachable.iter().cloned().collect(),
             addresses: self.addresses.clone(),
             tracks: self.tracks.clone(),
+            watching: self.watching.iter().copied().collect(),
         };
         self.control.set_view(view);
     }
@@ -744,6 +767,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     rendition: assigned.track.rendition.clone(),
                     shape: assigned.track.shape,
                     own,
+                    watchers: 0,
                 });
                 // A track of someone the tree does not reach yet is listed, and has no way.
                 let from = if own {
