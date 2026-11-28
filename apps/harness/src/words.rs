@@ -234,24 +234,6 @@ pub const fn self_view(shown: bool) -> &'static str {
     }
 }
 
-/// How the others' pictures are laid out in `width`: how many to a row, and how wide
-/// and high each is. One is large, up to four are two to a row, more are three.
-#[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a count of at most three, as a size on the screen"
-)]
-pub fn tiles(count: usize, width: f32) -> (usize, f32, f32) {
-    let across: usize = match count {
-        0 | 1 => 1,
-        2..=4 => 2,
-        _ => 3,
-    };
-    let gaps = 10.0 * (across - 1) as f32;
-    let wide = ((width - gaps) / across as f32).clamp(80.0, 320.0);
-    (across, wide, wide * 9.0 / 16.0)
-}
-
 /// How `count` tiles are laid out in a room `width` by `height`: how many to a row,
 /// and how wide and high each is, with room under each for a name.
 ///
@@ -285,16 +267,6 @@ pub const GRID_NAME: f32 = 30.0;
 #[must_use]
 pub fn page_line(page: usize, pages: usize) -> String {
     format!("Page {} of {pages}", page.saturating_add(1))
-}
-
-/// How high `count` pictures stand, `across` to a row and each `tall` over its name.
-#[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a count of rows, as a size on the screen"
-)]
-pub fn tiles_tall(count: usize, across: usize, tall: f32) -> f32 {
-    count.div_ceil(across.max(1)) as f32 * (tall + 36.0)
 }
 
 /// `text` if it is at most `most` letters long, and otherwise its beginning with a
@@ -627,15 +599,18 @@ pub fn initials(name: &str) -> String {
 }
 
 /// Where the person in `place` of `people` sits on a circle of radius one about the
-/// origin, as across and down. The first sits at the top; the rest go round clockwise.
+/// origin, as across and down. Whoever is in place `me` sits at the bottom; the rest go
+/// round clockwise from there.
 #[must_use]
 #[expect(
     clippy::cast_precision_loss,
     reason = "a count of people, as an angle on the screen"
 )]
-pub fn seat(place: usize, people: usize) -> (f32, f32) {
+pub fn ring(place: usize, people: usize, me: usize) -> (f32, f32) {
+    let people = people.max(1);
+    let from_me = (place + people - me % people) % people;
     let angle =
-        std::f32::consts::TAU * place as f32 / people.max(1) as f32 - std::f32::consts::FRAC_PI_2;
+        std::f32::consts::TAU * from_me as f32 / people as f32 + std::f32::consts::FRAC_PI_2;
     (angle.cos(), angle.sin())
 }
 
@@ -859,22 +834,6 @@ mod tests {
     }
 
     #[test]
-    fn the_others_pictures_are_smaller_the_more_there_are() {
-        // One is as large as it may be; a narrow window makes it smaller.
-        assert_eq!(tiles(1, 464.0), (1, 320.0, 180.0));
-        assert_eq!(tiles(1, 160.0), (1, 160.0, 90.0));
-        // Two to a row up to four, then three.
-        assert_eq!(tiles(2, 330.0), (2, 160.0, 90.0));
-        assert_eq!(tiles(4, 330.0).0, 2);
-        assert_eq!(tiles(5, 500.0), (3, 160.0, 90.0));
-        // Nobody's is no division by nothing.
-        assert_eq!(tiles(0, 464.0).0, 1);
-        // Five at three to a row are two rows, each with its name under it.
-        assert!((tiles_tall(5, 3, 90.0) - 252.0).abs() < 0.001);
-        assert!(tiles_tall(0, 1, 180.0).abs() < 0.001);
-    }
-
-    #[test]
     fn a_long_name_is_cut_and_a_short_one_left() {
         assert_eq!(shortened("Bo", 16), "Bo");
         assert_eq!(shortened("exactly sixteen!", 16), "exactly sixteen!");
@@ -1013,16 +972,18 @@ mod tests {
     }
 
     #[test]
-    fn the_first_sits_at_the_top_and_the_rest_go_round_clockwise() {
-        let near =
-            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
-        // On a screen, down is the positive direction.
-        assert!(near(seat(0, 4), (0.0, -1.0)));
-        assert!(near(seat(1, 4), (1.0, 0.0)));
-        assert!(near(seat(2, 4), (0.0, 1.0)));
-        assert!(near(seat(3, 4), (-1.0, 0.0)));
-        assert!(near(seat(0, 1), (0.0, -1.0)));
-        // Nobody: no division by nothing.
-        assert!(near(seat(0, 0), (0.0, -1.0)));
+    fn i_sit_at_the_bottom_of_the_ring_and_the_rest_go_round() {
+        let near = |got: (f32, f32), want: (f32, f32)| {
+            (got.0 - want.0).abs() < 1e-5 && (got.1 - want.1).abs() < 1e-5
+        };
+        // Four people, of whom the second is me: at the bottom, with the third to the
+        // left, the fourth at the top and the first to the right.
+        assert!(near(ring(1, 4, 1), (0.0, 1.0)));
+        assert!(near(ring(2, 4, 1), (-1.0, 0.0)));
+        assert!(near(ring(3, 4, 1), (0.0, -1.0)));
+        assert!(near(ring(0, 4, 1), (1.0, 0.0)));
+        // Alone, and with nobody at all, the place is the bottom.
+        assert!(near(ring(0, 1, 0), (0.0, 1.0)));
+        assert!(near(ring(0, 0, 0), (0.0, 1.0)));
     }
 }

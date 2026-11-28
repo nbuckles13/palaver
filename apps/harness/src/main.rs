@@ -13,13 +13,14 @@
 //!                                           machine's own picture, in place of a camera;
 //!                                           --coded shows it also as it would be sent,
 //!                                           encoded at that rate and decoded again
-//! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab]]]]
+//! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout]]]]]
 //!                                           a picture of the window, taken by itself:
 //!                                           of the first screen, or with a name, of a
 //!                                           meeting started under it, or joined by
 //!                                           the ticket in the file; with a tab
 //!                                           (audio, video, network, system), that
-//!                                           tab of the details
+//!                                           tab of the details, and with a layout
+//!                                           (circle, grid), the people so laid out
 //! palaver-harness create [options]          start a meeting; prints a ticket to hand on
 //! palaver-harness join <ticket> [options]   join one
 //!
@@ -55,7 +56,7 @@
 
 use palaver_harness::details::Tab;
 use palaver_harness::live::{Live, Tuning};
-use palaver_harness::ui::{Setup, Shot};
+use palaver_harness::ui::{Layout, Setup, Shot};
 use palaver_media::Channels;
 use palaver_media::process::NoiseStrength;
 use palaver_net::quic::QuicOptions;
@@ -313,6 +314,7 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             path: args.next().ok_or("shot needs a file to write")?,
             name: args.next(),
             tab: Tab::default(),
+            layout: Layout::default(),
         });
         match args.next().as_deref() {
             Some("pattern") => setup.pattern = true,
@@ -325,6 +327,9 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
         setup.ticket_file = args.next().filter(|path| path != "-");
         if let (Some(shot), Some(name)) = (setup.shot.as_mut(), args.next()) {
             shot.tab = Tab::named(&name).ok_or_else(|| format!("no such tab: {name}"))?;
+        }
+        if let (Some(shot), Some(name)) = (setup.shot.as_mut(), args.next()) {
+            shot.layout = Layout::named(&name).ok_or_else(|| format!("no such layout: {name}"))?;
         }
         return Ok(setup);
     }

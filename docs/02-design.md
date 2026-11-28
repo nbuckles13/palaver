@@ -567,7 +567,11 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   grid (to begin with) has a tile for everyone else, as large as the window allows, one
   to five to a row: a picture, or initials on a disc for someone whose camera is off,
   with an edge round whoever is speaking. This machine's own picture is not a tile.
-  The circle has everyone round the fire and the pictures under it.
+  The circle has everyone as a disc on a ring, this machine's own at the bottom, and
+  in the middle the floor: the pictures of up to three who have spoken lately, by the
+  same rule as the grid's first page, each keeping a place for twenty seconds after
+  they were last heard. Only the floor's pictures are watched. With nobody on the
+  floor, the fire burns there.
 - **Pages of the grid**. How many tiles there are to a page is left to the window
   (everyone, up to 25) or set by hand; more people than that make more pages. The
   first page is for whoever spoke most recently, and places are kept: someone who has
