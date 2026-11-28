@@ -433,12 +433,14 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .clone()
         .filter(|name| links.iter().any(|link| link.name == *name))
         .or_else(|| links.first().map(|link| link.name.clone()));
-    let heads = ["Link to", "Round trip", "Lost", "Up", "Down", ""];
+    let heads = ["Link to", "Path", "Round trip", "Lost", "Up", "Down", ""];
     table(ui, "links", &heads, |ui| {
         for link in links {
             if name_cell(ui, &link.name, Some(&link.name) == picked.as_ref()) {
                 chosen.link = Some(link.name.clone());
             }
+            ui.label(number(words::path_name(link.path)))
+                .on_hover_text(words::path_said(link.path, &link.name));
             ui.label(number(words::millis(link.rtt)));
             ui.label(number(words::lost_share(link.sent, link.lost)));
             ui.label(number(link.up.to_string()));
@@ -450,7 +452,13 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         let down: u32 = links.iter().map(|link| link.down).sum();
         total_row(
             ui,
-            &[None, None, Some(up.to_string()), Some(down.to_string())],
+            &[
+                None,
+                None,
+                None,
+                Some(up.to_string()),
+                Some(down.to_string()),
+            ],
         );
     });
     ui.label(dim("Up and down are in kbit/s."));

@@ -87,6 +87,8 @@ pub struct VideoTrack {
 struct LinkInfo {
     rtt: Duration,
     observed: Option<SocketAddr>,
+    /// Whether this node is behind a router towards the peer, once that is known.
+    hidden: Option<bool>,
 }
 
 /// How long the khef keeps the latest object of a control track.
@@ -289,12 +291,30 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         }
         // It answered, whatever was thought before.
         self.unreachable.remove(&peer);
-        self.links.insert(peer.clone(), LinkInfo { rtt, observed });
+        let info = LinkInfo {
+            rtt,
+            observed,
+            hidden: None,
+        };
+        self.links.insert(peer.clone(), info);
         self.khef.link_up(peer, role, now);
         self.started = true;
         self.refresh_view();
         self.apply_plan(now);
         self.service(now);
+    }
+
+    /// Whether this node is behind a router towards `peer` is now known, or has changed:
+    /// the peer sees it at an address that is none of its own, or at one that is. Its
+    /// next report says so.
+    pub fn link_hidden(&mut self, peer: &ParticipantId, hidden: bool, now: Timestamp) {
+        if let Some(info) = self.links.get_mut(peer)
+            && info.hidden != Some(hidden)
+        {
+            info.hidden = Some(hidden);
+            self.refresh_view();
+            self.service(now);
+        }
     }
 
     /// What is known about the path to `peer` changed.
@@ -444,6 +464,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     peer: peer.clone(),
                     rtt: info.rtt,
                     observed: info.observed.map(Redacted::new),
+                    hidden: info.hidden,
                 })
                 .collect(),
             unreachable: self.unreachable.iter().cloned().collect(),

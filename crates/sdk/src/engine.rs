@@ -28,13 +28,14 @@ use bytes::Bytes;
 use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind};
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_net::identity::{Ed25519, Identity, participant_id};
+use palaver_net::reach::is_public;
 use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
 };
 use palaver_node::{Config as NodeConfig, Node, Output, VideoTrack};
 use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -131,6 +132,66 @@ pub struct LinkGauge {
     /// they are on the wire.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// How the peer is reached; `None` where the transport has no addresses.
+    pub reach: Option<Reach>,
+    /// Whether the address is an IPv6 one.
+    pub ipv6: bool,
+    /// Whether it was this end that opened the connection in use.
+    pub opened_here: bool,
+}
+
+/// Which end of a link can be reached from outside its own network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Open {
+    /// The peer: this end reaches it at its own address.
+    Theirs,
+    /// This end: the peer reaches it at its own address.
+    Ours,
+    Both,
+}
+
+/// How a link reaches its peer, as both of its ends would say it.
+///
+/// An end is behind a router that gives it another address (a NAT) when the address
+/// the other end sees it at is none of its own. Only the end itself can tell that, so
+/// each says it of itself in its report, and both work the rest out alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Neither end is behind a router, at an address of a private network: the two are
+    /// on the same one.
+    Local,
+    /// At a public address, or at the address of whichever end is not behind a router.
+    Public(Open),
+    /// Both ends are behind routers, and each reached out to the other to get through.
+    Routed,
+    /// Not known yet: each end's word on itself has still to arrive.
+    Pending,
+}
+
+impl Reach {
+    /// How a link reaches a peer seen at `remote`. `ours_hidden` and `theirs_hidden`
+    /// say whether each end is behind a router, once each has said.
+    #[must_use]
+    pub fn of(remote: SocketAddr, ours_hidden: Option<bool>, theirs_hidden: Option<bool>) -> Self {
+        // On this very machine there is no network between the two at all.
+        if remote.ip().is_loopback() {
+            return Self::Local;
+        }
+        match (ours_hidden, theirs_hidden) {
+            (Some(true), Some(true)) => Self::Routed,
+            (Some(true), Some(false)) => Self::Public(Open::Theirs),
+            (Some(false), Some(true)) => Self::Public(Open::Ours),
+            (Some(false), Some(false)) if is_public(remote.ip()) => Self::Public(Open::Both),
+            (Some(false), Some(false)) => Self::Local,
+            _ => Self::Pending,
+        }
+    }
+}
+
+/// Whether `ip` is an address of this machine: one a socket can be bound to. Nothing
+/// is sent to find out.
+fn is_own(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
 }
 
 /// The two ends of a connection the plan names.
@@ -563,6 +624,9 @@ struct Link<C> {
     connection: C,
     /// Tells this connection from an earlier one to the same peer.
     number: u64,
+    /// The address the peer last said it sees this node at, and whether that makes
+    /// this node behind a router towards it: the address is none of its own.
+    hidden: Option<(IpAddr, bool)>,
     /// Streams this end opened, by the session's number for them.
     ours: BTreeMap<u64, mpsc::UnboundedSender<Write>>,
     /// Two-way streams the peer opened, by the number the engine gave them.
@@ -670,6 +734,14 @@ impl<E: Endpoint> Run<E> {
                             lost: path.lost,
                             bytes_sent: path.bytes_sent,
                             bytes_received: path.bytes_received,
+                            reach: path.remote.map(|remote| {
+                                let ours = link.hidden.map(|(_, hidden)| hidden);
+                                let theirs =
+                                    link_from(&self.node, peer).and_then(|link| link.hidden);
+                                Reach::of(remote, ours, theirs)
+                            }),
+                            ipv6: path.remote.is_some_and(|remote| remote.is_ipv6()),
+                            opened_here: link.connection.side() == Side::Dialled,
                         }
                     })
                     .collect();
@@ -878,6 +950,7 @@ impl<E: Endpoint> Run<E> {
             Link {
                 connection,
                 number,
+                hidden: None,
                 ours: BTreeMap::new(),
                 theirs: BTreeMap::new(),
             },
@@ -928,6 +1001,7 @@ impl<E: Endpoint> Run<E> {
         }
         self.answer_dials();
         self.knock();
+        self.find_hidden();
         let status = Status {
             nobody_answers: self.nobody_answers,
             plan: self.node.plan().map(|plan| plan.stamp),
@@ -1013,6 +1087,31 @@ impl<E: Endpoint> Run<E> {
             return None;
         }
         Some(target)
+    }
+
+    /// See, for each link, whether what its peer now says it sees of this node makes
+    /// this node behind a router towards it, and say so in the next report.
+    fn find_hidden(&mut self) {
+        let mut found: Vec<(ParticipantId, bool)> = Vec::new();
+        for (peer, link) in &mut self.links {
+            let seen = link_from(&self.node, peer).and_then(|link| link.observed.as_ref());
+            let Some(seen) = seen.map(|address| address.reveal().ip()) else {
+                continue;
+            };
+            // This runs after every message: look only when the address is news.
+            if link.hidden.is_some_and(|(known, _)| known == seen) {
+                continue;
+            }
+            let hidden = !is_own(seen);
+            link.hidden = Some((seen, hidden));
+            found.push((peer.clone(), hidden));
+        }
+        if !found.is_empty() {
+            let now = self.now();
+            for (peer, hidden) in found {
+                self.node.link_hidden(&peer, hidden, now);
+            }
+        }
     }
 
     fn dial(&mut self, peer: ParticipantId) {
@@ -1443,5 +1542,52 @@ async fn next_read<R: RecvStream>(recv: &mut Option<R>) -> Result<Option<Bytes>,
     match recv {
         Some(recv) => recv.read().await,
         None => std::future::pending().await,
+    }
+}
+
+/// What `peer`'s report says of its link to this node, once it says anything.
+fn link_from<'a>(
+    node: &'a Node<Identity, Ed25519>,
+    peer: &ParticipantId,
+) -> Option<&'a palaver_proto::Link> {
+    let report = node.report_of(peer)?;
+    report.links.iter().find(|link| link.peer == *node.me())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_a_peer_is_reached_is_told_from_which_ends_are_behind_routers() {
+        let at = |text: &str| -> SocketAddr { text.parse().unwrap_or_else(|_| unreachable!()) };
+        let (public, private) = (at("203.0.114.9:4433"), at("192.168.1.20:4433"));
+        // Neither end hidden: by the kind of address.
+        assert_eq!(Reach::of(private, Some(false), Some(false)), Reach::Local);
+        assert_eq!(
+            Reach::of(public, Some(false), Some(false)),
+            Reach::Public(Open::Both)
+        );
+        // One end hidden: it reached the other at the other's own address.
+        assert_eq!(
+            Reach::of(public, Some(true), Some(false)),
+            Reach::Public(Open::Theirs)
+        );
+        assert_eq!(
+            Reach::of(public, Some(false), Some(true)),
+            Reach::Public(Open::Ours)
+        );
+        // Both hidden: each had to reach out, whatever the address looks like.
+        assert_eq!(Reach::of(public, Some(true), Some(true)), Reach::Routed);
+        assert_eq!(Reach::of(private, Some(true), Some(true)), Reach::Routed);
+        // Until each end has said of itself, it is not known.
+        assert_eq!(Reach::of(private, None, None), Reach::Pending);
+        assert_eq!(Reach::of(public, None, Some(true)), Reach::Pending);
+        assert_eq!(Reach::of(public, Some(false), None), Reach::Pending);
+        // The same machine is local, with nothing to wait for.
+        assert_eq!(Reach::of(at("127.0.0.1:4433"), None, None), Reach::Local);
+        // An address a socket can be bound to is this machine's own, and no other is.
+        assert!(is_own(at("127.0.0.1:0").ip()));
+        assert!(!is_own(at("203.0.113.9:0").ip()));
     }
 }

@@ -34,7 +34,7 @@
 //! ```text
 //! network behind a router
 //! ticket palaver:...
-//! second 1: roster 2, links 1, hears [2]
+//! second 1: roster 2, links 1, hears [2], reached ["public"]
 //! ```
 
 use palaver_bot::{Bot, BotError, FRAME, Script, entry_points};
@@ -44,6 +44,7 @@ use palaver_net::quic::{BindError, QuicOptions};
 use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_net::stun::{TransactionId, binding_response, is_stun};
 use palaver_proto::{Secret, Ticket};
+use palaver_sdk::{LinkGauge, Reach};
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -261,7 +262,8 @@ async fn networked(ticket: Option<Ticket>, options: Options) -> Result<(), BotEr
             );
         }
         if frame % 50 == 49 {
-            say_second(&bot, frame / 50 + 1, camera);
+            let links_now = bot.participant().control().links().await;
+            say_second(&bot, frame / 50 + 1, camera, &links_now);
         }
         frame = frame.saturating_add(1);
     }
@@ -270,7 +272,7 @@ async fn networked(ticket: Option<Ticket>, options: Options) -> Result<(), BotEr
 }
 
 /// What a bot on the network says each second.
-fn say_second(bot: &Bot, second: u64, camera: bool) {
+fn say_second(bot: &Bot, second: u64, camera: bool, links_now: &[LinkGauge]) {
     let (roster, links) = {
         let status = bot.participant().control().status();
         let status = status.borrow();
@@ -281,8 +283,20 @@ fn say_second(bot: &Bot, second: u64, camera: bool) {
     } else {
         String::new()
     };
+    // How each link reaches its peer: on the same network, at a public address, or
+    // with a router at each end.
+    let reached: Vec<&str> = links_now
+        .iter()
+        .map(|link| match link.reach {
+            Some(Reach::Local) => "local",
+            Some(Reach::Public(_)) => "public",
+            Some(Reach::Routed) => "routed",
+            Some(Reach::Pending) => "pending",
+            None => "unknown",
+        })
+        .collect();
     println!(
-        "second {second}: roster {roster}, links {links}, hears {:?}{filmed}",
+        "second {second}: roster {roster}, links {links}, hears {:?}, reached {reached:?}{filmed}",
         bot.hears_among(0..PITCHES)
     );
     if let Some(why) = bot.camera_trouble() {

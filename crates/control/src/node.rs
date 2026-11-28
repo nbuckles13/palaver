@@ -780,6 +780,7 @@ mod tests {
                 peer: id_of(2),
                 rtt: Duration::from_millis(3),
                 observed: None,
+                hidden: None,
             }],
             addresses: vec![Redacted::new("192.168.1.5:4433".parse().unwrap())],
             ..LocalView::default()
@@ -989,6 +990,7 @@ mod tests {
             peer: id_of(peer),
             rtt: Duration::from_millis(2),
             observed: None,
+            hidden: None,
         }
     }
 
