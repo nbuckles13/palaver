@@ -147,6 +147,30 @@ impl Tile {
         }
     }
 
+    /// Draw the middle of the picture as a disc of `radius` about `centre`, if there
+    /// is a picture yet. Returns whether there was.
+    fn draw_round(&mut self, ui: &mut Ui, name: &str, centre: Pos2, radius: f32) -> bool {
+        self.refresh(ui.ctx());
+        let (Some(texture), Some((width, height, _))) = (&self.texture, self.shown) else {
+            return false;
+        };
+        // The square in the middle of a picture wider than it is high.
+        let share = words::tile_width(height, width, 1.0).min(1.0);
+        let middle = Rect::from_min_max(
+            Pos2::new(0.5 - share / 2.0, 0.0),
+            Pos2::new(0.5 + share / 2.0, 1.0),
+        );
+        let within = Rect::from_center_size(centre, Vec2::splat(radius * 2.0));
+        ui.put(
+            within,
+            egui::Image::new((texture.id(), within.size()))
+                .uv(middle)
+                .corner_radius(CornerRadius::same(255))
+                .alt_text(name),
+        );
+        true
+    }
+
     /// Draw the picture `tall` high under the name `name`, if there is one yet.
     fn draw(&mut self, ui: &mut Ui, name: &str, tall: f32) {
         self.refresh(ui.ctx());
@@ -782,12 +806,17 @@ impl Window {
         let wide = ((area.width() * 0.5 - 2.0 * words::GRID_GAP) / 3.0).clamp(80.0, 320.0);
         let room = Vec2::new(wide, (wide * 9.0 / 16.0).min(area.height() * 0.3));
         let wall = self.wall.clone();
+        let disc = (area.height() * 0.07).clamp(20.0, 44.0);
+        let everyone: Vec<ParticipantId> = others.iter().map(|(id, _)| id.clone()).collect();
         if let Some(wall) = &wall {
-            // Only the floor's pictures are watched, each at the size of its place.
-            wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
-            wall.set_visible(Some(on_floor.clone()));
+            // Everyone is watched: small, for their disc on the ring, and those on
+            // the floor at the size of their place there.
+            let scale = ui.ctx().pixels_per_point();
+            wall.set_tall(words::pixels(disc * 2.0, scale));
+            wall.set_taller(&on_floor, words::pixels(room.y, scale));
+            wall.set_visible(Some(everyone.clone()));
         }
-        self.tiles.retain(|id, _| on_floor.contains(id));
+        self.tiles.retain(|id, _| everyone.contains(id));
         if on_floor.is_empty() {
             fire(ui, area.center(), view.sound.voices, view.people.len());
         }
@@ -814,7 +843,83 @@ impl Window {
                 room,
             );
         }
-        ring(ui, area, &view.people);
+        // Everyone on a ring that fills the room, this machine's own at the bottom.
+        let reach = Vec2::new(
+            area.width() / 2.0 - disc - 30.0,
+            area.height() / 2.0 - disc - 22.0,
+        );
+        let me = view.people.iter().position(|person| person.me).unwrap_or(0);
+        // Placed where each belongs, in a room of their own: what stands under the
+        // ring stays where it is.
+        let mut placed = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        for (place, person) in view.people.iter().enumerate() {
+            let (across, down) = words::ring(place, view.people.len(), me);
+            let at = area.center() + Vec2::new(reach.x * across, reach.y * down - 8.0);
+            let pictured = view
+                .pictures
+                .iter()
+                .any(|pictured| pictured.id == person.id);
+            let wall = wall.as_deref().filter(|_| pictured);
+            self.person_disc(&mut placed, person, wall, at, disc);
+        }
+    }
+
+    /// One person as a disc of `radius` about `centre`, over their name: the middle of
+    /// their picture from `wall`, or their initials if there is none to show; with an
+    /// edge that says whether they are speaking. This machine's own is "You".
+    fn person_disc(
+        &mut self,
+        ui: &mut Ui,
+        person: &Person,
+        wall: Option<&Wall>,
+        centre: Pos2,
+        radius: f32,
+    ) {
+        let pictured = wall.filter(|_| !person.me).is_some_and(|wall| {
+            let name = words::far_name(&person.name);
+            self.tile_of(wall, &person.id)
+                .draw_round(ui, &name, centre, radius)
+        });
+        let painter = ui.painter();
+        if !pictured {
+            painter.circle_filled(centre, radius, ember::PANEL);
+            let initials = if person.me {
+                String::from("You")
+            } else {
+                words::initials(&person.name)
+            };
+            let size = if person.me { 13.0 } else { radius * 0.7 };
+            painter.text(
+                centre,
+                Align2::CENTER_CENTER,
+                initials,
+                FontId::proportional(size),
+                ember::TEXT,
+            );
+        }
+        let edge = if person.speaking {
+            Stroke::new(3.0, ember::EMBER)
+        } else if person.me {
+            Stroke::new(2.0, ember::TEXT)
+        } else if person.linked {
+            Stroke::new(1.5, ember::QUIET)
+        } else {
+            Stroke::new(1.0, ember::LINE)
+        };
+        painter.circle_stroke(centre, radius, edge);
+        if !person.me {
+            let mut name = RichText::new(&person.name).small();
+            name = if person.speaking {
+                name.strong().color(ember::TEXT)
+            } else {
+                name.color(ember::QUIET)
+            };
+            let under = Rect::from_center_size(
+                centre + Vec2::new(0.0, radius + 12.0),
+                Vec2::new(radius * 2.0 + 60.0, 16.0),
+            );
+            ui.put(under, egui::Label::new(name));
+        }
     }
 
     /// Everyone where they sit in the network: this machine at the bottom, each of the
@@ -829,28 +934,44 @@ impl Window {
             return;
         };
         let places = words::map_places(map.places.len(), &map.links, me);
-        let (wide, high) = words::map_tile(&places, area.width(), area.height());
-        let room = Vec2::new(wide, high);
-        let inner = area.shrink2(Vec2::new(room.x / 2.0 + 8.0, room.y / 2.0 + 14.0));
+        let across = words::map_disc(&places, area.width(), area.height());
+        let radius = across / 2.0;
+        // Clear of the edges, and of the line over the room; names go under the discs.
+        let inner = Rect::from_min_max(
+            area.min + Vec2::new(radius + 30.0, radius + 8.0),
+            area.max - Vec2::new(radius + 30.0, radius + words::GRID_NAME),
+        );
         let centre = |place: usize| {
             let (x, y) = places.get(place).copied().unwrap_or((0.5, 0.5));
             Pos2::new(
                 inner.left() + x * inner.width(),
-                inner.top() + y * inner.height() - 8.0,
+                inner.top() + y * inner.height(),
             )
         };
-        let rect_of = |place: usize| Rect::from_center_size(centre(place), room);
-        // Whoever is pointed at: the way sound, and so their picture, takes from them.
-        let pointed = (0..map.places.len())
-            .find(|place| *place != me && ui.rect_contains_pointer(rect_of(*place)));
-        let route = pointed.map_or_else(Vec::new, |from| {
-            words::map_route(map.places.len(), &map.links, me, from)
-        });
-        let on_route = |one: usize, other: usize| {
-            route.contains(&(one, other)) || route.contains(&(other, one))
-        };
+        // Whoever is pointed at: the way sound, and so their picture, takes from them,
+        // drawn on the map and said in words.
+        let mut route: Vec<(usize, usize)> = Vec::new();
+        for (place, spot) in map.places.iter().enumerate() {
+            if place == me {
+                continue;
+            }
+            let within = Rect::from_center_size(centre(place), Vec2::splat(across));
+            let pointed = ui.interact(within, ui.scope_id().with(("map", place)), Sense::hover());
+            if pointed.hovered() {
+                route = words::map_route(map.places.len(), &map.links, me, place);
+                // Whoever it passes through: every stop but this machine.
+                let by: Vec<&str> = route
+                    .iter()
+                    .filter(|(_, nearer)| *nearer != me)
+                    .filter_map(|(_, nearer)| map.places.get(*nearer))
+                    .map(|spot| spot.name.as_str())
+                    .collect();
+                pointed.on_hover_text(words::route_said(&spot.name, &by));
+            }
+        }
         for (one, other, sound) in &map.links {
-            let stroke = if on_route(*one, *other) {
+            let on_route = route.contains(&(*one, *other)) || route.contains(&(*other, *one));
+            let stroke = if on_route {
                 Stroke::new(4.0, ember::EMBER)
             } else if *sound {
                 Stroke::new(1.5, ember::QUIET)
@@ -868,44 +989,25 @@ impl Window {
             .map(|person| person.id.clone())
             .collect();
         if let Some(wall) = &wall {
-            // Everyone is on the screen, each at the size of a tile.
-            wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
+            // Everyone is on the screen, each at the size of a disc.
+            wall.set_tall(words::pixels(across, ui.ctx().pixels_per_point()));
+            wall.set_taller(&[], 0);
             wall.set_visible(Some(everyone.clone()));
         }
         self.tiles.retain(|id, _| everyone.contains(id));
         // The plan's roster and the people listed are the same, in the same order.
+        let mut board = ui.new_child(egui::UiBuilder::new().max_rect(area));
         for (place, person) in view.people.iter().enumerate().take(map.places.len()) {
-            let within = rect_of(place).expand2(Vec2::new(0.0, words::GRID_NAME / 2.0));
-            if person.me {
-                let edge = Stroke::new(2.0, ember::TEXT);
-                let disc = room.y.min(room.x) * 0.3;
-                ui.painter()
-                    .circle(centre(place), disc, ember::GROUND, edge);
-                ui.painter().text(
-                    centre(place),
-                    Align2::CENTER_CENTER,
-                    "You",
-                    FontId::proportional(13.0),
-                    ember::TEXT,
-                );
-                continue;
-            }
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(within));
             let pictured = view
                 .pictures
                 .iter()
                 .any(|pictured| pictured.id == person.id);
-            self.person_tile(
-                &mut child,
-                person,
-                wall.as_deref().filter(|_| pictured),
-                room,
-            );
-            let conducts = map.places.get(place).is_some_and(|place| place.conducts);
-            if conducts {
+            let wall = wall.as_deref().filter(|_| pictured);
+            self.person_disc(&mut board, person, wall, centre(place), radius);
+            if map.places.get(place).is_some_and(|spot| spot.conducts) {
                 ui.painter().text(
-                    rect_of(place).left_top() + Vec2::new(6.0, 4.0),
-                    Align2::LEFT_TOP,
+                    centre(place) - Vec2::new(0.0, radius + 2.0),
+                    Align2::CENTER_BOTTOM,
                     "Conductor",
                     FontId::proportional(10.0),
                     ember::EMBER,
@@ -1037,6 +1139,7 @@ impl Window {
         if let Some(wall) = &wall {
             // Only who is on this page is watched, each at the size of a tile.
             wall.set_tall(words::pixels(high, ui.ctx().pixels_per_point()));
+            wall.set_taller(&[], 0);
             wall.set_visible(Some(shown.clone()));
         }
         self.tiles.retain(|id, _| shown.contains(id));
@@ -1129,52 +1232,6 @@ fn fire(ui: &Ui, centre: Pos2, voices: usize, people: usize) {
         FontId::proportional(14.0),
         ember::QUIET,
     );
-}
-
-/// Everyone on a ring that fills `area`, each a disc with their initials over their
-/// name: this machine's own at the bottom, an ember edge round whoever is speaking.
-fn ring(ui: &Ui, area: Rect, people: &[Person]) {
-    let painter = ui.painter();
-    let disc = (area.height() * 0.06).clamp(16.0, 30.0);
-    // Room is left for the discs and the names under them.
-    let reach = Vec2::new(
-        area.width() / 2.0 - disc - 30.0,
-        area.height() / 2.0 - disc - 22.0,
-    );
-    let me = people.iter().position(|person| person.me).unwrap_or(0);
-    for (place, person) in people.iter().enumerate() {
-        let (across, down) = words::ring(place, people.len(), me);
-        let at = area.center() + Vec2::new(reach.x * across, reach.y * down - 8.0);
-        let edge = if person.speaking {
-            Stroke::new(3.0, ember::EMBER)
-        } else if person.me {
-            Stroke::new(2.0, ember::TEXT)
-        } else if person.linked {
-            Stroke::new(1.5, ember::QUIET)
-        } else {
-            Stroke::new(1.0, ember::LINE)
-        };
-        painter.circle(at, disc, ember::PANEL, edge);
-        painter.text(
-            at,
-            Align2::CENTER_CENTER,
-            words::initials(&person.name),
-            FontId::proportional(disc * 0.7),
-            ember::TEXT,
-        );
-        let label = if person.me {
-            "You"
-        } else {
-            person.name.as_str()
-        };
-        painter.text(
-            at + Vec2::new(0.0, disc + 12.0),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.0),
-            ember::QUIET,
-        );
-    }
 }
 
 impl Window {

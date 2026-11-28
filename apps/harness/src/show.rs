@@ -162,6 +162,9 @@ pub struct Seat {
     size: AtomicU64,
     /// How many key frames have been asked for.
     keys: AtomicU64,
+    /// How high this picture is drawn, in pixels of the screen, where it is not as
+    /// high as the rest: nought for as the rest.
+    tall: AtomicU32,
 }
 
 impl Seat {
@@ -219,6 +222,26 @@ impl Wall {
 
     pub fn set_tall(&self, tall: u32) {
         self.tall.store(tall, Ordering::Relaxed);
+    }
+
+    /// The pictures of `who` are drawn `tall` pixels high, and everyone else's as
+    /// [`set_tall`](Self::set_tall) says.
+    pub fn set_taller(&self, who: &[ParticipantId], tall: u32) {
+        if let Ok(seats) = self.seats.lock() {
+            for (id, seat) in seats.iter() {
+                let own = if who.contains(id) { tall } else { 0 };
+                seat.tall.store(own, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// How high `who`'s picture is drawn, in pixels of the screen.
+    #[must_use]
+    pub fn tall_of(&self, who: &ParticipantId) -> u32 {
+        let own = self
+            .get(who)
+            .map_or(0, |seat| seat.tall.load(Ordering::Relaxed));
+        if own > 0 { own } else { self.tall() }
     }
 
     /// Whose pictures are on the screen: nobody else's need be watched. `None` for
@@ -417,8 +440,8 @@ impl Projector {
                 }
             }
         }
-        let tall = self.screen.wall.tall();
         for (who, sizes) in &others {
+            let tall = self.screen.wall.tall_of(who);
             let Some(choice) = pick(sizes, tall).map(|track| track.alias) else {
                 continue;
             };
