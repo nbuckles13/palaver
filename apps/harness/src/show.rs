@@ -321,18 +321,32 @@ pub fn others(tracks: &[VideoTrack]) -> Vec<(&ParticipantId, Vec<&VideoTrack>)> 
 
 /// Which of the sizes someone offers to watch for a picture drawn `tall` pixels high.
 ///
-/// The smallest that is at least as high; the largest there is, if none is. A track
-/// that does not say what it is is taken only when none does.
+/// The smallest that need not be stretched by more than a quarter to fill it; the
+/// largest there is, if none is that large. (A picture a pixel higher than a size is
+/// not worth the next size up, which costs three times as much to send.) A track that
+/// does not say what it is is taken only when none does.
 #[must_use]
 pub fn pick<'a>(sizes: &[&'a VideoTrack], tall: u32) -> Option<&'a VideoTrack> {
     let high = |track: &VideoTrack| track.shape.map(|shape| shape.height);
+    let covers = |track: &VideoTrack| {
+        high(track).is_some_and(|high| {
+            let stretched = u64::from(high).saturating_mul(u64::from(100 + STRETCH)) / 100;
+            stretched >= u64::from(tall)
+        })
+    };
     let said = || sizes.iter().copied().filter(|track| track.shape.is_some());
     said()
-        .filter(|track| high(track) >= Some(tall))
+        .filter(|track| covers(track))
         .min_by_key(|track| high(track))
         .or_else(|| said().max_by_key(|track| high(track)))
         .or_else(|| sizes.first().copied())
 }
+
+/// How far a size may be stretched before the next size up is asked for, in percent.
+///
+/// A share of its height and not a count of pixels: a few pixels are much to a small
+/// size and nothing to a large one.
+pub const STRETCH: u32 = 25;
 
 /// How long another size must have been the one to watch before it is changed to:
 /// a window being dragged larger passes through many sizes.
@@ -603,6 +617,7 @@ mod tests {
                 bitrate: 100_000,
             }),
             own,
+            watchers: 0,
         }
     }
 
@@ -617,8 +632,11 @@ mod tests {
         let picked = |tall| pick(&sizes, tall).map(|track| track.alias);
         assert_eq!(picked(0), Some(2));
         assert_eq!(picked(180), Some(2));
-        assert_eq!(picked(181), Some(3));
-        assert_eq!(picked(400), Some(1));
+        // A little larger than a size is still that size, stretched: up to a quarter.
+        assert_eq!(picked(225), Some(2));
+        assert_eq!(picked(226), Some(3));
+        assert_eq!(picked(450), Some(3));
+        assert_eq!(picked(451), Some(1));
         // Drawn larger than anything on offer: the largest there is.
         assert_eq!(picked(2000), Some(1));
         // A track that does not say what it is is taken only when none does.

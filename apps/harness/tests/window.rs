@@ -297,7 +297,8 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     desk.click("Video");
     for cell in [
         "640 × 360",
-        "nobody watching",
+        "not being made",
+        "Watched by",
         "150",
         "148",
         "298",

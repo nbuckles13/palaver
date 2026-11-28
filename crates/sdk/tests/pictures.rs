@@ -106,6 +106,9 @@ async fn a_camera_is_coded_only_while_watched_and_shown_at_the_other_end() {
     }
     assert!(shown.len() >= 10, "only {} pictures shown", shown.len());
     assert!(shown.iter().all(|picture| picture.size() == size));
+    // Everyone can count who watches: Bo says so in its report.
+    let watchers = |seat: &Seat| seat.pictures.tracks().remove(0).watchers;
+    assert_eq!((watchers(&ana), watchers(&bo)), (1, 1));
 
     // Bo looks away: Ana is told, and makes nothing more.
     bo.pictures.unwatch(track.alias);
@@ -115,6 +118,7 @@ async fn a_camera_is_coded_only_while_watched_and_shown_at_the_other_end() {
     }
     assert!(!ana.pictures.wanted());
     assert!(!ana.pictures.film(b"low", &pattern.next_picture()).unwrap());
+    assert_eq!((watchers(&ana), watchers(&bo)), (0, 0));
 }
 
 #[tokio::test(start_paused = true)]

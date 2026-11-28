@@ -328,6 +328,10 @@ tree's path to its publisher. That needs nothing new in the plan, and it is wron
 anything but small meetings: it puts every picture on the links that carry every
 voice.
 
+What it will have to go on: every node says in its report which video tracks it is
+watching (added 2026-11-28, to count a track's watchers), so the conductor knows who
+wants what from whom.
+
 Wanted (2026-11-23): video routed in step with audio and apart from it. Audio gets the
 best path, for delay and for room; video is fitted in around it, to spread the load
 between machines and to use each path for what it can carry. The conductor already
@@ -411,8 +415,8 @@ the session and only read by the window.
   how long it ran dry or fell behind), and a row for each voice: delay from arriving to
   being heard, its buffer, frames lost, late and rebuilt. A voice that stops stays
   listed, with a gap in its line, until it has been silent two minutes.
-- Video: a row for each size this machine offers (rate, pictures a second, time to
-  encode, or that nobody watches it), and a row for each picture shown (its size, rate,
+- Video: a row for each size this machine offers (how many watch it, rate, pictures a
+  second, time to encode, or that it is not being made), and a row for each picture shown (its size, rate,
   pictures a second, time to decode, key frames asked for).
 - Network: who conducts and how many links the plan has; the meeting's wiring as a
   small map, this machine at the bottom; a row for each of this machine's links (how
@@ -438,12 +442,13 @@ To do:
 
 - A Lab tab: the numbers that are fixed in the code today, each to be changed while
   the meeting runs (noise removal, the jitter buffer's floor and margin, the speaker's
-  lead, voices heard at once, the wait before changing a picture's size, the sizes on
+  lead, voices heard at once, the wait before changing a picture's size, how far a
+  size may be stretched before the next is asked for (a percentage), the sizes on
   offer and their rates, key frames). Keeping what was chosen from one run to the next
   comes after.
 - An Events tab: the plan's changes, links made and lost, sizes changed.
 - More to draw as it comes: what the microphone sends, each hop of a voice that came
-  by more than one, how many watch each size (a sender knows only whether anyone does).
+  by more than one.
 - How long from a frame's arrival to its being on the screen (the like of a voice's
   "heard after arriving"), with frames lost, late or let go.
 - Who would conduct next is not reported yet (see "Who conducts next").

@@ -320,7 +320,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
     } else {
-        let heads = ["Size", "kbit/s", "a second", "Encode", ""];
+        let heads = ["Size", "Watched by", "kbit/s", "a second", "Encode", ""];
         table(ui, "sent", &heads, |ui| {
             for line in sent {
                 sent_row(ui, line);
@@ -329,9 +329,18 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             let cost: Duration = sent.iter().map(|line| line.flowed.cost).sum();
             total_row(
                 ui,
-                &[Some(rate.to_string()), None, Some(words::tenths(cost))],
+                &[
+                    None,
+                    Some(rate.to_string()),
+                    None,
+                    Some(words::tenths(cost)),
+                ],
             );
         });
+        ui.label(dim(
+            "Watched by: how many say they have it on the screen. A size is made while \
+             anyone asks for it.",
+        ));
     }
     if let Some(looped) = &own.looped {
         ui.label(dim(looped));
@@ -385,10 +394,11 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
 }
 
 fn sent_row(ui: &mut Ui, line: &SentLine) {
-    let watched = line.flowed.pace > 0;
+    let made = line.flowed.pace > 0;
     let dash = || String::from("—");
     ui.label(number(size_cell(line.size)));
-    if watched {
+    ui.label(number(line.watchers.to_string()));
+    if made {
         ui.label(number(line.flowed.rate.to_string()));
         ui.label(number(line.flowed.pace.to_string()));
         ui.label(number(words::tenths(line.flowed.cost)));
@@ -397,7 +407,7 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
         ui.label(number(dash()));
         ui.label(number(dash()));
         ui.label(number(dash()));
-        ui.label(dim("nobody watching"));
+        ui.label(dim("not being made"));
     }
     ui.end_row();
 }

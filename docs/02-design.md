@@ -575,13 +575,18 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   first has been quiet longest, and nobody else moves. While another page is looked at
   nothing moves at all, and it is put right on coming back. Only the pictures on the
   page being looked at are watched, so a picture nobody sees costs nothing to send.
+- **Who watches what**. Each node's report lists the video tracks it has on its
+  screen, by alias (not what it passes on for others). From everyone's, anyone counts
+  a track's watchers: a sender by itself knows only whether anyone asks. The count
+  follows the truth by a report's delay; reports go at most five a second.
 - **Who is speaking**. Each voice's gauge carries the loudest level a frame of it
   arrived with since it was last read; 40 dB below full scale or more counts as
   speaking. (Being played is not enough: what Opus sends of silence keeps a voice
   listed.)
 - **Which size is watched**. Of the sizes
-  someone offers it watches the smallest that is at least as high as the picture is
-  drawn, in the screen's pixels, and the largest there is if none is. It chooses by
+  someone offers it watches the smallest that need not be stretched by more than a
+  quarter to fill the picture as drawn, in the screen's pixels, and the largest there
+  is if none is that large. It chooses by
   what each track says of itself, never by its name. Another size must have been the
   right one for half a second before it is changed to, so that a window being
   dragged does not ask for every size on the way. To change, the new size is asked

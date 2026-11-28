@@ -15,6 +15,8 @@ pub const MAX_NAME_BYTES: usize = 128;
 pub const MAX_ADDRESSES: usize = 8;
 /// Most media tracks a node offers. A reader keeps the first this many and ignores the rest.
 pub const MAX_TRACKS: usize = 32;
+/// The most video tracks a report may say its node is watching.
+pub const MAX_WATCHING: usize = 64;
 
 // Field numbers. Even numbers carry integers, odd ones bytes. Never reuse a number:
 // 11 was a relay's URL, and 2 inside a link was the kind of path, when a relay server was
@@ -27,6 +29,7 @@ const LINK: u64 = 5;
 const UNREACHABLE: u64 = 7;
 const ADDRESS: u64 = 9;
 const TRACK: u64 = 13;
+const WATCHING: u64 = 6;
 
 const LINK_PEER: u64 = 1;
 const LINK_OBSERVED: u64 = 3;
@@ -72,6 +75,10 @@ pub struct Report {
     /// simulcast renditions, a screen share not yet started), at most [`MAX_TRACKS`]. The
     /// conductor gives each an alias in the plan; a track not listed here cannot be sent.
     pub tracks: Vec<MediaTrack>,
+    /// The video tracks the node is watching for itself, by the aliases the plan gives
+    /// them, at most [`MAX_WATCHING`]: what its user has on the screen, not what it
+    /// passes on for others. From everyone's, anyone can count who watches a track.
+    pub watching: Vec<u64>,
 }
 
 /// An address on the wire: the IP's 4 or 16 bytes, then the port, big-endian.
@@ -187,6 +194,9 @@ impl Report {
         for link in &links {
             w.bytes(LINK, link);
         }
+        for alias in self.watching.iter().take(MAX_WATCHING) {
+            w.int(WATCHING, *alias);
+        }
         for peer in &self.unreachable {
             w.bytes(UNREACHABLE, peer.as_bytes());
         }
@@ -209,7 +219,7 @@ impl Report {
     pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
         let (mut key, mut sequence, mut name, mut applied_plan) = (None, None, None, None);
         let (mut links, mut unreachable, mut addresses) = (vec![], vec![], vec![]);
-        let mut tracks = vec![];
+        let (mut tracks, mut watching) = (vec![], vec![]);
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -238,6 +248,11 @@ impl Report {
                         addresses.push(Redacted::new(address));
                     }
                 }
+                (WATCHING, Value::Int(alias))
+                    if watching.len() < MAX_WATCHING && !watching.contains(&alias) =>
+                {
+                    watching.push(alias);
+                }
                 (TRACK, Value::Bytes(b)) => {
                     let (track, _) = MediaTrack::decode(b)?;
                     if tracks.len() < MAX_TRACKS
@@ -258,6 +273,7 @@ impl Report {
             unreachable,
             addresses,
             tracks,
+            watching,
         })
     }
 
@@ -350,6 +366,7 @@ mod tests {
                     shape: None,
                 },
             ],
+            watching: vec![16_384, 16_390],
         }
     }
 
@@ -366,6 +383,7 @@ mod tests {
             unreachable: vec![],
             addresses: vec![],
             tracks: vec![],
+            watching: vec![],
             ..sample()
         };
         assert_eq!(Report::decode(&minimal.encode()), Ok(minimal));
