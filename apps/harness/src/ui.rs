@@ -200,16 +200,22 @@ pub enum Layout {
     /// A tile for everyone else, as large as the window allows.
     #[default]
     Grid,
+    /// Everyone where they sit in the network, with the links between them.
+    Map,
 }
 
 impl Layout {
     /// The layout called `name`, whatever its letters' case.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        [("circle", Self::Circle), ("grid", Self::Grid)]
-            .into_iter()
-            .find(|(known, _)| known.eq_ignore_ascii_case(name))
-            .map(|(_, layout)| layout)
+        [
+            ("circle", Self::Circle),
+            ("grid", Self::Grid),
+            ("map", Self::Map),
+        ]
+        .into_iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map(|(_, layout)| layout)
     }
 }
 
@@ -633,7 +639,11 @@ impl Window {
                 if ui.button("Details").clicked() {
                     self.toggle_details(ui.ctx());
                 }
-                for (layout, name) in [(Layout::Grid, "Grid"), (Layout::Circle, "Circle")] {
+                for (layout, name) in [
+                    (Layout::Map, "Map"),
+                    (Layout::Grid, "Grid"),
+                    (Layout::Circle, "Circle"),
+                ] {
                     if ui.selectable_label(self.layout == layout, name).clicked() {
                         self.layout = layout;
                     }
@@ -648,6 +658,7 @@ impl Window {
                 self.round_the_fire(ui, view, (ui.available_height() - 200.0).max(260.0));
             }
             Layout::Grid => self.grid(ui, view, (ui.available_height() - 200.0).max(160.0)),
+            Layout::Map => self.map(ui, view, (ui.available_height() - 200.0).max(260.0)),
         }
         if self.self_view == SelfView::Shown {
             ui.horizontal(|ui| {
@@ -804,6 +815,103 @@ impl Window {
             );
         }
         ring(ui, area, &view.people);
+    }
+
+    /// Everyone where they sit in the network: this machine at the bottom, each of the
+    /// others a row higher for every link sound takes to reach them, with the links
+    /// drawn between. Pointing at someone shows the way their picture comes.
+    fn map(&mut self, ui: &mut Ui, view: &View, tall: f32) {
+        let (area, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), Sense::hover());
+        let map = &view.details.map;
+        let Some(me) = map.places.iter().position(|place| place.me) else {
+            fire(ui, area.center(), view.sound.voices, view.people.len());
+            return;
+        };
+        let places = words::map_places(map.places.len(), &map.links, me);
+        let (wide, high) = words::map_tile(&places, area.width(), area.height());
+        let room = Vec2::new(wide, high);
+        let inner = area.shrink2(Vec2::new(room.x / 2.0 + 8.0, room.y / 2.0 + 14.0));
+        let centre = |place: usize| {
+            let (x, y) = places.get(place).copied().unwrap_or((0.5, 0.5));
+            Pos2::new(
+                inner.left() + x * inner.width(),
+                inner.top() + y * inner.height() - 8.0,
+            )
+        };
+        let rect_of = |place: usize| Rect::from_center_size(centre(place), room);
+        // Whoever is pointed at: the way sound, and so their picture, takes from them.
+        let pointed = (0..map.places.len())
+            .find(|place| *place != me && ui.rect_contains_pointer(rect_of(*place)));
+        let route = pointed.map_or_else(Vec::new, |from| {
+            words::map_route(map.places.len(), &map.links, me, from)
+        });
+        let on_route = |one: usize, other: usize| {
+            route.contains(&(one, other)) || route.contains(&(other, one))
+        };
+        for (one, other, sound) in &map.links {
+            let stroke = if on_route(*one, *other) {
+                Stroke::new(4.0, ember::EMBER)
+            } else if *sound {
+                Stroke::new(1.5, ember::QUIET)
+            } else {
+                Stroke::new(1.0, ember::LINE)
+            };
+            ui.painter()
+                .line_segment([centre(*one), centre(*other)], stroke);
+        }
+        let wall = self.wall.clone();
+        let everyone: Vec<ParticipantId> = view
+            .people
+            .iter()
+            .filter(|person| !person.me)
+            .map(|person| person.id.clone())
+            .collect();
+        if let Some(wall) = &wall {
+            // Everyone is on the screen, each at the size of a tile.
+            wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
+            wall.set_visible(Some(everyone.clone()));
+        }
+        self.tiles.retain(|id, _| everyone.contains(id));
+        // The plan's roster and the people listed are the same, in the same order.
+        for (place, person) in view.people.iter().enumerate().take(map.places.len()) {
+            let within = rect_of(place).expand2(Vec2::new(0.0, words::GRID_NAME / 2.0));
+            if person.me {
+                let edge = Stroke::new(2.0, ember::TEXT);
+                let disc = room.y.min(room.x) * 0.3;
+                ui.painter()
+                    .circle(centre(place), disc, ember::GROUND, edge);
+                ui.painter().text(
+                    centre(place),
+                    Align2::CENTER_CENTER,
+                    "You",
+                    FontId::proportional(13.0),
+                    ember::TEXT,
+                );
+                continue;
+            }
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(within));
+            let pictured = view
+                .pictures
+                .iter()
+                .any(|pictured| pictured.id == person.id);
+            self.person_tile(
+                &mut child,
+                person,
+                wall.as_deref().filter(|_| pictured),
+                room,
+            );
+            let conducts = map.places.get(place).is_some_and(|place| place.conducts);
+            if conducts {
+                ui.painter().text(
+                    rect_of(place).left_top() + Vec2::new(6.0, 4.0),
+                    Align2::LEFT_TOP,
+                    "Conductor",
+                    FontId::proportional(10.0),
+                    ember::EMBER,
+                );
+            }
+        }
     }
 
     /// One person's tile, `room` large, over their name: their picture from `wall`, or
