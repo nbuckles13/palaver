@@ -576,7 +576,8 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   this machine at the bottom, each of the others a row higher for every link sound
   takes to reach them, a disc each as on the ring (all watched), the links drawn
   between, brighter where sound travels, and whoever conducts marked. Pointing at
-  someone shows the way their picture comes, on the map and in words. The Network tab of the details has the same map as dots.
+  someone shows the way their picture comes: drawn on the map, and said in a line
+  under it. The Network tab of the details has the same map as dots.
 - **Pages of the grid**. How many tiles there are to a page is left to the window
   (everyone, up to 25) or set by hand; more people than that make more pages. The
   first page is for whoever spoke most recently, and places are kept: someone who has

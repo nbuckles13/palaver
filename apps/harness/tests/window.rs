@@ -464,17 +464,24 @@ fn the_circle_has_everyone_on_the_ring_and_whoever_spoke_lately_in_the_middle() 
     );
     assert_eq!(wall.tall_of(&bo.id), wall.tall_of(&cy.id));
 
-    // Cy speaks, and has the floor as well: pictured twice, and watched larger.
+    // Cy speaks, and has the floor: pictured there, larger, with only initials left at
+    // Cy's place on the ring. Bo is as before.
+    let on_ring = desk.harness.get_by_label("Cy's picture").rect();
     desk.show(|view| view.people[2].speaking = true);
     desk.show(|_| {});
     assert_eq!(
         (shown(&desk, "Bo's picture"), shown(&desk, "Cy's picture")),
-        (1, 2)
+        (1, 1)
+    );
+    let on_floor = desk.harness.get_by_label("Cy's picture").rect();
+    assert!(
+        on_floor.width() > on_ring.width(),
+        "{on_floor:?} {on_ring:?}"
     );
     assert!(wall.tall_of(&cy.id) > wall.tall_of(&bo.id));
     // Having stopped, Cy keeps the floor a while.
     desk.show(|view| view.people[2].speaking = false);
-    assert_eq!(shown(&desk, "Cy's picture"), 2);
+    assert_eq!(shown(&desk, "Cy's picture"), 1);
     // What stands under the ring stays under it.
     let lowest = desk
         .harness
@@ -526,11 +533,12 @@ fn the_map_puts_everyone_where_they_sit_and_watches_them_all() {
             name: String::from("Cy"),
         }];
     });
+    assert!(desk.shows(words::ROUTE_HINT));
     desk.harness.get_by_label("Cy's picture").hover();
-    for _ in 0..60 {
-        desk.harness.step();
-    }
+    desk.harness.step();
+    desk.harness.step();
     assert!(desk.shows("Cy's picture comes to you through Bo."));
+    assert!(!desk.shows(words::ROUTE_HINT));
     // Before the plan is known there is nothing to place.
     desk.show(|view| view.details.map = Map::default());
     assert!(!desk.shows("Bo") && !desk.shows("Cy"));
