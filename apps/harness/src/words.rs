@@ -378,10 +378,20 @@ pub fn lost_share(sent: u64, lost: u64) -> String {
     format!("{}.{}%", tenths / 10, tenths % 10)
 }
 
-/// The most frames the microphone had waiting at once: one is right.
+/// What a microphone stall is, for under the pointer.
+pub const STALLS_SAID: &str = "The microphone should hand over one 20 ms frame at a time. \
+     A stall is a moment it held some back and then gave several at once, which the \
+     other end hears as extra delay. Counted since you joined.";
+
+/// What stands beside the count of stalls: the worst of the last few seconds, if
+/// there has been one.
 #[must_use]
-pub fn burst_line(burst: usize) -> String {
-    format!("microphone: {burst} at once at most (1 is right)")
+pub fn stalls_note(burst: usize) -> String {
+    if burst > 1 {
+        format!("{burst} frames at once lately")
+    } else {
+        String::from("none lately")
+    }
 }
 
 /// What the plan in force comes to: who conducts, how many are here, and the links.
@@ -913,6 +923,13 @@ mod tests {
             path_said(Path::default(), "Bo"),
             "How this link was made is not known."
         );
+    }
+
+    #[test]
+    fn a_stall_lately_says_how_many_frames_came_at_once() {
+        assert_eq!(stalls_note(0), "none lately");
+        assert_eq!(stalls_note(1), "none lately");
+        assert_eq!(stalls_note(3), "3 frames at once lately");
     }
 
     #[test]
