@@ -89,6 +89,8 @@ pub struct Meter {
     longest_gap: AtomicU64,
     /// The most frames the microphone had waiting at one turn, since the last reading.
     largest_burst: AtomicUsize,
+    /// How many turns found more than one frame waiting from the microphone.
+    stalls: AtomicU64,
     voices_now: Mutex<Vec<VoiceGauge>>,
     /// The most that waited for the speaker, in microseconds of sound, since the last
     /// reading.
@@ -122,6 +124,9 @@ pub struct Reading {
     /// One is right. More means frames are sent in bursts, which the far end's jitter
     /// buffer takes for a bad network.
     pub largest_burst: usize,
+    /// How many times the microphone has stalled since the sound began: turns that
+    /// found more than one frame waiting, where one is right.
+    pub stalls: u64,
     /// How each voice being played is faring.
     pub gauges: Vec<VoiceGauge>,
     /// The most sound that waited for the speaker since the last reading: how long
@@ -147,6 +152,9 @@ impl Meter {
         self.dropped.store(starved_and_dropped.1, Ordering::Relaxed);
         self.largest_burst
             .fetch_max(turn.captured, Ordering::Relaxed);
+        if turn.captured > 1 {
+            self.stalls.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn note_lead(&self, lead: Duration) {
@@ -184,6 +192,7 @@ impl Meter {
             dropped: Duration::from_micros(self.dropped.load(Ordering::Relaxed)),
             longest_gap: Duration::from_micros(self.longest_gap.swap(0, Ordering::Relaxed)),
             largest_burst: self.largest_burst.swap(0, Ordering::Relaxed),
+            stalls: self.stalls.load(Ordering::Relaxed),
             gauges: self
                 .voices_now
                 .lock()

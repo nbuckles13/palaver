@@ -475,6 +475,8 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "11.0 ms",
         "Network timers late",
         "2.0 ms",
+        "Microphone stalls",
+        "none lately",
         "longest wait, ms · now 12 · most 12",
     ] {
         assert!(desk.shows(cell), "{cell}");

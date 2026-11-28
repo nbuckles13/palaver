@@ -577,8 +577,14 @@ fn system(ui: &mut Ui, view: &View, own: &Own) {
         if let Some((_, _, cost)) = own.drawn {
             gauge(ui, "Drawing your picture", cost, picture);
         }
+        // A count, not a time: how often the microphone has held frames back.
+        ui.label(number("Microphone stalls"))
+            .on_hover_text(words::STALLS_SAID);
+        ui.label(strong(view.sound.stalls.to_string()));
+        ui.label("");
+        ui.label(dim(&words::stalls_note(view.details.sound_burst)));
+        ui.end_row();
     });
-    ui.label(number(words::burst_line(view.details.sound_burst)));
 
     heading(ui, "The sound thread over two minutes");
     plot(ui, "longest wait, ms", &view.details.sound_gap_past, 50);
