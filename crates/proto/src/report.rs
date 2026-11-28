@@ -31,6 +31,7 @@ const TRACK: u64 = 13;
 const LINK_PEER: u64 = 1;
 const LINK_OBSERVED: u64 = 3;
 const LINK_RTT_MS: u64 = 4;
+const LINK_HIDDEN: u64 = 6;
 
 /// One connection the node holds to another node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,11 @@ pub struct Link {
     /// address the peer cannot see for itself, and the one others must send to to reach
     /// it. Redacted in debug output.
     pub observed: Option<Redacted<SocketAddr>>,
+    /// Whether this node is behind a router towards the peer: the peer sees it at an
+    /// address that is none of its own. `None` until it knows what the peer sees. Only
+    /// the node itself can tell which addresses are its own, so it says, and the peer
+    /// takes its word.
+    pub hidden: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,12 +130,15 @@ impl Link {
         if let Some(observed) = &observed {
             w.bytes(LINK_OBSERVED, observed);
         }
+        if let Some(hidden) = self.hidden {
+            w.int(LINK_HIDDEN, u64::from(hidden));
+        }
         w.finish()
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let (mut peer, mut rtt) = (None, Duration::ZERO);
-        let mut observed = None;
+        let (mut observed, mut hidden) = (None, None);
         for pair in fields(bytes) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -139,6 +148,7 @@ impl Link {
                     let address = decode_address(b).ok_or(DecodeError::Invalid("address"))?;
                     observed = Some(Redacted::new(address));
                 }
+                (LINK_HIDDEN, Value::Int(v)) => hidden = Some(v != 0),
                 _ => {}
             }
         }
@@ -146,6 +156,7 @@ impl Link {
             peer: peer.ok_or(DecodeError::Missing("link peer"))?,
             rtt,
             observed,
+            hidden,
         })
     }
 }
@@ -314,11 +325,13 @@ mod tests {
                     peer: id_of(2),
                     rtt: Duration::from_millis(12),
                     observed: Some(addr("203.0.113.9:50123")),
+                    hidden: Some(true),
                 },
                 Link {
                     peer: id_of(3),
                     rtt: Duration::from_millis(180),
                     observed: None,
+                    hidden: None,
                 },
             ],
             unreachable: vec![id_of(4)],
@@ -383,6 +396,7 @@ mod tests {
                 peer: id_of(2),
                 rtt: Duration::from_millis(12),
                 observed: None,
+                hidden: None,
             }]
         );
         assert_eq!(decoded.sequence, 42);

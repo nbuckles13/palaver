@@ -4,6 +4,8 @@
 //! window. The drawing code in [`crate::ui`] decides nothing but colours and layout.
 
 use crate::check::Finding;
+use crate::history::Path;
+use palaver_sdk::{Open, Reach};
 use std::time::Duration;
 
 /// The quietest and the loudest level the meter shows, on the scale of
@@ -304,6 +306,53 @@ pub fn shortened(text: &str, most: usize) -> String {
     }
     let kept: String = text.chars().take(most.saturating_sub(1)).collect();
     format!("{}…", kept.trim_end())
+}
+
+/// How a link reaches its peer, in a word or two; nothing where it is not known.
+#[must_use]
+pub fn path_name(path: Path) -> String {
+    let reach = match path.reach {
+        Some(Reach::Local) => "Local",
+        Some(Reach::Public(_)) => "Public",
+        Some(Reach::Routed) => "Via routing",
+        Some(Reach::Pending) => return String::from("Pending"),
+        None => return String::from("—"),
+    };
+    if path.ipv6 {
+        format!("{reach} · IPv6")
+    } else {
+        String::from(reach)
+    }
+}
+
+/// The same at length, for under the pointer: how `name` is reached, and which of
+/// the two machines opened the connection.
+#[must_use]
+pub fn path_said(path: Path, name: &str) -> String {
+    let reach = match path.reach {
+        Some(Reach::Local) => format!("You and {name} are on the same network."),
+        Some(Reach::Public(Open::Theirs)) => {
+            format!("You reached {name} on their public address.")
+        }
+        Some(Reach::Public(Open::Ours)) => format!("{name} reached you on your public address."),
+        Some(Reach::Public(Open::Both)) => {
+            format!("You and {name} reach each other on public addresses.")
+        }
+        Some(Reach::Routed) => format!(
+            "You and {name} are each behind a router (a NAT), and each reached out to the \
+             other to get through."
+        ),
+        Some(Reach::Pending) => {
+            return format!("Finding out how you and {name} reach each other.");
+        }
+        None => return String::from("How this link was made is not known."),
+    };
+    let opened = if path.opened_here {
+        String::from("This machine opened the connection in use.")
+    } else {
+        format!("{name}'s machine opened the connection in use.")
+    };
+    format!("{reach} {opened}")
 }
 
 /// A length of time in milliseconds, to a tenth.
@@ -821,6 +870,49 @@ mod tests {
         assert_eq!(shortened("exactly sixteen!", 16), "exactly sixteen!");
         assert_eq!(shortened("Bartholomew the Third", 16), "Bartholomew the…");
         assert_eq!(shortened("añoñoñoñ", 4), "año…");
+    }
+
+    #[test]
+    fn a_links_path_is_said_in_a_word_and_at_length() {
+        let path = |reach, ipv6, opened_here| Path {
+            reach: Some(reach),
+            ipv6,
+            opened_here,
+        };
+        assert_eq!(path_name(path(Reach::Local, false, true)), "Local");
+        let public = Reach::Public(Open::Theirs);
+        assert_eq!(path_name(path(public, true, true)), "Public · IPv6");
+        assert_eq!(path_name(path(Reach::Routed, false, false)), "Via routing");
+        assert_eq!(path_name(Path::default()), "—");
+        assert_eq!(path_name(path(Reach::Pending, true, true)), "Pending");
+        assert_eq!(
+            path_said(path(Reach::Pending, false, true), "Bo"),
+            "Finding out how you and Bo reach each other."
+        );
+        assert_eq!(
+            path_said(path(Reach::Local, false, true), "Bo"),
+            "You and Bo are on the same network. This machine opened the connection in use."
+        );
+        assert_eq!(
+            path_said(path(public, false, true), "Bo"),
+            "You reached Bo on their public address. This machine opened the connection in use."
+        );
+        assert_eq!(
+            path_said(path(Reach::Public(Open::Ours), false, false), "Bo"),
+            "Bo reached you on your public address. Bo's machine opened the connection in use."
+        );
+        assert!(
+            path_said(path(Reach::Public(Open::Both), false, false), "Bo")
+                .starts_with("You and Bo reach each other on public addresses.")
+        );
+        assert!(
+            path_said(path(Reach::Routed, false, false), "Bo")
+                .starts_with("You and Bo are each behind a router (a NAT)")
+        );
+        assert_eq!(
+            path_said(Path::default(), "Bo"),
+            "How this link was made is not known."
+        );
     }
 
     #[test]

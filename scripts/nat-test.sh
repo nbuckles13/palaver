@@ -166,12 +166,19 @@ fi
 expect open "hears [1, 2]"
 expect home1 "hears [2]"
 expect home2 "hears [1]"
+# Each end of a link says alike how it reaches the other: the open node at its own
+# address, the two homes through both their routers.
+expect open 'reached ["public", "public"]'
 if [ "$kind" = cone ]; then
     expect home1 "links 2"
     expect home2 "links 2"
+    expect home1 '"routed"'
+    expect home2 '"routed"'
 else
     expect home1 "links 1"
     expect home2 "links 1"
+    expect home1 'reached ["public"]'
+    expect home2 'reached ["public"]'
 fi
 # --- The ticket comes back ---
 
@@ -215,8 +222,8 @@ back() {
     esac
 }
 if [ "$kind" = cone ]; then
-    back back1 "roster 2, links 1, hears [2]"
-    back back2 "roster 2, links 1, hears [1]"
+    back back1 'roster 2, links 1, hears [2], reached ["routed"]'
+    back back2 'roster 2, links 1, hears [1], reached ["routed"]'
 else
     back back1 "roster 1, links 0, hears []"
     back back2 "roster 0, links 0, hears []"

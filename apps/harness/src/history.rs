@@ -8,6 +8,7 @@ use crate::show::Counted;
 use crate::words::heard_after;
 use palaver_media::jitter::Stats;
 use palaver_proto::ParticipantId;
+use palaver_sdk::Reach;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
@@ -70,6 +71,17 @@ pub struct Linked {
     /// Bytes sent and received on it so far.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// How the peer is reached, and whether this machine opened the connection.
+    pub path: Path,
+}
+
+/// How a link reaches its peer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Path {
+    /// `None` where the transport has no addresses.
+    pub reach: Option<Reach>,
+    pub ipv6: bool,
+    pub opened_here: bool,
 }
 
 /// One size of this machine's camera, as its coding stands.
@@ -186,6 +198,7 @@ pub struct LinkLine {
     /// Packets sent on it, and how many of them were lost.
     pub sent: u64,
     pub lost: u64,
+    pub path: Path,
     /// What it carries each way now, in thousands of bits a second.
     pub up: u32,
     pub down: u32,
@@ -295,6 +308,7 @@ impl History {
             link.line.rtt = now.rtt;
             link.line.sent = now.sent;
             link.line.lost = now.lost;
+            link.line.path = now.path;
         }
         if self
             .taken
@@ -474,6 +488,7 @@ mod tests {
             lost,
             bytes_sent: 0,
             bytes_received: 0,
+            path: Path::default(),
         }
     }
 

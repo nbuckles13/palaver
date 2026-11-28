@@ -8,8 +8,8 @@ use egui_kittest::kittest::Queryable;
 use palaver_harness::check::Finding;
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
-    Details, Flowed, LinkLine, Map, Order, Person, PictureLine, Pictured, Place, SentLine, Session,
-    Stage, View, VoiceLine,
+    Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
+    Session, Stage, View, VoiceLine,
 };
 use palaver_harness::show::Wall;
 use palaver_harness::ui::{Setup, Window};
@@ -17,6 +17,7 @@ use palaver_harness::words;
 use palaver_media::jitter::Stats;
 use palaver_media::picture::{Pattern, Size};
 use palaver_proto::ParticipantId;
+use palaver_sdk::Reach;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -364,6 +365,68 @@ fn the_grid_has_a_tile_for_everyone_else_a_page_at_a_time() {
     assert!(desk.shows("Tiles to a page"));
 }
 
+/// Details with two voices, one of them silent now, a link and a map of two.
+fn details_of_two_voices_and_a_link() -> Details {
+    Details {
+        sound_gap: Duration::from_millis(11),
+        sound_burst: 1,
+        network_late: Duration::from_millis(2),
+        speaker_lead: Duration::from_millis(40),
+        sound_gap_past: vec![Some(11), Some(12)],
+        voices: vec![
+            VoiceLine {
+                name: String::from("Bo"),
+                delay: Duration::from_millis(60),
+                stats: Stats {
+                    played: 500,
+                    ..Stats::default()
+                },
+                playing: true,
+                delay_past: vec![Some(110), Some(90)],
+                trouble_past: vec![Some(0), Some(2)],
+            },
+            VoiceLine {
+                name: String::from("Cy"),
+                delay: Duration::from_millis(40),
+                ..VoiceLine::default()
+            },
+        ],
+        links: vec![LinkLine {
+            name: String::from("Bo"),
+            rtt: Duration::from_millis(7),
+            sent: 2000,
+            lost: 3,
+            path: Path {
+                reach: Some(Reach::Routed),
+                ipv6: false,
+                opened_here: true,
+            },
+            up: 640,
+            down: 86,
+            rtt_past: vec![Some(7), Some(9)],
+            lost_past: vec![Some(0), Some(1)],
+            up_past: vec![Some(600), Some(640)],
+            down_past: vec![Some(80), Some(86)],
+        }],
+        map: Map {
+            places: vec![
+                Place {
+                    name: String::from("Ana"),
+                    me: true,
+                    conducts: false,
+                },
+                Place {
+                    name: String::from("Bo"),
+                    me: false,
+                    conducts: true,
+                },
+            ],
+            links: vec![(0, 1, true)],
+        },
+        ..Details::default()
+    }
+}
+
 #[test]
 fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring() {
     let mut desk = Desk::named("Ana");
@@ -371,59 +434,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         in_a_meeting(view);
         view.microphone = String::from("a microphone");
         view.speaker = String::from("a speaker");
-        view.details = Details {
-            sound_gap: Duration::from_millis(11),
-            sound_burst: 1,
-            network_late: Duration::from_millis(2),
-            speaker_lead: Duration::from_millis(40),
-            sound_gap_past: vec![Some(11), Some(12)],
-            voices: vec![
-                VoiceLine {
-                    name: String::from("Bo"),
-                    delay: Duration::from_millis(60),
-                    stats: Stats {
-                        played: 500,
-                        ..Stats::default()
-                    },
-                    playing: true,
-                    delay_past: vec![Some(110), Some(90)],
-                    trouble_past: vec![Some(0), Some(2)],
-                },
-                VoiceLine {
-                    name: String::from("Cy"),
-                    delay: Duration::from_millis(40),
-                    ..VoiceLine::default()
-                },
-            ],
-            links: vec![LinkLine {
-                name: String::from("Bo"),
-                rtt: Duration::from_millis(7),
-                sent: 2000,
-                lost: 3,
-                up: 640,
-                down: 86,
-                rtt_past: vec![Some(7), Some(9)],
-                lost_past: vec![Some(0), Some(1)],
-                up_past: vec![Some(600), Some(640)],
-                down_past: vec![Some(80), Some(86)],
-            }],
-            map: Map {
-                places: vec![
-                    Place {
-                        name: String::from("Ana"),
-                        me: true,
-                        conducts: false,
-                    },
-                    Place {
-                        name: String::from("Bo"),
-                        me: false,
-                        conducts: true,
-                    },
-                ],
-                links: vec![(0, 1, true)],
-            },
-            ..Details::default()
-        };
+        view.details = details_of_two_voices_and_a_link();
     });
     assert!(!desk.shows("Heard after"));
     desk.click("Details");
@@ -447,6 +458,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "Bo conducts · 2 here · 1 links, sound on 1",
         "7 ms",
         "0.1%",
+        "Via routing",
         "round trip, ms · now 9 · most 9",
         "packets lost a second · now 1 · most 1",
         "up, kbit/s · now 640 · most 640",

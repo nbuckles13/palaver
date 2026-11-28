@@ -20,7 +20,7 @@ pub mod video;
 
 pub use call::{Call, VoiceGauge};
 pub use engine::{
-    AudioIn, Controller, Engine, EngineConfig, LinkGauge, Status, VideoIn, VideoPort,
+    AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, VideoIn, VideoPort,
 };
 pub use palaver_node::VideoTrack;
 pub use palaver_proto::Shape;

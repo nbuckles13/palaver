@@ -11,7 +11,7 @@
 //! without a network or a sound card.
 
 use crate::history::{Filmed, Heard, History, Linked, Past, Shown};
-pub use crate::history::{Flowed, LinkLine, PictureLine, SentLine, VoiceLine};
+pub use crate::history::{Flowed, LinkLine, Path, PictureLine, SentLine, VoiceLine};
 use crate::live::{Live, Reading, Tuning};
 use crate::show::{Meter, Screen, Show, Wall, others};
 use palaver_media::Channels;
@@ -551,6 +551,11 @@ fn refresh(
             lost: link.lost,
             bytes_sent: link.bytes_sent,
             bytes_received: link.bytes_received,
+            path: Path {
+                reach: link.reach,
+                ipv6: link.ipv6,
+                opened_here: link.opened_here,
+            },
         })
         .collect();
     let speaking = speaking(&sound, status);

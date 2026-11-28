@@ -415,8 +415,15 @@ the session and only read by the window.
   encode, or that nobody watches it), and a row for each picture shown (its size, rate,
   pictures a second, time to decode, key frames asked for).
 - Network: who conducts and how many links the plan has; the meeting's wiring as a
-  small map, this machine at the bottom; a row for each of this machine's links (round
-  trip, loss, kbit/s each way).
+  small map, this machine at the bottom; a row for each of this machine's links (how
+  it reaches its peer, round trip, loss, kbit/s each way). How a link reaches its peer
+  is said as Local (the same network), Public (at the address of an end that is not
+  behind a router) or Via routing (a router at each end, and each reached out to get
+  through), with more under the pointer, and Pending until both ends have said. An
+  end is behind a router when the other end sees it at an address that is none of its
+  own. Only the end itself knows its own addresses (a machine may have several), so
+  each says of itself, link by link, in its report, and the other takes its word:
+  both then say the same of one link.
 - System: the devices, and how this machine is keeping up as bars against what each
   may take (the sound thread's wait, the network's timers, coding, drawing).
 
@@ -439,8 +446,7 @@ To do:
   by more than one, how many watch each size (a sender knows only whether anyone does).
 - How long from a frame's arrival to its being on the screen (the like of a voice's
   "heard after arriving"), with frames lost, late or let go.
-- How a link was made (direct, or punched through a router), and who would conduct
-  next: neither is reported yet.
+- Who would conduct next is not reported yet (see "Who conducts next").
 - Further off (wanted, 2026-11-23): end-to-end numbers, from a camera or a microphone
   on one machine to the screen or the speaker on another. What is shown today starts
   at a frame's arrival, because two machines' clocks are not compared. Ways to get
