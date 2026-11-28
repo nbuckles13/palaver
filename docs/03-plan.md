@@ -448,6 +448,31 @@ To do:
   measure from outside with a pattern that carries the time and a sound made at a
   known moment.
 
+### Who conducts next
+
+Put off (2026-11-28), with what it needs written here. The design has the behaviour
+(section 5, "Conductor leave, crash, partition"); phase 3 is where it is built.
+
+What is there: a plan carries a list of successors, every node keeps it, and a node on
+the list takes the next term when it claims it; a claim from a node not on the list is
+refused. What is not: the conductor names nobody (the list is always empty), so when
+the conductor goes nobody takes over, and the meeting keeps the plan it had.
+
+To build:
+
+- The conductor chooses successors and puts them in every plan. The rule is to be
+  decided: by who has been here longest, or by who is best joined to the rest (most
+  links, least delay), and how many (two or three).
+- Leaving: a last plan that hands over, then go; three seconds at the most.
+- A crash: the first successor still here claims the next term once the conductor's
+  neighbours report it gone; those further down the list wait longer.
+- A meeting cut in two: each part with its own conductor, and one plan again when
+  they meet.
+- Tests in the simulator for each: the conductor crashes; the conductor and the first
+  successor both; two claim at once; a part cut off and joined again.
+- For the window: the status says who would conduct next, and the Network tab and the
+  map show it.
+
 ### What stands for someone whose camera is off
 
 To settle when video comes: what a tile shows for a participant with no picture (camera
