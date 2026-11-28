@@ -74,6 +74,15 @@ async fn one_talks_and_everyone_else_hears_that_voice_and_no_other() {
             assert_eq!(heard, [1], "bot {n}");
         }
     }
+    // A listener's gauge of the voice says how loud it has been since it was last
+    // read, which is how a speaker is told from someone who is only there.
+    // (The silent bots are there too: what Opus sends of silence keeps them listed.)
+    let loud: Vec<u8> = bots[0].gauges().iter().map(|gauge| gauge.loudest).collect();
+    let speaking = loud.iter().filter(|level| **level > 100).count();
+    assert_eq!(speaking, 1, "levels {loud:?}");
+    assert_eq!(loud.iter().filter(|level| **level > 60).count(), 1);
+    let again = bots[0].gauges();
+    assert!(again.iter().all(|gauge| gauge.loudest == 0), "nothing new");
 }
 
 #[tokio::test(start_paused = true)]

@@ -77,22 +77,22 @@ impl Desk {
     }
 }
 
+/// Someone in the meeting; everyone but this machine's own is linked to it.
+fn person(seed: u8, name: &str, me: bool) -> Person {
+    Person {
+        id: ParticipantId::from_key_hash([seed; 16]),
+        name: name.into(),
+        me,
+        linked: !me,
+        speaking: false,
+    }
+}
+
 fn in_a_meeting(view: &mut View) {
     view.stage = Stage::In;
     view.since = Some(Instant::now());
     view.ticket = Some(String::from("palaver:abc"));
-    view.people = vec![
-        Person {
-            name: String::from("Ana"),
-            me: true,
-            linked: false,
-        },
-        Person {
-            name: String::from("Bo"),
-            me: false,
-            linked: true,
-        },
-    ];
+    view.people = vec![person(1, "Ana", true), person(2, "Bo", false)];
     view.links = 1;
 }
 
@@ -259,7 +259,10 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     desk.show(in_a_meeting);
     desk.click("Details");
     assert!(!desk.shows("Bo's picture"));
-    desk.show(|view| view.pictures = vec![bo.clone(), cy.clone()]);
+    desk.show(|view| {
+        view.people.push(person(3, "Cy", false));
+        view.pictures = vec![bo.clone(), cy.clone()];
+    });
     assert!(desk.shows("Bo's picture"));
     // Cy's has not come yet: a place is kept for it, under the name.
     assert!(!desk.shows("Cy's picture"));
@@ -312,8 +315,53 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     desk.show(|view| view.details.picture_trouble = Some(String::from("no codec")));
     assert!(desk.shows("Pictures stopped: no codec"));
     // Someone who leaves takes their picture along.
-    desk.show(|view| view.pictures.truncate(1));
+    desk.show(|view| {
+        view.people.truncate(2);
+        view.pictures.truncate(1);
+    });
     assert!(desk.shows("Bo's picture") && !desk.shows("Cy's picture"));
+}
+
+#[test]
+fn the_grid_has_a_tile_for_everyone_else_a_page_at_a_time() {
+    let mut desk = Desk::named("Ana");
+    let wall = Arc::new(Wall::default());
+    desk.harness.state_mut().watch_wall(Arc::clone(&wall));
+    let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+    desk.show(|view| {
+        in_a_meeting(view);
+        for (seed, name) in [(3, "Cy"), (4, "Dee"), (5, "Eve")] {
+            view.people.push(person(seed, name, false));
+        }
+    });
+    // Everyone else on one page, each under their name; this machine's own is not one.
+    for name in ["Bo", "Cy", "Dee", "Eve"] {
+        assert!(desk.shows(name), "{name}");
+    }
+    assert!(!desk.shows("Ana") && !desk.shows("Page 1 of 1"));
+    assert!((2..=5).all(|seed| wall.shows(&id(seed))));
+
+    // Two to a page: two pages, and only who is on the page is there, and watched.
+    desk.click("Fewer");
+    desk.click("Fewer");
+    assert!(desk.shows("Page 1 of 2"));
+    assert!(desk.shows("Bo") && desk.shows("Cy") && !desk.shows("Dee"));
+    assert!(wall.shows(&id(2)) && !wall.shows(&id(4)));
+    desk.click("Next");
+    assert!(desk.shows("Page 2 of 2"));
+    assert!(desk.shows("Dee") && desk.shows("Eve") && !desk.shows("Bo"));
+    assert!(wall.shows(&id(4)) && !wall.shows(&id(2)));
+    // Left to the window again, everyone is back on one page.
+    desk.click("Auto");
+    assert!(desk.shows("Bo") && desk.shows("Eve") && !desk.shows("Page 1 of 2"));
+
+    // Round the fire there are no pages, and everyone's picture is watched.
+    desk.click("Fewer");
+    desk.click("Circle");
+    assert!(!desk.shows("Tiles to a page"));
+    assert!((2..=5).all(|seed| wall.shows(&id(seed))));
+    desk.click("Grid");
+    assert!(desk.shows("Tiles to a page"));
 }
 
 #[test]

@@ -21,6 +21,7 @@ use palaver_media::jitter::{Config as JitterConfig, Stats as JitterStats};
 use palaver_media::voice::{Played, VoiceReceiver, VoiceSender};
 use palaver_media::{Channels, CodecError, EncoderConfig, mix};
 use palaver_proto::Timestamp;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -33,6 +34,8 @@ struct Voice {
     receiver: VoiceReceiver<Bytes>,
     /// Frames in a row for which it had nothing to play.
     silent_for: u32,
+    /// The loudest level a frame of it has arrived with since the gauges were last read.
+    loudest: Cell<u8>,
 }
 
 /// How one voice being played is faring.
@@ -43,6 +46,10 @@ pub struct VoiceGauge {
     /// The playout delay its jitter buffer is aiming for.
     pub delay: Duration,
     pub stats: JitterStats,
+    /// The loudest level a frame of it arrived with since the gauges were last read: how
+    /// to tell who is speaking from who is only there. On the scale of
+    /// [`audio_level`](palaver_media::level::audio_level).
+    pub loudest: u8,
 }
 
 /// One participant's audio, both ways.
@@ -106,6 +113,7 @@ impl Call {
                 alias: *alias,
                 delay: voice.receiver.target_delay(),
                 stats: voice.receiver.stats(),
+                loudest: voice.loudest.replace(0),
             })
             .collect()
     }
@@ -143,8 +151,10 @@ impl Call {
                 self.voices.entry(audio.alias).or_insert(Voice {
                     receiver,
                     silent_for: 0,
+                    loudest: Cell::new(0),
                 })
             };
+            voice.loudest.set(voice.loudest.get().max(audio.level));
             voice
                 .receiver
                 .insert(audio.group, Some(audio.level), audio.payload, now);

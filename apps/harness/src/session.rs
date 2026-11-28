@@ -61,11 +61,18 @@ pub enum Stage {
 /// One of the people in the meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
+    pub id: ParticipantId,
     pub name: String,
     pub me: bool,
     /// Whether this node has a connection of its own to them.
     pub linked: bool,
+    /// Whether their voice has been heard since the view was last brought up to date.
+    pub speaking: bool,
 }
+
+/// The least level a frame of a voice arrives with for its owner to count as
+/// speaking: 40 dB below full scale.
+const SPEAKING: u8 = 87;
 
 /// The largest of the last few values given: a gauge that is read for its worst.
 #[derive(Debug, Clone)]
@@ -500,6 +507,22 @@ pub async fn run<W: World>(
     }
 }
 
+/// Whose voices are loud enough to be someone speaking.
+fn speaking(sound: &Reading, status: &Status) -> Vec<ParticipantId> {
+    sound
+        .gauges
+        .iter()
+        .filter(|gauge| gauge.loudest >= SPEAKING)
+        .filter_map(|gauge| {
+            let found = status
+                .microphones
+                .iter()
+                .find(|(alias, _)| *alias == gauge.alias);
+            found.map(|(_, id)| id.clone())
+        })
+        .collect()
+}
+
 /// Bring the view up to date with what the node and the sound report.
 fn refresh(
     view: &Mutex<View>,
@@ -530,6 +553,7 @@ fn refresh(
             bytes_received: link.bytes_received,
         })
         .collect();
+    let speaking = speaking(&sound, status);
     // Whose voice each alias is, by the plan.
     let heard = sound
         .gauges
@@ -574,9 +598,11 @@ fn refresh(
         .iter()
         .zip(&status.names)
         .map(|(id, name)| Person {
+            id: id.clone(),
             name: name.reveal().clone(),
             me: *id == me,
             linked: status.links.contains(id),
+            speaking: speaking.contains(id),
         })
         .collect();
     // Once in, anyone can bring someone else in: a ticket with this node first.

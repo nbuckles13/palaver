@@ -563,8 +563,23 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   150, each with a key frame by itself every ten seconds and each made only while
   somebody watches it. The bot does the same with `--pattern`, in its speaker's
   colour.
-- **Which size is watched**. The app shows everyone else who has a picture, under
-  their names: one large, up to four at two to a row, more at three. Of the sizes
+- **How the meeting is laid out**. Two ways, chosen at the top of the window. The
+  grid (to begin with) has a tile for everyone else, as large as the window allows, one
+  to five to a row: a picture, or initials on a disc for someone whose camera is off,
+  with an edge round whoever is speaking. This machine's own picture is not a tile.
+  The circle has everyone round the fire and the pictures under it.
+- **Pages of the grid**. How many tiles there are to a page is left to the window
+  (everyone, up to 25) or set by hand; more people than that make more pages. The
+  first page is for whoever spoke most recently, and places are kept: someone who has
+  been speaking for two seconds from another page takes the place of whoever on the
+  first has been quiet longest, and nobody else moves. While another page is looked at
+  nothing moves at all, and it is put right on coming back. Only the pictures on the
+  page being looked at are watched, so a picture nobody sees costs nothing to send.
+- **Who is speaking**. Each voice's gauge carries the loudest level a frame of it
+  arrived with since it was last read; 40 dB below full scale or more counts as
+  speaking. (Being played is not enough: what Opus sends of silence keeps a voice
+  listed.)
+- **Which size is watched**. Of the sizes
   someone offers it watches the smallest that is at least as high as the picture is
   drawn, in the screen's pixels, and the largest there is if none is. It chooses by
   what each track says of itself, never by its name. Another size must have been the

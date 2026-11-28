@@ -6,6 +6,7 @@
 
 use crate::check::{Finding, Found, MicCheck};
 use crate::details::{self, Own};
+use crate::pages::{self, Pages};
 use crate::picture::{Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
 use crate::show::{Screen, Wall};
@@ -130,7 +131,7 @@ impl Tile {
 
     /// Draw the picture within `room` under the name `name`, or a place kept for it if
     /// there is none yet.
-    fn draw_within(&mut self, ui: &mut Ui, name: &str, room: Vec2) {
+    fn draw_within(&mut self, ui: &mut Ui, name: &str, room: Vec2) -> Rect {
         self.refresh(ui.ctx());
         if let (Some(texture), Some((width, height, _))) = (&self.texture, self.shown) {
             let wide = words::tile_width(width, height, room.y).min(room.x);
@@ -138,12 +139,10 @@ impl Tile {
                 egui::Image::new((texture.id(), Vec2::new(wide, room.y)))
                     .corner_radius(CornerRadius::same(4))
                     .alt_text(name),
-            );
+            )
+            .rect
         } else {
-            let (area, _) = ui.allocate_exact_size(room, Sense::hover());
-            let edge = Stroke::new(1.0, ember::LINE);
-            ui.painter()
-                .rect(area, 4.0, ember::PANEL, edge, egui::StrokeKind::Inside);
+            empty_tile(ui, room, None)
         }
     }
 
@@ -159,6 +158,42 @@ impl Tile {
             );
         }
     }
+}
+
+/// A place kept for a picture there is none of: empty, or with `initials` on a disc
+/// for someone whose camera is off. Returns where it was drawn.
+fn empty_tile(ui: &mut Ui, room: Vec2, initials: Option<&str>) -> Rect {
+    let (area, _) = ui.allocate_exact_size(room, Sense::hover());
+    let edge = Stroke::new(1.0, ember::LINE);
+    let painter = ui.painter();
+    painter.rect(area, 4.0, ember::PANEL, edge, egui::StrokeKind::Inside);
+    if let Some(initials) = initials {
+        let disc = (room.y * 0.28).clamp(12.0, 44.0);
+        painter.circle(
+            area.center(),
+            disc,
+            ember::GROUND,
+            Stroke::new(1.0, ember::QUIET),
+        );
+        painter.text(
+            area.center(),
+            Align2::CENTER_CENTER,
+            initials,
+            FontId::proportional(disc * 0.7),
+            ember::TEXT,
+        );
+    }
+    area
+}
+
+/// How the people in a meeting are laid out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Everyone round the fire, with the pictures under it.
+    Circle,
+    /// A tile for everyone else, as large as the window allows.
+    #[default]
+    Grid,
 }
 
 /// How large this machine's own pattern is, and how high its picture is drawn.
@@ -199,6 +234,11 @@ pub struct Window {
     /// screen holds it.
     wall: Option<Arc<Wall>>,
     tiles: BTreeMap<ParticipantId, Tile>,
+    /// How the people are laid out; and for the grid, who is on which page, and how
+    /// many tiles there are to a page if that is not left to the window.
+    layout: Layout,
+    pages: Pages,
+    to_a_page: Option<usize>,
     /// Whether the details stand beside the meeting, and what of them is looked at.
     details: Drawer,
     chosen: details::Chosen,
@@ -318,6 +358,9 @@ impl Window {
             },
             wall: None,
             tiles: BTreeMap::new(),
+            layout: Layout::default(),
+            pages: Pages::default(),
+            to_a_page: None,
             feed: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
@@ -561,22 +604,24 @@ impl Window {
                     .monospace()
                     .color(ember::QUIET),
             );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Details").clicked() {
+                    self.toggle_details(ui.ctx());
+                }
+                for (layout, name) in [(Layout::Grid, "Grid"), (Layout::Circle, "Circle")] {
+                    if ui.selectable_label(self.layout == layout, name).clicked() {
+                        self.layout = layout;
+                    }
+                }
+            });
         });
         ui.separator();
 
-        // The circle leaves room for what is drawn under it.
-        let shown = if self.wall.is_some() {
-            view.pictures.len()
-        } else {
-            0
-        };
-        let (across, wide, tall) = words::tiles(shown, ui.available_width());
-        let below = 210.0 + words::tiles_tall(shown, across, tall);
-        let side = ui
-            .available_width()
-            .min((ui.available_height() - below).max(160.0));
-        circle(ui, side, &view.people, view.sound.voices);
-        self.others(ui, view, across, Vec2::new(wide, tall));
+        match self.layout {
+            Layout::Circle => self.round_the_fire(ui, view),
+            // The grid takes what the window has, less what stands under it.
+            Layout::Grid => self.grid(ui, view, (ui.available_height() - 200.0).max(160.0)),
+        }
         if self.self_view == SelfView::Shown {
             ui.horizontal(|ui| {
                 if let Some(own) = &mut self.own {
@@ -620,9 +665,6 @@ impl Window {
                 } else {
                     SelfView::Shown
                 };
-            }
-            if ui.button("Details").clicked() {
-                self.toggle_details(ui.ctx());
             }
             if ui.button("Leave").clicked() {
                 if self.details != Drawer::Shut {
@@ -677,27 +719,52 @@ impl Window {
         }
     }
 
+    /// Everyone round the fire, and under it the pictures of the others.
+    fn round_the_fire(&mut self, ui: &mut Ui, view: &View) {
+        // The circle leaves room for what is drawn under it.
+        let shown = if self.wall.is_some() {
+            view.pictures.len()
+        } else {
+            0
+        };
+        let (across, wide, tall) = words::tiles(shown, ui.available_width());
+        let below = 210.0 + words::tiles_tall(shown, across, tall);
+        let side = ui
+            .available_width()
+            .min((ui.available_height() - below).max(160.0));
+        circle(ui, side, &view.people, view.sound.voices);
+        self.others(ui, view, across, Vec2::new(wide, tall));
+    }
+
+    /// The tile of `who`'s picture, as `wall` holds it now.
+    fn tile_of(&mut self, wall: &Wall, who: &ParticipantId) -> &mut Tile {
+        let slot = Arc::clone(&wall.of(who).slot);
+        let tile = self
+            .tiles
+            .entry(who.clone())
+            .or_insert_with(|| Tile::new(Arc::clone(&slot)));
+        // A seat made again is another slot: the old one gets nothing more.
+        if !Arc::ptr_eq(&tile.slot, &slot) {
+            *tile = Tile::new(slot);
+        }
+        tile
+    }
+
     /// The pictures of the others, `across` to a row, each in `room` over its name.
     fn others(&mut self, ui: &mut Ui, view: &View, across: usize, room: Vec2) {
         let Some(wall) = self.wall.clone() else {
             return;
         };
-        // Whoever decodes chooses the size to watch by how large each is drawn.
+        // Whoever decodes chooses the size to watch by how large each is drawn, and
+        // watches everyone: all of them are on the screen.
         wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
+        wall.set_visible(None);
         self.tiles
             .retain(|id, _| view.pictures.iter().any(|pictured| pictured.id == *id));
         for row in view.pictures.chunks(across) {
             ui.horizontal(|ui| {
                 for pictured in row {
-                    let slot = Arc::clone(&wall.of(&pictured.id).slot);
-                    let tile = self
-                        .tiles
-                        .entry(pictured.id.clone())
-                        .or_insert_with(|| Tile::new(Arc::clone(&slot)));
-                    // A seat made again is another slot: the old one gets nothing more.
-                    if !Arc::ptr_eq(&tile.slot, &slot) {
-                        *tile = Tile::new(slot);
-                    }
+                    let tile = self.tile_of(&wall, &pictured.id);
                     ui.vertical(|ui| {
                         tile.draw_within(ui, &words::far_name(&pictured.name), room);
                         let name = RichText::new(&pictured.name).small().color(ember::QUIET);
@@ -707,8 +774,132 @@ impl Window {
             });
         }
     }
+
+    /// How many tiles the grid has to a page, for `others` people: what was asked for,
+    /// or everyone, and never more than a page may have.
+    fn tiles_to_a_page(&self, others: usize) -> usize {
+        let most = others.clamp(1, pages::MOST);
+        self.to_a_page.map_or(most, |asked| asked.clamp(1, most))
+    }
+
+    /// What stands over the grid: how many tiles to a page, and which page.
+    fn grid_bar(&mut self, ui: &mut Ui, others: usize) {
+        let to_a_page = self.tiles_to_a_page(others);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Tiles to a page").small().color(ember::DIM));
+            if ui
+                .selectable_label(self.to_a_page.is_none(), "Auto")
+                .clicked()
+            {
+                self.to_a_page = None;
+            }
+            if ui
+                .add_enabled(to_a_page > 1, egui::Button::new("Fewer"))
+                .clicked()
+            {
+                self.to_a_page = Some(to_a_page - 1);
+            }
+            ui.label(RichText::new(to_a_page.to_string()).monospace());
+            let most = others.clamp(1, pages::MOST);
+            if ui
+                .add_enabled(to_a_page < most, egui::Button::new("More"))
+                .clicked()
+            {
+                self.to_a_page = Some(to_a_page + 1);
+            }
+            let (page, count) = (self.pages.page(), self.pages.count(to_a_page));
+            if count > 1 {
+                ui.separator();
+                if ui
+                    .add_enabled(page > 0, egui::Button::new("Previous"))
+                    .clicked()
+                {
+                    self.pages.turn(false, to_a_page);
+                }
+                ui.label(RichText::new(words::page_line(page, count)).monospace());
+                if ui
+                    .add_enabled(page + 1 < count, egui::Button::new("Next"))
+                    .clicked()
+                {
+                    self.pages.turn(true, to_a_page);
+                }
+            }
+        });
+    }
+
+    /// A tile for everyone else on the page being looked at, as large as `tall` and the
+    /// window's width allow.
+    fn grid(&mut self, ui: &mut Ui, view: &View, tall: f32) {
+        let others: Vec<&Person> = view.people.iter().filter(|person| !person.me).collect();
+        if others.is_empty() {
+            let (area, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), Sense::hover());
+            ui.painter().text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                "nobody else is here yet",
+                FontId::proportional(14.0),
+                ember::QUIET,
+            );
+            return;
+        }
+        let speaking: Vec<(ParticipantId, bool)> = others
+            .iter()
+            .map(|person| (person.id.clone(), person.speaking))
+            .collect();
+        let to_a_page = self.tiles_to_a_page(others.len());
+        self.pages.note(self.opened.elapsed(), &speaking, to_a_page);
+        self.grid_bar(ui, others.len());
+        // The bar may have turned the page or changed how many are on it.
+        let to_a_page = self.tiles_to_a_page(others.len());
+        let shown: Vec<ParticipantId> = self.pages.shown(to_a_page).to_vec();
+        let room = (tall - 34.0).max(60.0);
+        let (across, wide, high) = words::grid(shown.len(), ui.available_width(), room);
+        let room = Vec2::new(wide, high);
+        let wall = self.wall.clone();
+        if let Some(wall) = &wall {
+            // Only who is on this page is watched, each at the size of a tile.
+            wall.set_tall(words::pixels(high, ui.ctx().pixels_per_point()));
+            wall.set_visible(Some(shown.clone()));
+        }
+        self.tiles.retain(|id, _| shown.contains(id));
+        let (area, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), tall - 34.0), Sense::hover());
+        let mut tiles = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        for row in shown.chunks(across) {
+            tiles.horizontal(|ui| {
+                for id in row {
+                    let Some(person) = others.iter().find(|person| person.id == *id) else {
+                        continue;
+                    };
+                    let pictured = view.pictures.iter().any(|pictured| pictured.id == *id);
+                    ui.vertical(|ui| {
+                        let drawn = match &wall {
+                            Some(wall) if pictured => {
+                                let name = words::far_name(&person.name);
+                                self.tile_of(wall, id).draw_within(ui, &name, room)
+                            }
+                            _ => empty_tile(ui, room, Some(&words::initials(&person.name))),
+                        };
+                        let mut name = RichText::new(&person.name).small();
+                        if person.speaking {
+                            let edge = Stroke::new(3.0, ember::EMBER);
+                            ui.painter()
+                                .rect_stroke(drawn, 4.0, edge, egui::StrokeKind::Inside);
+                            name = name.strong().color(ember::TEXT);
+                        } else {
+                            name = name.color(ember::QUIET);
+                        }
+                        ui.label(name);
+                    });
+                }
+            });
+        }
+    }
 }
 
+/// How wide the window is to begin with: room for a few pictures side by side.
+const WIDTH: f32 = 900.0;
 /// How wide the details are, beside the meeting.
 const DETAILS_WIDTH: f32 = 460.0;
 /// The least width the window is given.
@@ -889,9 +1080,9 @@ impl eframe::App for Window {
 pub fn run(setup: Setup) -> Result<(), String> {
     // A picture shows the details open, and is wider to hold them.
     let width = if setup.shot.is_some() {
-        520.0 + DETAILS_WIDTH
+        WIDTH + DETAILS_WIDTH
     } else {
-        520.0
+        WIDTH
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
