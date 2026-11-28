@@ -250,6 +250,41 @@ pub fn tiles(count: usize, width: f32) -> (usize, f32, f32) {
     (across, wide, wide * 9.0 / 16.0)
 }
 
+/// How `count` tiles are laid out in a room `width` by `height`: how many to a row,
+/// and how wide and high each is, with room under each for a name.
+///
+/// Of one to five to a row, whichever makes the tiles largest; each in the shape of a
+/// screen (16 by 9).
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts of tiles, at most 25, as sizes on the screen"
+)]
+pub fn grid(count: usize, width: f32, height: f32) -> (usize, f32, f32) {
+    let count = count.max(1);
+    let mut best = (1, 0.0f32);
+    for across in 1..=count.min(5) {
+        let rows = count.div_ceil(across) as f32;
+        let wide = (width - GRID_GAP * (across - 1) as f32) / across as f32;
+        let tall = (wide * 9.0 / 16.0).min(height / rows - GRID_NAME);
+        if tall > best.1 {
+            best = (across, tall);
+        }
+    }
+    let tall = best.1.max(45.0);
+    (best.0, tall * 16.0 / 9.0, tall)
+}
+
+/// The room between two tiles of the grid, and what a name under a tile takes.
+pub const GRID_GAP: f32 = 10.0;
+pub const GRID_NAME: f32 = 30.0;
+
+/// What the grid says of its pages: which is looked at, of how many.
+#[must_use]
+pub fn page_line(page: usize, pages: usize) -> String {
+    format!("Page {} of {pages}", page.saturating_add(1))
+}
+
 /// How high `count` pictures stand, `across` to a row and each `tall` over its name.
 #[must_use]
 #[expect(
@@ -832,6 +867,26 @@ mod tests {
         // Someone no link reaches is put above the rest.
         let apart = map_places(3, &[(0, 1, true)], 0);
         assert!(near(apart[2], (0.5, 0.0)), "{apart:?}");
+    }
+
+    #[test]
+    fn a_grid_makes_its_tiles_as_large_as_the_room_allows() {
+        // One tile in a wide room is as high as the room, less its name.
+        let (across, wide, tall) = grid(1, 1000.0, 390.0);
+        assert_eq!(across, 1);
+        assert!((tall - 360.0).abs() < 0.01 && (wide - 640.0).abs() < 0.01);
+        // In a narrow room it is as wide as the room.
+        let (_, wide, tall) = grid(1, 320.0, 900.0);
+        assert!((wide - 320.0).abs() < 0.01 && (tall - 180.0).abs() < 0.01);
+        // Four in a room the shape of a screen are two by two; six are three by two.
+        assert_eq!(grid(4, 1000.0, 600.0).0, 2);
+        assert_eq!(grid(6, 1000.0, 500.0).0, 3);
+        // In a tall narrow room they stand in a column.
+        assert_eq!(grid(3, 300.0, 900.0).0, 1);
+        // Never more than five to a row, and nobody is still a place for one.
+        assert_eq!(grid(25, 2000.0, 300.0).0, 5);
+        assert_eq!(grid(0, 800.0, 600.0).0, 1);
+        assert_eq!(page_line(0, 3), "Page 1 of 3");
     }
 
     #[test]

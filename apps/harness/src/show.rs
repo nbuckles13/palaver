@@ -197,6 +197,8 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Wall {
     /// How high each picture is drawn, in pixels of the screen.
     tall: AtomicU32,
+    /// Whose pictures are on the screen, if not everyone's.
+    visible: Mutex<Option<Vec<ParticipantId>>>,
     seats: Mutex<BTreeMap<ParticipantId, Arc<Seat>>>,
     wake: Mutex<Option<Wake>>,
 }
@@ -217,6 +219,24 @@ impl Wall {
 
     pub fn set_tall(&self, tall: u32) {
         self.tall.store(tall, Ordering::Relaxed);
+    }
+
+    /// Whose pictures are on the screen: nobody else's need be watched. `None` for
+    /// everyone's.
+    pub fn set_visible(&self, who: Option<Vec<ParticipantId>>) {
+        if let Ok(mut visible) = self.visible.lock()
+            && *visible != who
+        {
+            *visible = who;
+        }
+    }
+
+    /// Whether `who`'s picture is on the screen.
+    #[must_use]
+    pub fn shows(&self, who: &ParticipantId) -> bool {
+        self.visible.lock().map_or(true, |visible| {
+            visible.as_ref().is_none_or(|v| v.contains(who))
+        })
     }
 
     /// Have `wake` called each time a picture is put in any seat.
@@ -366,7 +386,10 @@ impl Projector {
     /// large it is drawn at `at`, and nobody the plan no longer has.
     fn watch_others(&mut self, at: Duration) {
         let tracks = self.pictures.tracks();
-        let others = others(&tracks);
+        // Only what is on the screen is watched: a picture nobody looks at costs its
+        // sender and every link on the way.
+        let mut others = others(&tracks);
+        others.retain(|(who, _)| self.screen.wall.shows(who));
         let gone: Vec<ParticipantId> = self
             .watching
             .keys()

@@ -15,7 +15,7 @@ use palaver_media::{CodecError, FRAME_SAMPLES, SAMPLE_RATE};
 use palaver_net::memory::MemoryNetwork;
 use palaver_net::quic::QuicOptions;
 use palaver_proto::{SECRET_BYTES, Secret};
-use palaver_sdk::{Call, Offer, Options, Participant, Pictures};
+use palaver_sdk::{Call, Offer, Options, Participant, Pictures, VoiceGauge};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -248,6 +248,12 @@ impl Bot {
                 }
             }
         }
+    }
+
+    /// How each voice it plays is faring; see [`Call::gauges`].
+    #[must_use]
+    pub fn gauges(&self) -> Vec<VoiceGauge> {
+        self.call.gauges()
     }
 
     /// How many pictures it has sent.

@@ -8,6 +8,7 @@ pub mod check;
 pub mod details;
 pub mod history;
 pub mod live;
+pub mod pages;
 pub mod picture;
 pub mod png;
 pub mod session;
