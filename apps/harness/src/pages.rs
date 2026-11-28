@@ -121,6 +121,15 @@ impl Pages {
         };
     }
 
+    /// Whether `who` has been heard in the last `within`, `at` this long into the
+    /// meeting.
+    #[must_use]
+    pub fn heard_within(&self, who: &ParticipantId, at: Duration, within: Duration) -> bool {
+        self.spoke
+            .get(who)
+            .is_some_and(|spoke| at.saturating_sub(spoke.last) <= within)
+    }
+
     /// Who is on the page being looked at, in their places.
     #[must_use]
     pub fn shown(&self, to_a_page: usize) -> &[ParticipantId] {
@@ -214,6 +223,19 @@ mod tests {
             pages.note(secs(at), &six(&[6]), 4);
         }
         assert_eq!(shown(&pages, 4), [1, 2, 3, 5]);
+    }
+
+    #[test]
+    fn who_was_heard_lately_is_told_from_who_was_not() {
+        let mut pages = Pages::default();
+        pages.note(secs(0), &six(&[2]), 3);
+        pages.note(secs(10), &six(&[]), 3);
+        assert!(pages.heard_within(&id(2), secs(10), secs(20)));
+        assert!(!pages.heard_within(&id(2), secs(30), secs(20)));
+        assert!(
+            !pages.heard_within(&id(1), secs(10), secs(20)),
+            "never heard"
+        );
     }
 
     #[test]

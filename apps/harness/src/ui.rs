@@ -46,8 +46,9 @@ const REDRAW: Duration = Duration::from_millis(100);
 pub struct Shot {
     /// Where the PNG goes.
     pub path: String,
-    /// The tab of the details to show.
+    /// The tab of the details to show, and how the people are laid out.
     pub tab: details::Tab,
+    pub layout: Layout,
     /// If given, start a meeting under this name first, so the picture is of a meeting.
     pub name: Option<String>,
 }
@@ -186,14 +187,30 @@ fn empty_tile(ui: &mut Ui, room: Vec2, initials: Option<&str>) -> Rect {
     area
 }
 
+/// How many places the circle's floor has, and how long someone keeps one after they
+/// were last heard.
+const FLOOR: usize = 3;
+const FLOOR_FOR: Duration = Duration::from_secs(20);
+
 /// How the people in a meeting are laid out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Layout {
-    /// Everyone round the fire, with the pictures under it.
+    /// Everyone round a ring, with whoever has spoken lately pictured in the middle.
     Circle,
     /// A tile for everyone else, as large as the window allows.
     #[default]
     Grid,
+}
+
+impl Layout {
+    /// The layout called `name`, whatever its letters' case.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [("circle", Self::Circle), ("grid", Self::Grid)]
+            .into_iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, layout)| layout)
+    }
 }
 
 /// How large this machine's own pattern is, and how high its picture is drawn.
@@ -238,6 +255,9 @@ pub struct Window {
     /// many tiles there are to a page if that is not left to the window.
     layout: Layout,
     pages: Pages,
+    /// Who has the floor in the circle: the same rule as the grid's first page, three
+    /// to it.
+    floor: Pages,
     to_a_page: Option<usize>,
     /// Whether the details stand beside the meeting, and what of them is looked at.
     details: Drawer,
@@ -358,8 +378,13 @@ impl Window {
             },
             wall: None,
             tiles: BTreeMap::new(),
-            layout: Layout::default(),
+            layout: setup
+                .shot
+                .as_ref()
+                .map(|shot| shot.layout)
+                .unwrap_or_default(),
             pages: Pages::default(),
+            floor: Pages::default(),
             to_a_page: None,
             feed: None,
             sent: None,
@@ -618,8 +643,10 @@ impl Window {
         ui.separator();
 
         match self.layout {
-            Layout::Circle => self.round_the_fire(ui, view),
-            // The grid takes what the window has, less what stands under it.
+            // Either takes what the window has, less what stands under it.
+            Layout::Circle => {
+                self.round_the_fire(ui, view, (ui.available_height() - 200.0).max(260.0));
+            }
             Layout::Grid => self.grid(ui, view, (ui.available_height() - 200.0).max(160.0)),
         }
         if self.self_view == SelfView::Shown {
@@ -719,21 +746,88 @@ impl Window {
         }
     }
 
-    /// Everyone round the fire, and under it the pictures of the others.
-    fn round_the_fire(&mut self, ui: &mut Ui, view: &View) {
-        // The circle leaves room for what is drawn under it.
-        let shown = if self.wall.is_some() {
-            view.pictures.len()
-        } else {
-            0
-        };
-        let (across, wide, tall) = words::tiles(shown, ui.available_width());
-        let below = 210.0 + words::tiles_tall(shown, across, tall);
-        let side = ui
-            .available_width()
-            .min((ui.available_height() - below).max(160.0));
-        circle(ui, side, &view.people, view.sound.voices);
-        self.others(ui, view, across, Vec2::new(wide, tall));
+    /// Everyone round a ring, this machine's own at the bottom, and in the middle the
+    /// floor: the pictures of up to three who have spoken lately. With nobody on the
+    /// floor, the fire burns there.
+    fn round_the_fire(&mut self, ui: &mut Ui, view: &View, tall: f32) {
+        let (area, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), Sense::hover());
+        let at = self.opened.elapsed();
+        let others: Vec<(ParticipantId, bool)> = view
+            .people
+            .iter()
+            .filter(|person| !person.me)
+            .map(|person| (person.id.clone(), person.speaking))
+            .collect();
+        self.floor.note(at, &others, FLOOR);
+        let on_floor: Vec<ParticipantId> = self
+            .floor
+            .shown(FLOOR)
+            .iter()
+            .filter(|who| self.floor.heard_within(who, at, FLOOR_FOR))
+            .cloned()
+            .collect();
+        // Each place on the floor: a third of half the room, in the shape of a screen.
+        let wide = ((area.width() * 0.5 - 2.0 * words::GRID_GAP) / 3.0).clamp(80.0, 320.0);
+        let room = Vec2::new(wide, (wide * 9.0 / 16.0).min(area.height() * 0.3));
+        let wall = self.wall.clone();
+        if let Some(wall) = &wall {
+            // Only the floor's pictures are watched, each at the size of its place.
+            wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
+            wall.set_visible(Some(on_floor.clone()));
+        }
+        self.tiles.retain(|id, _| on_floor.contains(id));
+        if on_floor.is_empty() {
+            fire(ui, area.center(), view.sound.voices, view.people.len());
+        }
+        // Those on the floor stand together in the middle.
+        let mut left = area.center().x + words::GRID_GAP / 2.0;
+        let step = room.x + words::GRID_GAP;
+        for _ in &on_floor {
+            left -= step * 0.5;
+        }
+        let top = area.center().y - room.y / 2.0 - 8.0;
+        for who in &on_floor {
+            let corner = Pos2::new(left, top);
+            left += step;
+            let Some(person) = view.people.iter().find(|person| person.id == *who) else {
+                continue;
+            };
+            let within = Rect::from_min_size(corner, room + Vec2::new(0.0, words::GRID_NAME));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(within));
+            let pictured = view.pictures.iter().any(|pictured| pictured.id == *who);
+            self.person_tile(
+                &mut child,
+                person,
+                wall.as_deref().filter(|_| pictured),
+                room,
+            );
+        }
+        ring(ui, area, &view.people);
+    }
+
+    /// One person's tile, `room` large, over their name: their picture from `wall`, or
+    /// their initials if there is none to show; with an edge if they are speaking.
+    fn person_tile(&mut self, ui: &mut Ui, person: &Person, wall: Option<&Wall>, room: Vec2) {
+        ui.vertical(|ui| {
+            let drawn = match wall {
+                Some(wall) => {
+                    let name = words::far_name(&person.name);
+                    self.tile_of(wall, &person.id).draw_within(ui, &name, room)
+                }
+                None => empty_tile(ui, room, Some(&words::initials(&person.name))),
+            };
+            let mut name = RichText::new(&person.name).small();
+            if person.speaking {
+                let edge = Stroke::new(3.0, ember::EMBER);
+                ui.painter()
+                    .rect_stroke(drawn, 4.0, edge, egui::StrokeKind::Inside);
+                name = name.strong().color(ember::TEXT);
+            } else {
+                name = name.color(ember::QUIET);
+            }
+            ui.label(name);
+        });
     }
 
     /// The tile of `who`'s picture, as `wall` holds it now.
@@ -748,31 +842,6 @@ impl Window {
             *tile = Tile::new(slot);
         }
         tile
-    }
-
-    /// The pictures of the others, `across` to a row, each in `room` over its name.
-    fn others(&mut self, ui: &mut Ui, view: &View, across: usize, room: Vec2) {
-        let Some(wall) = self.wall.clone() else {
-            return;
-        };
-        // Whoever decodes chooses the size to watch by how large each is drawn, and
-        // watches everyone: all of them are on the screen.
-        wall.set_tall(words::pixels(room.y, ui.ctx().pixels_per_point()));
-        wall.set_visible(None);
-        self.tiles
-            .retain(|id, _| view.pictures.iter().any(|pictured| pictured.id == *id));
-        for row in view.pictures.chunks(across) {
-            ui.horizontal(|ui| {
-                for pictured in row {
-                    let tile = self.tile_of(&wall, &pictured.id);
-                    ui.vertical(|ui| {
-                        tile.draw_within(ui, &words::far_name(&pictured.name), room);
-                        let name = RichText::new(&pictured.name).small().color(ember::QUIET);
-                        ui.label(name);
-                    });
-                }
-            });
-        }
     }
 
     /// How many tiles the grid has to a page, for `others` people: what was asked for,
@@ -873,25 +942,7 @@ impl Window {
                         continue;
                     };
                     let pictured = view.pictures.iter().any(|pictured| pictured.id == *id);
-                    ui.vertical(|ui| {
-                        let drawn = match &wall {
-                            Some(wall) if pictured => {
-                                let name = words::far_name(&person.name);
-                                self.tile_of(wall, id).draw_within(ui, &name, room)
-                            }
-                            _ => empty_tile(ui, room, Some(&words::initials(&person.name))),
-                        };
-                        let mut name = RichText::new(&person.name).small();
-                        if person.speaking {
-                            let edge = Stroke::new(3.0, ember::EMBER);
-                            ui.painter()
-                                .rect_stroke(drawn, 4.0, edge, egui::StrokeKind::Inside);
-                            name = name.strong().color(ember::TEXT);
-                        } else {
-                            name = name.color(ember::QUIET);
-                        }
-                        ui.label(name);
-                    });
+                    self.person_tile(ui, person, wall.as_deref().filter(|_| pictured), room);
                 }
             });
         }
@@ -947,39 +998,49 @@ fn meter(ui: &mut Ui, share: f32) {
     painter.rect_filled(lit, CornerRadius::same(2), ember::EMBER);
 }
 
-/// The people in a circle round the fire, which burns higher the more voices are heard.
+/// The fire: it burns higher the more voices are heard, and says so when nobody else
+/// is here to be heard.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "a count of people, as an angle and a size on the screen"
+    reason = "a count of voices, at most four, as a size on the screen"
 )]
-fn circle(ui: &mut Ui, side: f32, people: &[Person], voices: usize) {
-    let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), Sense::hover());
+fn fire(ui: &Ui, centre: Pos2, voices: usize, people: usize) {
     let painter = ui.painter();
-    let centre = area.center();
-    let disc = (side * 0.085).clamp(18.0, 34.0);
-    // In a small circle the ring draws in, so that the names stay inside it.
-    let ring = (side * 0.36).min(side / 2.0 - disc - 22.0);
+    let size = 6.0 + 5.0 * voices.min(4) as f32;
+    painter.circle_filled(centre, size + 6.0, ember::EMBER_LOW);
+    painter.circle_filled(centre, size, ember::EMBER);
+    let said = match people {
+        0 => "getting in…",
+        1 => "nobody else is here yet",
+        _ => return,
+    };
+    painter.text(
+        centre + Vec2::new(0.0, size + 26.0),
+        Align2::CENTER_CENTER,
+        said,
+        FontId::proportional(14.0),
+        ember::QUIET,
+    );
+}
 
-    // The fire.
-    let fire = 6.0 + 5.0 * voices.min(4) as f32;
-    painter.circle_filled(centre, fire + 6.0, ember::EMBER_LOW);
-    painter.circle_filled(centre, fire, ember::EMBER);
-
-    if people.is_empty() {
-        painter.text(
-            centre + Vec2::new(0.0, fire + 26.0),
-            Align2::CENTER_CENTER,
-            "getting in…",
-            FontId::proportional(14.0),
-            ember::QUIET,
-        );
-        return;
-    }
+/// Everyone on a ring that fills `area`, each a disc with their initials over their
+/// name: this machine's own at the bottom, an ember edge round whoever is speaking.
+fn ring(ui: &Ui, area: Rect, people: &[Person]) {
+    let painter = ui.painter();
+    let disc = (area.height() * 0.06).clamp(16.0, 30.0);
+    // Room is left for the discs and the names under them.
+    let reach = Vec2::new(
+        area.width() / 2.0 - disc - 30.0,
+        area.height() / 2.0 - disc - 22.0,
+    );
+    let me = people.iter().position(|person| person.me).unwrap_or(0);
     for (place, person) in people.iter().enumerate() {
-        let (across, down) = words::seat(place, people.len());
-        let at = Pos2::new(centre.x + ring * across, centre.y + ring * down);
-        let edge = if person.me {
-            Stroke::new(2.0, ember::EMBER)
+        let (across, down) = words::ring(place, people.len(), me);
+        let at = area.center() + Vec2::new(reach.x * across, reach.y * down - 8.0);
+        let edge = if person.speaking {
+            Stroke::new(3.0, ember::EMBER)
+        } else if person.me {
+            Stroke::new(2.0, ember::TEXT)
         } else if person.linked {
             Stroke::new(1.5, ember::QUIET)
         } else {
@@ -1003,15 +1064,6 @@ fn circle(ui: &mut Ui, side: f32, people: &[Person], voices: usize) {
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(13.0),
-            ember::QUIET,
-        );
-    }
-    if people.len() == 1 {
-        painter.text(
-            centre + Vec2::new(0.0, fire + 26.0),
-            Align2::CENTER_CENTER,
-            "nobody else is here yet",
-            FontId::proportional(14.0),
             ember::QUIET,
         );
     }

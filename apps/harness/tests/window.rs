@@ -357,11 +357,11 @@ fn the_grid_has_a_tile_for_everyone_else_a_page_at_a_time() {
     desk.click("Auto");
     assert!(desk.shows("Bo") && desk.shows("Eve") && !desk.shows("Page 1 of 2"));
 
-    // Round the fire there are no pages, and everyone's picture is watched.
+    // Round the ring there are no pages, and nobody who has not spoken is watched.
     desk.click("Fewer");
     desk.click("Circle");
     assert!(!desk.shows("Tiles to a page"));
-    assert!((2..=5).all(|seed| wall.shows(&id(seed))));
+    assert!((2..=5).all(|seed| !wall.shows(&id(seed))));
     desk.click("Grid");
     assert!(desk.shows("Tiles to a page"));
 }
@@ -426,6 +426,40 @@ fn details_of_two_voices_and_a_link() -> Details {
         },
         ..Details::default()
     }
+}
+
+#[test]
+fn the_circle_pictures_whoever_has_spoken_lately_and_nobody_else() {
+    let mut desk = Desk::named("Ana");
+    let wall = Arc::new(Wall::default());
+    desk.harness.state_mut().watch_wall(Arc::clone(&wall));
+    let size = Size::new(64, 36).unwrap();
+    let pictured = |seed: u8, name: &str| Pictured {
+        id: ParticipantId::from_key_hash([seed; 16]),
+        name: name.into(),
+    };
+    let (bo, cy) = (pictured(2, "Bo"), pictured(3, "Cy"));
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.people.push(person(3, "Cy", false));
+        view.pictures = vec![bo.clone(), cy.clone()];
+    });
+    desk.click("Circle");
+    // Both have pictures and neither has spoken: nobody has the floor, nothing is watched.
+    assert!(!wall.shows(&bo.id) && !wall.shows(&cy.id));
+    assert!(!desk.shows("Bo's picture") && !desk.shows("Cy's picture"));
+
+    // Cy speaks, and has the floor: Cy's picture is watched and shown, and not Bo's.
+    desk.show(|view| view.people[2].speaking = true);
+    assert!(wall.shows(&cy.id) && !wall.shows(&bo.id));
+    wall.of(&cy.id)
+        .slot
+        .put(Pattern::new(size, 3).next_picture());
+    desk.show(|_| {});
+    assert!(desk.shows("Cy's picture") && !desk.shows("Bo's picture"));
+    // Having stopped, Cy keeps the floor a while.
+    desk.show(|view| view.people[2].speaking = false);
+    assert!(desk.shows("Cy's picture"));
 }
 
 #[test]
