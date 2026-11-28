@@ -280,6 +280,81 @@ pub fn shortened(text: &str, most: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// How large a tile of a map may be, across and down, for people at `places` in a
+/// room `width` by `height`.
+///
+/// As large as leaves each tile clear of its neighbours, beside it in the fullest row
+/// and above and below it with its name; in the shape of a screen, and no more than
+/// 200 across.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts of people in a meeting, as sizes on the screen"
+)]
+pub fn map_tile(places: &[(f32, f32)], width: f32, height: f32) -> (f32, f32) {
+    // How many share the fullest row, and how many rows there are.
+    let alike = |one: f32, other: f32| (one - other).abs() < 1e-4;
+    let mut rows: Vec<(f32, usize)> = Vec::new();
+    for (_, down) in places {
+        match rows.iter_mut().find(|(row, _)| alike(*row, *down)) {
+            Some((_, count)) => *count += 1,
+            None => rows.push((*down, 1)),
+        }
+    }
+    let fullest = rows.iter().map(|(_, count)| *count).max().unwrap_or(1) as f32;
+    let rows = rows.len().max(1) as f32;
+    // Those of a row stand a share of the room apart, less a tile's own width: the
+    // row is one more share wide than it has people. The rows fill the height.
+    let wide = (width - GRID_GAP * (fullest + 1.0)) / (fullest + 2.0);
+    let tall = (height - (GRID_NAME + GRID_GAP) * (rows - 1.0) - GRID_NAME) / rows;
+    let tall = tall.min(wide * 9.0 / 16.0).min(112.5);
+    // Never so small that nothing can be made out.
+    let tall = if tall > 27.0 { tall } else { 27.0 };
+    (tall * 16.0 / 9.0, tall)
+}
+
+/// The links sound takes from `from` to `me` on a map, as pairs of people by number,
+/// nearest `from` first. `links` are as for [`map_places`]. Empty if sound does not
+/// reach, or the two are the same.
+#[must_use]
+pub fn map_route(
+    count: usize,
+    links: &[(usize, usize, bool)],
+    me: usize,
+    from: usize,
+) -> Vec<(usize, usize)> {
+    // Who each person hears me through, found outwards from me.
+    let mut towards: Vec<Option<usize>> = vec![None; count];
+    let mut reached = vec![me];
+    let mut next = 0;
+    while let Some(at) = reached.get(next).copied() {
+        next += 1;
+        for (one, other, sound) in links {
+            let beyond = match (*sound, *one == at, *other == at) {
+                (true, true, false) => *other,
+                (true, false, true) => *one,
+                _ => continue,
+            };
+            if beyond != me && towards.get(beyond).is_some_and(Option::is_none) {
+                if let Some(place) = towards.get_mut(beyond) {
+                    *place = Some(at);
+                }
+                reached.push(beyond);
+            }
+        }
+    }
+    let mut route = Vec::new();
+    let mut at = from;
+    while let Some(nearer) = towards.get(at).copied().flatten() {
+        route.push((at, nearer));
+        at = nearer;
+        if route.len() > count {
+            break;
+        }
+    }
+    route
+}
+
 /// How a link reaches its peer, in a word or two; nothing where it is not known.
 #[must_use]
 pub fn path_name(path: Path) -> String {
@@ -969,6 +1044,51 @@ mod tests {
         assert_eq!(initials("  Bo "), "Bo");
         assert_eq!(initials("é"), "É");
         assert_eq!(initials(""), "");
+    }
+
+    #[test]
+    fn a_maps_tiles_are_smaller_the_more_rows_and_the_fuller_they_are() {
+        let few = map_places(3, &[(0, 1, true), (0, 2, true)], 0);
+        let many = map_places(
+            7,
+            &[
+                (0, 1, true),
+                (0, 2, true),
+                (1, 3, true),
+                (1, 4, true),
+                (2, 5, true),
+                (2, 6, true),
+            ],
+            0,
+        );
+        let (wide_few, high_few) = map_tile(&few, 840.0, 400.0);
+        let (wide_many, high_many) = map_tile(&many, 840.0, 400.0);
+        assert!(wide_few <= 200.0 && high_few <= 112.5);
+        assert!(wide_many < wide_few && high_many < high_few);
+        // Three rows with their names fit the height, and four in a row the width.
+        assert!(3.0 * (high_many + GRID_NAME) <= 400.0);
+        assert!(4.0 * wide_many + 5.0 * GRID_GAP <= 840.0);
+        // The shape of a screen, and something even for nobody.
+        assert!((wide_many * 9.0 / 16.0 - high_many).abs() < 0.01);
+        assert!(map_tile(&[], 840.0, 400.0).0 > 0.0);
+    }
+
+    #[test]
+    fn the_way_sound_takes_to_me_is_followed_link_by_link() {
+        // 0 is me; 1 and 2 beside me; 3 through 1; 4 only by a spare link.
+        let links = [
+            (0, 1, true),
+            (2, 0, true),
+            (1, 3, true),
+            (1, 2, false),
+            (2, 4, false),
+        ];
+        assert_eq!(map_route(5, &links, 0, 3), [(3, 1), (1, 0)]);
+        assert_eq!(map_route(5, &links, 0, 2), [(2, 0)]);
+        // No way by sound's links, and from myself, is no way at all.
+        assert!(map_route(5, &links, 0, 4).is_empty());
+        assert!(map_route(5, &links, 0, 0).is_empty());
+        assert!(map_route(0, &[], 0, 0).is_empty());
     }
 
     #[test]

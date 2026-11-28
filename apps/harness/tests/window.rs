@@ -463,6 +463,41 @@ fn the_circle_pictures_whoever_has_spoken_lately_and_nobody_else() {
 }
 
 #[test]
+fn the_map_puts_everyone_where_they_sit_and_watches_them_all() {
+    let mut desk = Desk::named("Ana");
+    let wall = Arc::new(Wall::default());
+    desk.harness.state_mut().watch_wall(Arc::clone(&wall));
+    let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.people.push(person(3, "Cy", false));
+        let place = |name: &str, me, conducts| Place {
+            name: name.into(),
+            me,
+            conducts,
+        };
+        // Ana hears Bo directly, and Cy through Bo.
+        view.details.map = Map {
+            places: vec![
+                place("Ana", true, false),
+                place("Bo", false, true),
+                place("Cy", false, false),
+            ],
+            links: vec![(0, 1, true), (1, 2, true)],
+        };
+    });
+    desk.click("Map");
+    // Each of the others has a tile under their name, Cy above Bo; all are watched.
+    let top = |name: &str| desk.harness.get_by_label(name).rect().top();
+    assert!(top("Cy") < top("Bo"), "Cy {} Bo {}", top("Cy"), top("Bo"));
+    assert!(wall.shows(&id(2)) && wall.shows(&id(3)));
+    assert!(!desk.shows("Tiles to a page"));
+    // Before the plan is known there is nothing to place.
+    desk.show(|view| view.details.map = Map::default());
+    assert!(!desk.shows("Bo") && !desk.shows("Cy"));
+}
+
+#[test]
 fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring() {
     let mut desk = Desk::named("Ana");
     desk.show(|view| {

@@ -563,7 +563,7 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   150, each with a key frame by itself every ten seconds and each made only while
   somebody watches it. The bot does the same with `--pattern`, in its speaker's
   colour.
-- **How the meeting is laid out**. Two ways, chosen at the top of the window. The
+- **How the meeting is laid out**. Three ways, chosen at the top of the window. The
   grid (to begin with) has a tile for everyone else, as large as the window allows, one
   to five to a row: a picture, or initials on a disc for someone whose camera is off,
   with an edge round whoever is speaking. This machine's own picture is not a tile.
@@ -571,7 +571,11 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   in the middle the floor: the pictures of up to three who have spoken lately, by the
   same rule as the grid's first page, each keeping a place for twenty seconds after
   they were last heard. Only the floor's pictures are watched. With nobody on the
-  floor, the fire burns there.
+  floor, the fire burns there. The map has everyone where they sit in the network:
+  this machine at the bottom, each of the others a row higher for every link sound
+  takes to reach them, a tile each (all watched), the links drawn between, brighter
+  where sound travels, and whoever conducts marked. Pointing at someone shows the way
+  their picture comes. The Network tab of the details has the same map as dots.
 - **Pages of the grid**. How many tiles there are to a page is left to the window
   (everyone, up to 25) or set by hand; more people than that make more pages. The
   first page is for whoever spoke most recently, and places are kept: someone who has

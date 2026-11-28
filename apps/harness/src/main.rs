@@ -20,7 +20,7 @@
 //!                                           the ticket in the file; with a tab
 //!                                           (audio, video, network, system), that
 //!                                           tab of the details, and with a layout
-//!                                           (circle, grid), the people so laid out
+//!                                           (circle, grid, map), the people so laid out
 //! palaver-harness create [options]          start a meeting; prints a ticket to hand on
 //! palaver-harness join <ticket> [options]   join one
 //!
