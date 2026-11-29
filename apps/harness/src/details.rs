@@ -128,17 +128,17 @@ fn named_cell(ui: &mut Ui, name: &str, after: &str, chosen: bool) -> bool {
 
 /// The last row of a table: `cells` under the columns they total, the rest left empty.
 ///
-/// If it `can_be_chosen`, clicking it chooses all the rows together. Returns whether it
-/// was just clicked.
-fn total_row(ui: &mut Ui, can_be_chosen: bool, cells: &[Option<String>]) -> bool {
-    let clicked = if can_be_chosen {
+/// With `of` (what the rows are: "pictures", "links"), clicking it chooses all of them
+/// together. Returns whether it was just clicked.
+fn total_row(ui: &mut Ui, of: Option<&str>, cells: &[Option<String>]) -> bool {
+    let clicked = of.is_some_and(|of| {
         ui.add(egui::Label::new(strong("Total")).sense(Sense::click()))
-            .on_hover_text("Show the lines of all of them together")
+            .on_hover_text(format!("Show the sum of all the {of}"))
             .clicked()
-    } else {
+    });
+    if of.is_none() {
         ui.label(strong("Total"));
-        false
-    };
+    }
     for cell in cells {
         match cell {
             Some(text) => ui.label(strong(text.clone())),
@@ -288,7 +288,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         };
         total_row(
             ui,
-            false,
+            None,
             &[
                 None,
                 None,
@@ -357,7 +357,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             let pace: u32 = sent.iter().map(|line| line.flowed.pace).sum();
             total_row(
                 ui,
-                false,
+                None,
                 &[
                     None,
                     Some(rate.to_string()),
@@ -413,7 +413,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             Some(words::tenths(cost)),
             Some(keys.to_string()),
         ];
-        if total_row(ui, true, &cells) {
+        if total_row(ui, Some("pictures"), &cells) {
             chosen.all_pictures = true;
         }
     });
@@ -505,7 +505,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             Some(up.to_string()),
             Some(down.to_string()),
         ];
-        if total_row(ui, true, &cells) {
+        if total_row(ui, Some("links"), &cells) {
             chosen.all_links = true;
         }
     });
