@@ -49,6 +49,8 @@ pub struct Shot {
     /// The tab of the details to show, and how the people are laid out.
     pub tab: details::Tab,
     pub layout: Layout,
+    /// Where to put the pointer, across and down, half way to taking the picture.
+    pub point: Option<(f32, f32)>,
     /// If given, start a meeting under this name first, so the picture is of a meeting.
     pub name: Option<String>,
 }
@@ -337,6 +339,12 @@ impl Window {
         visuals.widgets.active.bg_stroke = Stroke::new(1.5, ember::EMBER);
         context.set_visuals(visuals);
         context.global_style_mut(|style| {
+            // What stands under the pointer is said at once. The usual way waits for
+            // the pointer to have been still a while, and on a system that says where
+            // the pointer is at every draw (Windows does, while what is under it
+            // changes) it never has been, and nothing would ever be said.
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
             style.spacing.item_spacing = Vec2::new(10.0, 10.0);
             style.spacing.button_padding = Vec2::new(14.0, 7.0);
         });
@@ -1313,6 +1321,20 @@ impl eframe::App for Window {
         self.draw(ui);
         // The meters move whether or not anything is touched.
         ui.ctx().request_repaint_after(REDRAW);
+    }
+
+    /// A picture taken by itself may have the pointer put somewhere first, so that what
+    /// shows under a pointer can be looked at with nobody to hold one.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let point = self.shot.as_ref().and_then(|shot| shot.point);
+        if let Some((across, down)) = point
+            && self.opened.elapsed() >= SETTLE / 2
+        {
+            // Said again at every draw, as some systems say where a pointer is
+            // whenever what is under it is drawn again, though it has not moved.
+            let at = Pos2::new(across, down);
+            raw_input.events.push(egui::Event::PointerMoved(at));
+        }
     }
 }
 
