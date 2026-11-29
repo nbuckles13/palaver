@@ -537,7 +537,6 @@ pub mod lab_hint {
     pub const KEY_GAP: &str = "Watchers ask for a key frame when they join or lose their \
          place. This is the fewest frames between two made for the asking, so that many \
          askers cost one.";
-    pub const TREND: &str = "over the last two minutes";
 }
 
 /// Where the camera's sizes are coded: `hardware` of `all` on the graphics hardware.
@@ -790,6 +789,39 @@ pub fn plot_at(past: &[Option<u32>], kept: usize, across: f32) -> Option<(u32, u
     let place = slot.checked_sub(kept.saturating_sub(past.len()))?;
     let value = past.get(place).copied().flatten()?;
     Some((value, last.saturating_sub(slot)))
+}
+
+/// What a small chart in a table says to whoever rests on it, having no room for a scale.
+///
+/// What it draws (`what.0`, in the unit `what.1`), the value under the pointer if
+/// there is one (with how many seconds ago it was), how the number stands now and the
+/// most it has been, and what the height of the chart stands for.
+#[must_use]
+pub fn spark_said(
+    what: (&str, &str),
+    past: &[Option<u32>],
+    top: u32,
+    pointed: Option<(u32, usize)>,
+) -> String {
+    let (name, unit) = what;
+    let mut lines = vec![format!("{name} over the last two minutes")];
+    if let Some((value, ago)) = pointed {
+        let when = match ago {
+            0 => String::from("now"),
+            ago => format!("{ago} s ago"),
+        };
+        lines.push(format!("Here: {value} {unit}, {when}"));
+    }
+    let now = past
+        .last()
+        .copied()
+        .flatten()
+        .map_or_else(|| String::from("–"), |now| now.to_string());
+    let most = past.iter().flatten().copied().max().unwrap_or(0);
+    lines.push(format!(
+        "Now {now} · most {most} · top of the chart is {top} {unit}"
+    ));
+    lines.join("\n")
 }
 
 /// What is said of the value under the pointer: a value is taken each second.
@@ -1255,6 +1287,23 @@ mod tests {
         // Never too small to make out, even with no room at all; nor for nobody.
         assert!((map_disc(&many, 100.0, 60.0) - 36.0).abs() < 0.01);
         assert!(map_disc(&[], 840.0, 400.0) > 36.0);
+    }
+
+    #[test]
+    fn a_small_chart_says_its_values_and_its_scale() {
+        let past = [Some(100), None, Some(298)];
+        assert_eq!(
+            spark_said(("Rate", "kbit/s"), &past, 500, Some((100, 2))),
+            "Rate over the last two minutes\nHere: 100 kbit/s, 2 s ago\n\
+             Now 298 · most 298 · top of the chart is 500 kbit/s"
+        );
+        // Off the line, or with nothing measured yet, it still gives the scale.
+        assert_eq!(
+            spark_said(("Round trip", "ms"), &[None], 50, None),
+            "Round trip over the last two minutes\n\
+             Now – · most 0 · top of the chart is 50 ms"
+        );
+        assert!(spark_said(("Rate", "kbit/s"), &past, 500, Some((298, 0))).contains(", now"));
     }
 
     #[test]

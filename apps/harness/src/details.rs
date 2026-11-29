@@ -177,11 +177,25 @@ fn choosing_hint(ui: &mut Ui, total: bool) {
 }
 
 /// A number over the last two minutes, small enough for a cell of a table.
-fn spark(ui: &mut Ui, what: &str, past: &[Option<u32>], least: u32) {
+///
+/// It has no room for a scale, so whoever rests on it is told: `what.0` is what the
+/// number is and `what.1` its unit; the value under the pointer, which is marked; how
+/// it stands now, the most it has been, and what the height of the cell stands for.
+fn spark(ui: &mut Ui, what: (&str, &str), past: &[Option<u32>], least: u32) {
     let (area, cell) = ui.allocate_exact_size(Vec2::new(64.0, 14.0), Sense::hover());
-    cell.on_hover_text(format!("{what} {}", words::lab_hint::TREND));
     let top = words::plot_top(past, least);
     let inner = area.shrink(1.0);
+    let pointed = cell.hover_pos().and_then(|at| {
+        let across = (at.x - inner.left()) / inner.width().max(1.0);
+        words::plot_at(past, KEPT, across).map(|found| (at.x, found))
+    });
+    if let Some((x, _)) = pointed {
+        let mark = [Pos2::new(x, area.top()), Pos2::new(x, area.bottom())];
+        ui.painter()
+            .line_segment(mark, Stroke::new(1.0, ember::EMBER));
+    }
+    let found = pointed.map(|(_, found)| found);
+    cell.on_hover_text(words::spark_said(what, past, top, found));
     let place = |(x, y): (f32, f32)| {
         Pos2::new(
             inner.left() + x * inner.width(),
@@ -353,7 +367,7 @@ fn voice_row(
     ui.label(number(voice.stats.lost.to_string()));
     ui.label(number(voice.stats.late.to_string()));
     ui.label(number(rebuilt(voice).to_string()));
-    spark(ui, "Heard after, in ms,", &voice.delay_past, 100);
+    spark(ui, ("Heard after", "ms"), &voice.delay_past, 100);
     ui.end_row();
 }
 
@@ -424,7 +438,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             ui.label(number(line.flowed.pace.to_string()));
             ui.label(number(words::tenths(line.flowed.cost)));
             ui.label(number(line.keys.to_string()));
-            spark(ui, "kbit/s", &line.rate_past, 100);
+            spark(ui, ("Rate", "kbit/s"), &line.rate_past, 100);
             ui.end_row();
         }
         let rate: u32 = shown.iter().map(|line| line.flowed.rate).sum();
@@ -463,7 +477,7 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
         ui.label(number(line.flowed.rate.to_string()));
         ui.label(number(line.flowed.pace.to_string()));
         ui.label(number(words::tenths(line.flowed.cost)));
-        spark(ui, "kbit/s", &line.rate_past, 100);
+        spark(ui, ("Rate", "kbit/s"), &line.rate_past, 100);
     } else {
         ui.label(number(dash()));
         ui.label(number(dash()));
@@ -526,7 +540,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(number(words::lost_share(link.sent, link.lost)));
             ui.label(number(link.up.to_string()));
             ui.label(number(link.down.to_string()));
-            spark(ui, "Round trip, in ms,", &link.rtt_past, 50);
+            spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
         let up: u32 = links.iter().map(|link| link.up).sum();
