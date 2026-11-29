@@ -573,6 +573,9 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     desk.click("Network");
     for cell in [
         "Bo conducts · 2 here · 1 links, sound on 1",
+        "Sound travels here",
+        "Spare link",
+        "Conducts",
         "7 ms",
         "0.1%",
         "Via routing",

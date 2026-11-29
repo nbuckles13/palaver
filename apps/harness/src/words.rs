@@ -310,6 +310,11 @@ pub fn map_disc(places: &[(f32, f32)], width: f32, height: f32) -> f32 {
     if across > 36.0 { across } else { 36.0 }
 }
 
+/// What the map's two kinds of line and its filled dot stand for.
+pub const LEGEND_SOUND: &str = "Sound travels here";
+pub const LEGEND_SPARE: &str = "Spare link";
+pub const LEGEND_CONDUCTS: &str = "Conducts";
+
 /// What the map says where the way a picture comes is written, while nobody is
 /// pointed at.
 pub const ROUTE_HINT: &str = "Point at someone to see the way their picture comes to you.";

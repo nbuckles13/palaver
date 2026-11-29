@@ -100,7 +100,8 @@ Exit: transport, draft and codec approach chosen; workspace skeleton; CI on Linu
         comes with the work on bad networks.
   5. Hardware encoding on Windows.
 - Default routes, hop-by-hop resolution, dedupe; every edge khef peered with ≥2 khefs.
-- Roster, self mute, host role, catalog track.
+- Roster, self mute (of the microphone, done; of the camera, to do: see "Turning the
+  camera off"), host role, catalog track.
 - Stats overlay; diagnostics bundle; local multi-bot end-to-end tests.
 
 **Demo 2 (first user-usable build):** 4–8 people with audio and video on Windows/macOS/Linux,
@@ -483,6 +484,32 @@ To build:
   successor both; two claim at once; a part cut off and joined again.
 - For the window: the status says who would conduct next, and the Network tab and the
   map show it.
+
+### Turning the camera off
+
+Wanted (2026-11-28): a button to stop sending this machine's picture, as Mute stops
+its voice. To build: the camera's sizes are withdrawn from what the node offers (the
+engine can change its offer while the meeting lasts), so the plan drops the tracks,
+everyone's tile for this person becomes their initials, and nothing is coded; turned
+on again, the sizes are offered again and keep their aliases if the plan still has
+them. The camera itself should be let go while it is off, so that its light goes
+out. Whether to keep the self view while off is to decide.
+
+Muting someone else (their microphone or camera, by a host) is for much later, with
+the rest of moderation in phase 5: it has to be enforced at the publisher's khef and
+upstream, not asked of the publisher's goodwill.
+
+### A meeting that grows as a chain
+
+Seen 2026-11-28 in a meeting of four: sound's tree was a line, first joiner to second
+to third to fourth, where a star round the conductor would be one hop shorter for
+most. (How each joined is not recorded; a joiner let in by the one before would give
+this.) The wiring rule does this by
+design for now: it changes as little as possible, and it prefers a link that is
+already up (the joiner's link to whoever let it in) to a place nearer the root.
+Every hop adds a little delay to a voice, and all of a far node's pictures cross
+every link between. To weigh when plans are scored (phase 3): depth against
+disturbing what flows, and moving a node nearer the root once its other links are up.
 
 ### What stands for someone whose camera is off
 
