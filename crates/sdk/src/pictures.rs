@@ -35,6 +35,10 @@ pub struct Pictures<E, D> {
     shown: Vec<Picture>,
     /// The tracks a key frame has been asked of since they were last taken.
     asked: Vec<u64>,
+    /// The fewest frames between two key frames made because they were asked for.
+    key_gap: u32,
+    /// Sizes of the camera whose encoder is to be made again before it is next used.
+    stale: BTreeSet<Vec<u8>>,
 }
 
 impl<E: Encode, D: Decode> Pictures<E, D> {
@@ -51,6 +55,8 @@ impl<E: Encode, D: Decode> Pictures<E, D> {
             pieces: Vec::new(),
             shown: Vec::new(),
             asked: Vec::new(),
+            key_gap: KEY_GAP,
+            stale: BTreeSet::new(),
         }
     }
 
@@ -97,8 +103,28 @@ impl<E: Encode, D: Decode> Pictures<E, D> {
     /// before if there was one. Groups go on being numbered from where they were.
     pub fn set_camera(&mut self, name: &[u8], encoder: E) {
         let first = self.cameras.get(name).map_or(0, VideoSender::next_group);
-        let sender = VideoSender::new(encoder, 0, first, KEY_GAP);
+        let sender = VideoSender::new(encoder, 0, first, self.key_gap);
         self.cameras.insert(name.to_vec(), sender);
+        self.stale.remove(name);
+    }
+
+    /// Key frames that are asked for are made no nearer than `key_gap` frames apart,
+    /// from now on.
+    pub fn set_key_gap(&mut self, key_gap: u32) {
+        self.key_gap = key_gap;
+        for sender in self.cameras.values_mut() {
+            sender.set_key_gap(key_gap);
+        }
+    }
+
+    /// The encoder of the size called `name` is to be made again before it is next
+    /// used: what it was made for (its rate, how often it makes key frames) has
+    /// changed. [`film_all`](Self::film_all) asks for the new one. Groups go on being
+    /// numbered from where they were.
+    pub fn renew_camera(&mut self, name: &[u8]) {
+        if self.cameras.contains_key(name) {
+            self.stale.insert(name.to_vec());
+        }
     }
 
     /// The next picture of the size of the camera called `name`: coded and sent, if
@@ -177,7 +203,7 @@ impl<E: Encode, D: Decode> Pictures<E, D> {
                 smaller.push(made);
                 smaller.last().ok_or(Error::Size)?
             };
-            if !self.has_camera(&track.rendition) {
+            if !self.has_camera(&track.rendition) || self.stale.contains(&track.rendition) {
                 let encoder = encoder_for(&track, wanted)?;
                 self.set_camera(&track.rendition, encoder);
             }

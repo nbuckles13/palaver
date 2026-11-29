@@ -7,6 +7,7 @@
 pub mod check;
 pub mod details;
 pub mod history;
+pub mod lab;
 pub mod live;
 pub mod pages;
 pub mod picture;

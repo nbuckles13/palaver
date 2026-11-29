@@ -362,3 +362,31 @@ async fn whoever_has_a_camera_is_named_to_the_others_as_the_picture_to_show() {
         .await;
     assert!(both.pictures.is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_size_of_the_camera_taken_off_in_the_lab_is_withdrawn_from_the_meeting() {
+    let network = MemoryNetwork::new();
+    let camera = Some(Arc::new(Slot::default()));
+    let screen = Screen::new(camera, (640, 360));
+    let bench = Arc::clone(&screen.bench);
+    let ana = Seat::seated(&network, false, false, Some(screen));
+    ana.start("Ana", None);
+    // The camera is offered whole, halved and quartered.
+    ana.until(5, "three sizes on offer", |view| {
+        view.details.sent.len() == 3
+    })
+    .await;
+    // The largest is taken off: the meeting is told, and the plan drops it.
+    let mut lab = bench.get();
+    lab.sizes[0].on = false;
+    bench.set(lab);
+    let fewer = ana
+        .until(5, "two sizes on offer", |view| view.details.sent.len() == 2)
+        .await;
+    assert!(fewer.details.sent.iter().all(|size| size.name != "360p"));
+    // And put back.
+    lab.sizes[0].on = true;
+    bench.set(lab);
+    ana.until(5, "three sizes again", |view| view.details.sent.len() == 3)
+        .await;
+}

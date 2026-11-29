@@ -6,6 +6,7 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use palaver_harness::check::Finding;
+use palaver_harness::lab::Lab;
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
     Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
@@ -702,4 +703,30 @@ fn long_names_do_not_push_the_details_over_the_meeting() {
     desk.click("Audio");
     // A name that was cut is still said whole, where the pointer finds it.
     assert!(desk.shows("Bartholomew Fit…"));
+}
+
+#[test]
+fn the_lab_changes_what_everything_reads_and_puts_it_back() {
+    let mut desk = Desk::named("Ana");
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click("Lab");
+    for row in [
+        "Noise removal",
+        "Stretch before the next size",
+        "Largest size to ask for",
+        "Keeps the floor for",
+        "Key frame by itself every",
+        "Halved",
+    ] {
+        assert!(desk.shows(row), "{row}");
+    }
+    // A size of the camera is taken off by its box, and everything is as usual again
+    // at a click.
+    let bench = desk.harness.state().bench();
+    assert_eq!(bench.get(), Lab::default());
+    desk.click("Halved");
+    assert!(!bench.get().sizes[1].on);
+    desk.click("Back to the usual");
+    assert_eq!(bench.get(), Lab::default());
 }

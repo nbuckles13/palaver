@@ -75,6 +75,11 @@ impl<E: Encode> VideoSender<E> {
         self.alias
     }
 
+    /// Ask for key frames to be made no nearer than `key_gap` frames apart from now on.
+    pub const fn set_key_gap(&mut self, key_gap: u32) {
+        self.key_gap = key_gap;
+    }
+
     /// The number the next group to begin will have.
     #[must_use]
     pub const fn next_group(&self) -> u64 {

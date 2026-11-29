@@ -6,13 +6,16 @@
 //! minutes. Nothing here measures anything: it draws what the session keeps.
 
 use crate::history::{KEPT, LinkLine, PictureLine, SentLine, VoiceLine};
+use crate::lab::{Bench, Lab};
 use crate::session::{Map, View};
 use crate::ui::ember;
 use crate::words;
 use eframe::egui::{
     self, Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
+use palaver_media::process::NoiseStrength;
 use palaver_proto::ParticipantId;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The parts the details are in.
@@ -23,10 +26,18 @@ pub enum Tab {
     Video,
     Network,
     System,
+    /// The numbers that may be changed.
+    Lab,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Audio, Self::Video, Self::Network, Self::System];
+    const ALL: [Self; 5] = [
+        Self::Audio,
+        Self::Video,
+        Self::Network,
+        Self::System,
+        Self::Lab,
+    ];
 
     /// The tab called `name`, whatever its letters' case.
     #[must_use]
@@ -42,6 +53,7 @@ impl Tab {
             Self::Video => "Video",
             Self::Network => "Network",
             Self::System => "System",
+            Self::Lab => "Lab",
         }
     }
 }
@@ -78,6 +90,9 @@ pub struct Own {
     pub drawn: Option<(u32, u32, Duration)>,
     /// What coding it in a loop on this machine costs, where that is being tried.
     pub looped: Option<String>,
+    /// What may be changed, for the Lab tab; `None` leaves the tab with nothing to
+    /// change.
+    pub bench: Option<Arc<Bench>>,
 }
 
 fn dim(text: &str) -> RichText {
@@ -236,6 +251,7 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Tab::Video => video(ui, view, chosen, own),
         Tab::Network => network(ui, view, chosen),
         Tab::System => system(ui, view, own),
+        Tab::Lab => lab(ui, own),
     }
 }
 
@@ -654,6 +670,193 @@ fn system(ui: &mut Ui, view: &View, own: &Own) {
 
     heading(ui, "The sound thread over two minutes");
     plot(ui, "longest wait, ms", &view.details.sound_gap_past, 50);
+}
+
+/// A slider as the Lab draws them: short enough for the drawer, with a rail that can
+/// be seen against it.
+fn slider(ui: &mut Ui, enabled: bool, value: &mut u32, range: (u32, u32), unit: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_width = 110.0;
+        let visuals = ui.visuals_mut();
+        visuals.widgets.inactive.bg_fill = ember::LINE;
+        visuals.widgets.hovered.bg_fill = ember::LINE;
+        visuals.widgets.active.bg_fill = ember::LINE;
+        visuals.slider_trailing_fill = true;
+        visuals.selection.bg_fill = ember::EMBER_LOW;
+        ui.add_enabled(
+            enabled,
+            egui::Slider::new(value, range.0..=range.1).suffix(unit),
+        );
+    });
+}
+
+/// A row of the Lab: what a number is, and a slider for it between two ends, with its
+/// unit.
+fn dial(ui: &mut Ui, what: &str, value: &mut u32, range: (u32, u32), unit: &str) {
+    ui.label(RichText::new(what).small().color(ember::QUIET));
+    slider(ui, true, value, range, unit);
+    ui.end_row();
+}
+
+/// A part of the Lab: its name, when a change in it takes hold, and its rows.
+fn lab_part(ui: &mut Ui, name: &str, when: &str, rows: impl FnOnce(&mut Ui)) {
+    heading(ui, name);
+    ui.label(dim(when));
+    egui::Grid::new(name)
+        .num_columns(2)
+        .spacing(Vec2::new(10.0, 6.0))
+        .show(ui, rows);
+}
+
+/// A length of time as whole milliseconds in a `u32`.
+fn millis_of(time: Duration) -> u32 {
+    u32::try_from(time.as_millis()).unwrap_or(u32::MAX)
+}
+
+const NOW: &str = "A change takes hold at once.";
+const NEXT: &str = "A change takes hold when a meeting is next started.";
+
+/// The sound's settings.
+fn lab_sound(ui: &mut Ui, lab: &mut Lab) {
+    lab_part(ui, "Sound", NEXT, |ui| {
+        ui.label(RichText::new("Noise removal").small().color(ember::QUIET));
+        let noise = &mut lab.tuning.noise;
+        egui::ComboBox::from_id_salt("lab-noise")
+            .selected_text(words::noise_name(*noise))
+            .show_ui(ui, |ui| {
+                for choice in [
+                    None,
+                    Some(NoiseStrength::Low),
+                    Some(NoiseStrength::Moderate),
+                    Some(NoiseStrength::High),
+                    Some(NoiseStrength::VeryHigh),
+                ] {
+                    ui.selectable_value(noise, choice, words::noise_name(choice));
+                }
+            });
+        ui.end_row();
+        let tuning = &mut lab.tuning;
+        dial(
+            ui,
+            "Least a voice waits",
+            &mut tuning.floor_frames,
+            (0, 25),
+            " frames",
+        );
+        dial(
+            ui,
+            "Added for lateness",
+            &mut tuning.margin_frames,
+            (0, 25),
+            " frames",
+        );
+        dial(
+            ui,
+            "Speaker holds ahead",
+            &mut tuning.lead_ms,
+            (10, 500),
+            " ms",
+        );
+    });
+    ui.label(dim("A frame of sound is 20 ms."));
+}
+
+/// How the pictures of the others are chosen and placed.
+fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
+    lab_part(ui, "Pictures you are shown", NOW, |ui| {
+        dial(
+            ui,
+            "Stretch before the next size",
+            &mut lab.stretch,
+            (0, 100),
+            " %",
+        );
+        let mut hold = millis_of(lab.hold);
+        dial(ui, "Wait before changing size", &mut hold, (0, 3000), " ms");
+        lab.hold = Duration::from_millis(u64::from(hold));
+        ui.label(
+            RichText::new("Largest size to ask for")
+                .small()
+                .color(ember::QUIET),
+        );
+        egui::ComboBox::from_id_salt("lab-largest")
+            .selected_text(words::largest_name(lab.largest))
+            .show_ui(ui, |ui| {
+                for choice in [None, Some(720), Some(360), Some(180)] {
+                    ui.selectable_value(&mut lab.largest, choice, words::largest_name(choice));
+                }
+            });
+        ui.end_row();
+        let mut speaks = millis_of(lab.speaks_for);
+        dial(
+            ui,
+            "Speaking before page 1",
+            &mut speaks,
+            (0, 10_000),
+            " ms",
+        );
+        lab.speaks_for = Duration::from_millis(u64::from(speaks));
+        let mut floor = u32::try_from(lab.floor_for.as_secs()).unwrap_or(u32::MAX);
+        dial(ui, "Keeps the floor for", &mut floor, (1, 120), " s");
+        lab.floor_for = Duration::from_secs(u64::from(floor));
+    });
+}
+
+/// What this machine's camera offers, and how it is coded.
+fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
+    lab_part(ui, "Pictures you send", NOW, |ui| {
+        for (place, offered) in lab.sizes.iter_mut().enumerate() {
+            let name = words::size_name(camera, place);
+            ui.checkbox(&mut offered.on, RichText::new(name).small());
+            let usual = words::usual_kbit(camera, place);
+            let mut kbit = offered.kbit.unwrap_or(usual);
+            slider(ui, offered.on, &mut kbit, (50, 4000), " kbit/s");
+            // Left where it is, a size keeps the usual rate for its height.
+            if kbit != usual || offered.kbit.is_some() {
+                offered.kbit = Some(kbit);
+            }
+            ui.end_row();
+        }
+        let mut every = u32::try_from(lab.key_every.as_secs()).unwrap_or(u32::MAX);
+        dial(ui, "Key frame by itself every", &mut every, (1, 60), " s");
+        lab.key_every = Duration::from_secs(u64::from(every));
+        dial(
+            ui,
+            "Asked key frames apart",
+            &mut lab.key_gap,
+            (0, 90),
+            " frames",
+        );
+    });
+    ui.label(dim(
+        "A size taken off is withdrawn from the meeting; whoever watched it moves to another.",
+    ));
+}
+
+/// The numbers that are otherwise fixed in the code, to be changed while the program
+/// runs. Nothing is kept from one run to the next.
+fn lab(ui: &mut Ui, own: &Own) {
+    let Some(bench) = &own.bench else {
+        ui.label(dim("Nothing can be changed here."));
+        return;
+    };
+    let before = bench.get();
+    let mut lab = before;
+    lab_sound(ui, &mut lab);
+    lab_shown(ui, &mut lab);
+    lab_sent(
+        ui,
+        &mut lab,
+        own.drawn.map(|(width, height, _)| (width, height)),
+    );
+    ui.add_space(8.0);
+    if ui.button("Back to the usual").clicked() {
+        lab = Lab::default();
+    }
+    ui.label(dim("Nothing here is kept when the program closes."));
+    if lab != before {
+        bench.set(lab);
+    }
 }
 
 /// How much of a plot's width is kept for the numbers of its scale.
