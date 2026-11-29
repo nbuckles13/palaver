@@ -134,26 +134,40 @@ fn starting_a_meeting_asks_the_session_for_one_under_the_name() {
 }
 
 #[test]
-fn a_ticket_left_in_the_file_is_joined_by_and_a_new_meetings_ticket_is_left_there() {
+fn a_ticket_in_the_file_is_joined_by_and_only_whoever_starts_a_meeting_leaves_one() {
     let path = std::env::temp_dir().join(format!("palaver-window-test-{}.txt", std::process::id()));
-    std::fs::write(&path, "palaver:fromfile\n").unwrap();
-    let setup = Setup {
-        name: Some(String::from("Bo")),
+    let setup = |name: &str| Setup {
+        name: Some(name.into()),
         ticket_file: Some(path.to_string_lossy().into_owned()),
         ..Setup::default()
     };
-    let mut desk = Desk::with(setup);
-    desk.click("Join");
-    let Some(Order::Start { name, ticket, .. }) = desk.order() else {
+    // Ana starts a meeting: its ticket is left in the file.
+    let _ = std::fs::remove_file(&path);
+    let mut ana = Desk::with(setup("Ana"));
+    ana.click("Start a meeting");
+    assert!(matches!(
+        ana.order(),
+        Some(Order::Start { ticket: None, .. })
+    ));
+    ana.show(in_a_meeting);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "palaver:abc\n");
+
+    // Bo finds it there and joins by it.
+    let mut bo = Desk::with(setup("Bo"));
+    bo.click("Join");
+    let Some(Order::Start { name, ticket, .. }) = bo.order() else {
         panic!("no order to join");
     };
     assert_eq!(
         (name.as_str(), ticket.as_deref()),
-        ("Bo", Some("palaver:fromfile"))
+        ("Bo", Some("palaver:abc"))
     );
-
-    // In a meeting with a ticket of its own, that ticket takes the file's place.
-    desk.show(in_a_meeting);
+    // In the meeting Bo has a ticket of its own, with Bo first: the file keeps Ana's,
+    // so that whoever comes next comes in through Ana too.
+    bo.show(|view| {
+        in_a_meeting(view);
+        view.ticket = Some(String::from("palaver:bo-first"));
+    });
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "palaver:abc\n");
     std::fs::remove_file(&path).unwrap();
 }

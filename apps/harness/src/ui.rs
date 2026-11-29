@@ -247,6 +247,15 @@ impl Layout {
 const PATTERN: (u32, u32) = (1280, 720);
 const OWN_TALL: f32 = 90.0;
 
+/// How a window came to be in its meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// It started the meeting.
+    Started,
+    /// It joined by someone's ticket.
+    Joined,
+}
+
 /// Whether this machine's own picture is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelfView {
@@ -295,6 +304,8 @@ pub struct Window {
     ticket_file: Option<String>,
     /// The ticket last written to the file, so that it is written once.
     written: Option<String>,
+    /// How this window came to be in its meeting.
+    came: Came,
     opened: Instant,
     /// Set once the picture is saved: the window then closes.
     shot_done: Arc<AtomicBool>,
@@ -429,6 +440,7 @@ impl Window {
             },
             shot: setup.shot,
             ticket_file: setup.ticket_file,
+            came: Came::Started,
             written: None,
             opened: Instant::now(),
             shot_done: Arc::new(AtomicBool::new(false)),
@@ -436,9 +448,15 @@ impl Window {
         }
     }
 
-    /// Leave the meeting's ticket in the file, if one was named, for another machine to
-    /// pick up.
+    /// Leave the meeting's ticket in the file, if one was named, for others to pick up.
+    ///
+    /// Only whoever started the meeting does: one person hands the same ticket to
+    /// everyone, and all of them come in through that person. Someone who joined
+    /// leaves the file as it is, or each would be let in by the one before.
     fn leave_ticket(&mut self, view: &View) {
+        if self.came == Came::Joined {
+            return;
+        }
         let (Some(path), Some(ticket)) = (&self.ticket_file, &view.ticket) else {
             return;
         };
@@ -640,6 +658,11 @@ impl Window {
     }
 
     fn start(&mut self, ticket: Option<String>) {
+        self.came = if ticket.is_some() {
+            Came::Joined
+        } else {
+            Came::Started
+        };
         // The meeting opens the microphone for itself.
         self.check = None;
         self.meter = 0.0;
