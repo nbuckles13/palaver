@@ -409,7 +409,8 @@ The details slide out beside the meeting (the window grows by their width), in t
 Audio, Video, Network, System. Each is a table of the numbers as they stand, with a
 total under the columns that add up (frames lost, kbit/s, key frames asked for; not a
 delay or a size), a small line in each row, and under the table the lines of whichever
-row is chosen, over the last two minutes, one value a second. The history is kept by
+row is chosen (or of all of them together, where the total can be chosen), over the
+last two minutes, one value a second. The history is kept by
 the session and only read by the window.
 
 - Audio: the microphone and the speaker (noise removal, what waits for the speaker,
@@ -485,6 +486,15 @@ To build:
 - For the window: the status says who would conduct next, and the Network tab and the
   map show it.
 
+### Two people with the same name
+
+Wanted (2026-11-28), for when the roster is worked on: two who join under one name
+are told apart wherever names are shown, by something added to the name that each
+machine works out alike, such as a Greek letter in the order they joined ("Nathan α",
+"Nathan β"). The first of a name might keep it bare until a second comes. Today they
+are shown alike, and the details' tables, which choose a row by its name, cannot
+tell their voices or links apart.
+
 ### Turning the camera off
 
 Wanted (2026-11-28): a button to stop sending this machine's picture, as Mute stops
@@ -503,8 +513,8 @@ upstream, not asked of the publisher's goodwill.
 
 Seen 2026-11-28 in a meeting of four: sound's tree was a line, first joiner to second
 to third to fourth, where a star round the conductor would be one hop shorter for
-most. (How each joined is not recorded; a joiner let in by the one before would give
-this.) The wiring rule does this by
+most. Each had joined by the ticket in the file the app keeps, which every window
+rewrites with a ticket that puts itself first: so each was let in by the one before. The wiring rule does this by
 design for now: it changes as little as possible, and it prefers a link that is
 already up (the joiner's link to whoever let it in) to a place nearer the root.
 Every hop adds a little delay to a voice, and all of a far node's pictures cross

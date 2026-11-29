@@ -314,6 +314,27 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     desk.click_first("Cy");
     assert!(desk.shows("Cy over two minutes"));
     assert!(desk.shows("kbit/s · now 148 · most 148"));
+    // The table says its rows can be chosen, and the total is one of them: all the
+    // pictures together, second by second.
+    assert!(desk.shows("Click a name, or Total, to see its lines below."));
+    // (What this machine sends has a total too, which comes first and is not chosen.)
+    desk.harness
+        .get_all_by_label("Total")
+        .last()
+        .unwrap()
+        .click();
+    desk.harness.step();
+    desk.harness.step();
+    assert!(desk.shows("All pictures over two minutes"));
+    assert!(desk.shows("kbit/s · now 298 · most 298"));
+    assert!(desk.shows("frames per second · now 60 · most 60"));
+    assert!(
+        desk.shows("60"),
+        "the total's frames per second, in the table"
+    );
+    // A name chosen again takes it back.
+    desk.click_first("Bo");
+    assert!(desk.shows("Bo over two minutes") && !desk.shows("All pictures over two minutes"));
     desk.show(|view| view.details.picture_trouble = Some(String::from("no codec")));
     assert!(desk.shows("Pictures stopped: no codec"));
     // Someone who leaves takes their picture along.

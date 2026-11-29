@@ -53,6 +53,10 @@ pub struct Chosen {
     voice: Option<String>,
     picture: Option<ParticipantId>,
     link: Option<String>,
+    /// Whether all the pictures together are chosen, and all the links, in place of
+    /// one row of either.
+    all_pictures: bool,
+    all_links: bool,
 }
 
 impl Chosen {
@@ -123,8 +127,18 @@ fn named_cell(ui: &mut Ui, name: &str, after: &str, chosen: bool) -> bool {
 }
 
 /// The last row of a table: `cells` under the columns they total, the rest left empty.
-fn total_row(ui: &mut Ui, cells: &[Option<String>]) {
-    ui.label(strong("Total"));
+///
+/// If it `can_be_chosen`, clicking it chooses all the rows together. Returns whether it
+/// was just clicked.
+fn total_row(ui: &mut Ui, can_be_chosen: bool, cells: &[Option<String>]) -> bool {
+    let clicked = if can_be_chosen {
+        ui.add(egui::Label::new(strong("Total")).sense(Sense::click()))
+            .on_hover_text("Show the lines of all of them together")
+            .clicked()
+    } else {
+        ui.label(strong("Total"));
+        false
+    };
     for cell in cells {
         match cell {
             Some(text) => ui.label(strong(text.clone())),
@@ -132,6 +146,17 @@ fn total_row(ui: &mut Ui, cells: &[Option<String>]) {
         };
     }
     ui.end_row();
+    clicked
+}
+
+/// What stands under a table whose rows can be chosen.
+fn choosing_hint(ui: &mut Ui, total: bool) {
+    let hint = if total {
+        "Click a name, or Total, to see its lines below."
+    } else {
+        "Click a name to see its lines below."
+    };
+    ui.label(dim(hint));
 }
 
 /// A number over the last two minutes, small enough for a cell of a table.
@@ -263,6 +288,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         };
         total_row(
             ui,
+            false,
             &[
                 None,
                 None,
@@ -272,6 +298,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ],
         );
     });
+    choosing_hint(ui, false);
     if let Some(voice) = voices
         .iter()
         .find(|voice| Some(&voice.name) == picked.as_ref())
@@ -320,19 +347,21 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
     } else {
-        let heads = ["Size", "Watched by", "kbit/s", "a second", "Encode", ""];
+        let heads = ["Size", "Watched by", "kbit/s", "fps", "Encode", ""];
         table(ui, "sent", &heads, |ui| {
             for line in sent {
                 sent_row(ui, line);
             }
             let rate: u32 = sent.iter().map(|line| line.flowed.rate).sum();
             let cost: Duration = sent.iter().map(|line| line.flowed.cost).sum();
+            let pace: u32 = sent.iter().map(|line| line.flowed.pace).sum();
             total_row(
                 ui,
+                false,
                 &[
                     None,
                     Some(rate.to_string()),
-                    None,
+                    Some(pace.to_string()),
                     Some(words::tenths(cost)),
                 ],
             );
@@ -357,14 +386,13 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         .clone()
         .filter(|id| shown.iter().any(|line| line.id == *id))
         .or_else(|| shown.first().map(|line| line.id.clone()));
-    let heads = [
-        "Picture", "Size", "kbit/s", "a second", "Decode", "Keys", "",
-    ];
+    let heads = ["Picture", "Size", "kbit/s", "fps", "Decode", "Keys", ""];
     table(ui, "shown", &heads, |ui| {
         for line in shown {
-            let is_picked = Some(&line.id) == picked.as_ref();
+            let is_picked = !chosen.all_pictures && Some(&line.id) == picked.as_ref();
             if name_cell(ui, &line.name, is_picked) {
                 chosen.picture = Some(line.id.clone());
+                chosen.all_pictures = false;
             }
             ui.label(number(size_cell(line.size)));
             ui.label(number(line.flowed.rate.to_string()));
@@ -377,18 +405,26 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         let rate: u32 = shown.iter().map(|line| line.flowed.rate).sum();
         let cost: Duration = shown.iter().map(|line| line.flowed.cost).sum();
         let keys: u64 = shown.iter().map(|line| line.keys).sum();
-        total_row(
-            ui,
-            &[
-                None,
-                Some(rate.to_string()),
-                None,
-                Some(words::tenths(cost)),
-                Some(keys.to_string()),
-            ],
-        );
+        let pace: u32 = shown.iter().map(|line| line.flowed.pace).sum();
+        let cells = [
+            None,
+            Some(rate.to_string()),
+            Some(pace.to_string()),
+            Some(words::tenths(cost)),
+            Some(keys.to_string()),
+        ];
+        if total_row(ui, true, &cells) {
+            chosen.all_pictures = true;
+        }
     });
-    if let Some(line) = shown.iter().find(|line| Some(&line.id) == picked.as_ref()) {
+    choosing_hint(ui, true);
+    if chosen.all_pictures {
+        let rates: Vec<&[Option<u32>]> = shown.iter().map(|l| l.rate_past.as_slice()).collect();
+        let paces: Vec<&[Option<u32>]> = shown.iter().map(|l| l.pace_past.as_slice()).collect();
+        heading(ui, "All pictures over two minutes");
+        plot(ui, "kbit/s", &words::summed(&rates), 100);
+        plot(ui, "frames per second", &words::summed(&paces), 30);
+    } else if let Some(line) = shown.iter().find(|line| Some(&line.id) == picked.as_ref()) {
         picture_plots(ui, line);
     }
 }
@@ -415,7 +451,7 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
 fn picture_plots(ui: &mut Ui, line: &PictureLine) {
     heading(ui, &format!("{} over two minutes", line.name));
     plot(ui, "kbit/s", &line.rate_past, 100);
-    plot(ui, "pictures a second", &line.pace_past, 30);
+    plot(ui, "frames per second", &line.pace_past, 30);
 }
 
 fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
@@ -446,8 +482,10 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let heads = ["Link to", "Path", "Round trip", "Lost", "Up", "Down", ""];
     table(ui, "links", &heads, |ui| {
         for link in links {
-            if name_cell(ui, &link.name, Some(&link.name) == picked.as_ref()) {
+            let is_picked = !chosen.all_links && Some(&link.name) == picked.as_ref();
+            if name_cell(ui, &link.name, is_picked) {
                 chosen.link = Some(link.name.clone());
+                chosen.all_links = false;
             }
             ui.label(number(words::path_name(link.path)))
                 .on_hover_text(words::path_said(link.path, &link.name));
@@ -460,19 +498,26 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         }
         let up: u32 = links.iter().map(|link| link.up).sum();
         let down: u32 = links.iter().map(|link| link.down).sum();
-        total_row(
-            ui,
-            &[
-                None,
-                None,
-                None,
-                Some(up.to_string()),
-                Some(down.to_string()),
-            ],
-        );
+        let cells = [
+            None,
+            None,
+            None,
+            Some(up.to_string()),
+            Some(down.to_string()),
+        ];
+        if total_row(ui, true, &cells) {
+            chosen.all_links = true;
+        }
     });
     ui.label(dim("Up and down are in kbit/s."));
-    if let Some(link) = links
+    choosing_hint(ui, true);
+    if chosen.all_links {
+        let ups: Vec<&[Option<u32>]> = links.iter().map(|l| l.up_past.as_slice()).collect();
+        let downs: Vec<&[Option<u32>]> = links.iter().map(|l| l.down_past.as_slice()).collect();
+        heading(ui, "All links over two minutes");
+        plot(ui, "up, kbit/s", &words::summed(&ups), 100);
+        plot(ui, "down, kbit/s", &words::summed(&downs), 100);
+    } else if let Some(link) = links
         .iter()
         .find(|link| Some(&link.name) == picked.as_ref())
     {

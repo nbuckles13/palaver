@@ -422,6 +422,28 @@ pub fn path_said(path: Path, name: &str) -> String {
     format!("{reach} {opened}")
 }
 
+/// Several numbers kept over time, added together second by second.
+///
+/// Each is taken to end now, so a shorter one counts for its last seconds. A second
+/// in which none has a value has none.
+#[must_use]
+pub fn summed(pasts: &[&[Option<u32>]]) -> Vec<Option<u32>> {
+    let longest = pasts.iter().map(|past| past.len()).max().unwrap_or(0);
+    (0..longest)
+        .map(|at| {
+            // Counted back from the end, where all of them are now.
+            let back = longest - at;
+            let values = pasts.iter().filter_map(|past| {
+                let place = past.len().checked_sub(back)?;
+                past.get(place).copied().flatten()
+            });
+            values.fold(None, |sum: Option<u32>, value| {
+                Some(sum.unwrap_or(0).saturating_add(value))
+            })
+        })
+        .collect()
+}
+
 /// A length of time in milliseconds, to a tenth.
 #[must_use]
 pub fn tenths(time: Duration) -> String {
@@ -984,6 +1006,16 @@ mod tests {
         assert_eq!(stalls_note(0), "none lately");
         assert_eq!(stalls_note(1), "none lately");
         assert_eq!(stalls_note(3), "3 frames at once lately");
+    }
+
+    #[test]
+    fn numbers_kept_over_time_are_added_second_by_second() {
+        let long = [Some(1), None, Some(3), Some(4)];
+        let short = [Some(10), None];
+        // The shorter one is the last two seconds; a second neither has is empty.
+        assert_eq!(summed(&[&long, &short]), [Some(1), None, Some(13), Some(4)]);
+        assert_eq!(summed(&[&[None, None]]), [None, None]);
+        assert!(summed(&[]).is_empty());
     }
 
     #[test]
