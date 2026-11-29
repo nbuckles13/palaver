@@ -25,9 +25,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// How long the thread rests between two turns: what it adds, at most, to how late a
-/// picture is shown.
-const REST: Duration = Duration::from_millis(5);
+/// How long the thread rests if no picture wakes it: how late, at most, it sees what
+/// is not a picture (a tile drawn larger, a setting of the Lab, a change of plan).
+const REST: Duration = Duration::from_millis(50);
 /// The rate a picture is coded at when its track does not say, in bits a second.
 const BITRATE: u32 = 500_000;
 
@@ -628,19 +628,23 @@ impl Show {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
+            // A picture is what cannot wait: one from the camera to code, or one
+            // from the network to show. Either wakes this thread at once.
+            let me = std::thread::current();
+            if let Some(camera) = &screen.camera {
+                let me = me.clone();
+                camera.on_new_for_work(move || me.unpark());
+            }
+            port.on_event(move || me.unpark());
             // The codecs are made on the thread that uses them.
             let mut projector = Projector::new(port, status, screen);
             let began = std::time::Instant::now();
             while !stopping.load(Ordering::Relaxed) {
                 projector.turn(began.elapsed());
-                // Not `park_timeout`: on Windows that wakes on the system's coarse
-                // clock, some fifteen milliseconds on (measured), where `sleep` keeps
-                // a timer of its own that is good to well under one.
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "the rest of a thread that works on real pictures in real time"
-                )]
-                std::thread::sleep(REST);
+                // Woken sooner by a picture either way; the rest is looked at when
+                // the time is up. (How late that is does not matter: on Windows a
+                // wait ends on the system's coarse clock, some fifteen milliseconds on.)
+                std::thread::park_timeout(REST);
             }
         });
         Self {
