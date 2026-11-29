@@ -533,9 +533,30 @@ fn small_map(ui: &mut Ui, map: &Map) {
             ember::QUIET,
         );
     }
-    ui.label(dim(
-        "Sound travels along the brighter lines; the filled dot conducts.",
-    ));
+    legend(ui);
+}
+
+/// What the lines and dots of the map mean, each beside one drawn as it is there.
+fn legend(ui: &mut Ui) {
+    let line = |ui: &mut Ui, stroke: Stroke, what: &str| {
+        let (area, _) = ui.allocate_exact_size(Vec2::new(22.0, 12.0), Sense::hover());
+        ui.painter()
+            .line_segment([area.left_center(), area.right_center()], stroke);
+        ui.label(dim(what));
+        ui.add_space(6.0);
+    };
+    let dot = |ui: &mut Ui, fill: egui::Color32, edge: Stroke, what: &str| {
+        let (area, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+        ui.painter().circle(area.center(), 5.0, fill, edge);
+        ui.label(dim(what));
+        ui.add_space(6.0);
+    };
+    ui.horizontal_wrapped(|ui| {
+        line(ui, Stroke::new(1.5, ember::QUIET), words::LEGEND_SOUND);
+        line(ui, Stroke::new(1.0, ember::LINE), words::LEGEND_SPARE);
+        dot(ui, ember::GROUND, Stroke::new(2.0, ember::EMBER), "You");
+        dot(ui, ember::TEXT, Stroke::NONE, words::LEGEND_CONDUCTS);
+    });
 }
 
 fn system(ui: &mut Ui, view: &View, own: &Own) {
