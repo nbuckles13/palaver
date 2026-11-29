@@ -30,6 +30,9 @@ use tokio::sync::watch;
 const REST: Duration = Duration::from_millis(5);
 /// The rate a picture is coded at when its track does not say, in bits a second.
 const BITRATE: u32 = 500_000;
+/// The least height coded on the graphics hardware. Below it the processor is as
+/// quick, starts at once, and leaves the hardware's few encoders for the sizes they help.
+pub const HARDWARE_FROM: u32 = 360;
 
 /// What coding has come to so far, one way.
 #[derive(Debug, Default)]
@@ -630,7 +633,9 @@ impl Projector {
                 key_every: Some(key_every),
                 ..Settings::new(size, bitrate)
             };
-            let codec = CameraEncoder::new(settings, prefer)?;
+            let small = size.height() < HARDWARE_FROM;
+            let asked = if small { Prefer::Software } else { prefer };
+            let codec = CameraEncoder::new(settings, asked)?;
             made.insert(track.rendition.clone(), (bitrate, key_every, prefer));
             let count = meter.sent_of(&track.rendition);
             Ok(Timed { codec, count })
