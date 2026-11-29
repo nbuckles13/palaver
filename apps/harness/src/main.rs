@@ -18,7 +18,7 @@
 //!                                           of the first screen, or with a name, of a
 //!                                           meeting started under it, or joined by
 //!                                           the ticket in the file; with a tab
-//!                                           (audio, video, network, system), that
+//!                                           (audio, video, network, system, lab), that
 //!                                           tab of the details, and with a layout
 //!                                           (circle, grid, map), the people so laid out;
 //!                                           with a place, the pointer put there first

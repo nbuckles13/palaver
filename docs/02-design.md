@@ -585,6 +585,14 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   first has been quiet longest, and nobody else moves. While another page is looked at
   nothing moves at all, and it is put right on coming back. Only the pictures on the
   page being looked at are watched, so a picture nobody sees costs nothing to send.
+- **What can be changed** (`lab`). The numbers that were fixed in the code are kept
+  in one place that the window, the session and the coding thread all read, and the
+  details' Lab tab changes them. The coding thread looks every turn: a size is
+  chosen by the stretch and the largest size allowed as they now stand, and an
+  encoder whose rate or key-frame spacing has changed is made again, its groups
+  numbered on from where they were. The session looks five times a second: a size
+  of the camera taken off, or given another rate, is told to the meeting as a
+  changed offer. The sound's settings are read when a meeting is started.
 - **Who watches what**. Each node's report lists the video tracks it has on its
   screen, by alias (not what it passes on for others). From everyone's, anyone counts
   a track's watchers: a sender by itself knows only whether anyone asks. The count

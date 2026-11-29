@@ -6,6 +6,7 @@
 
 use crate::check::{Finding, Found, MicCheck};
 use crate::details::{self, Own};
+use crate::lab::Bench;
 use crate::pages::{self, Pages};
 use crate::picture::{Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
@@ -213,10 +214,8 @@ fn empty_tile(ui: &mut Ui, room: Vec2, initials: Option<&str>) -> Rect {
     area
 }
 
-/// How many places the circle's floor has, and how long someone keeps one after they
-/// were last heard.
+/// How many places the circle's floor has.
 const FLOOR: usize = 3;
-const FLOOR_FOR: Duration = Duration::from_secs(20);
 
 /// How the people in a meeting are laid out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -299,6 +298,8 @@ pub struct Window {
     /// Who has the floor in the circle: the same rule as the grid's first page, three
     /// to it.
     floor: Pages,
+    /// What may be changed while the program runs: the details' Lab tab changes it.
+    bench: Arc<Bench>,
     to_a_page: Option<usize>,
     /// Whether the details stand beside the meeting, and what of them is looked at.
     details: Drawer,
@@ -359,13 +360,18 @@ impl Window {
             slot.on_new(move || context.request_repaint());
         };
         let camera = pattern.then(|| Arc::new(Slot::default()));
-        let screen = Screen::new(camera.clone(), PATTERN);
+        let bench = Arc::new(Bench::tuned(setup.tuning));
+        let screen = Screen {
+            bench: Arc::clone(&bench),
+            ..Screen::new(camera.clone(), PATTERN)
+        };
         let redraw = context.clone();
         screen.wall.on_new(move || redraw.request_repaint());
         let wall = Arc::clone(&screen.wall);
-        let session = Session::start(setup.tuning, Some(screen));
+        let session = Session::start(Arc::clone(&bench), Some(screen));
         let mut window = Self::over(session, Some(MicCheck::start()), setup);
         window.watch_wall(wall);
+        window.bench = bench;
         if let (Some(slot), Some(size)) = (camera, Size::new(PATTERN.0, PATTERN.1)) {
             waking(&slot);
             window.feed = Some(match coded {
@@ -385,6 +391,12 @@ impl Window {
     /// Show what is put into `slot` as this machine's own picture.
     pub fn watch(&mut self, slot: Arc<Slot>) {
         self.own = Some(Tile::new(slot));
+    }
+
+    /// What may be changed while the program runs, as the Lab tab changes it.
+    #[must_use]
+    pub fn bench(&self) -> Arc<Bench> {
+        Arc::clone(&self.bench)
     }
 
     /// Show what is put on `wall` as the pictures of the others, each while the session
@@ -434,6 +446,7 @@ impl Window {
                 .unwrap_or_default(),
             pages: Pages::default(),
             floor: Pages::default(),
+            bench: Arc::new(Bench::tuned(setup.tuning)),
             to_a_page: None,
             feed: None,
             sent: None,
@@ -825,12 +838,14 @@ impl Window {
             .filter(|person| !person.me)
             .map(|person| (person.id.clone(), person.speaking))
             .collect();
+        let lab = self.bench.get();
+        self.floor.set_speaks_for(lab.speaks_for);
         self.floor.note(at, &others, FLOOR);
         let on_floor: Vec<ParticipantId> = self
             .floor
             .shown(FLOOR)
             .iter()
-            .filter(|who| self.floor.heard_within(who, at, FLOOR_FOR))
+            .filter(|who| self.floor.heard_within(who, at, lab.floor_for))
             .cloned()
             .collect();
         // Each place on the floor: a third of half the room, in the shape of a screen.
@@ -1165,6 +1180,7 @@ impl Window {
             .map(|person| (person.id.clone(), person.speaking))
             .collect();
         let to_a_page = self.tiles_to_a_page(others.len());
+        self.pages.set_speaks_for(self.bench.get().speaks_for);
         self.pages.note(self.opened.elapsed(), &speaking, to_a_page);
         self.grid_bar(ui, others.len());
         // The bar may have turned the page or changed how many are on it.
@@ -1281,6 +1297,7 @@ impl Window {
             .fill(ember::GROUND)
             .inner_margin(egui::Margin::symmetric(28, 20));
         let own = Own {
+            bench: Some(Arc::clone(&self.bench)),
             drawn: self.own.as_ref().and_then(|tile| tile.shown),
             looped: self.sent.as_ref().map(|(_, coding)| {
                 let cost = coding.cost();

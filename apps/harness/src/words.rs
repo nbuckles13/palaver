@@ -5,6 +5,7 @@
 
 use crate::check::Finding;
 use crate::history::Path;
+use palaver_media::process::NoiseStrength;
 use palaver_sdk::{Open, Reach};
 use std::time::Duration;
 
@@ -442,6 +443,55 @@ pub fn summed(pasts: &[&[Option<u32>]]) -> Vec<Option<u32>> {
             })
         })
         .collect()
+}
+
+/// What a strength of noise removal is called; `None` leaves it to the ear.
+#[must_use]
+pub const fn noise_name(noise: Option<NoiseStrength>) -> &'static str {
+    match noise {
+        None => "By ear",
+        Some(NoiseStrength::Low) => "Low",
+        Some(NoiseStrength::Moderate) => "Moderate",
+        Some(NoiseStrength::High) => "High",
+        Some(NoiseStrength::VeryHigh) => "Very high",
+    }
+}
+
+/// What the largest size to ask for is called, by its height; `None` is no limit.
+#[must_use]
+pub fn largest_name(largest: Option<u32>) -> String {
+    largest.map_or_else(
+        || String::from("Whatever is offered"),
+        |high| format!("{high}p"),
+    )
+}
+
+/// The size of a camera's picture whole (`place` nought), halved or quartered: as its
+/// measure if the camera's is known, and in words if not.
+#[must_use]
+pub fn size_name(camera: Option<(u32, u32)>, place: usize) -> String {
+    let by = 1u32 << place.min(2);
+    match camera {
+        Some((width, height)) => format!("{} × {}", width / by, height / by),
+        None => String::from(["Whole", "Halved", "Quartered"][place.min(2)]),
+    }
+}
+
+/// The rate a size of a camera is usually coded at, in thousands of bits a second.
+#[must_use]
+pub const fn usual_kbit(camera: Option<(u32, u32)>, place: usize) -> u32 {
+    let high = match camera {
+        Some((_, height)) => height >> if place > 2 { 2 } else { place },
+        // A camera not yet seen is taken to be 720 high.
+        None => 720 >> if place > 2 { 2 } else { place },
+    };
+    if high >= 720 {
+        1500
+    } else if high >= 360 {
+        500
+    } else {
+        150
+    }
 }
 
 /// A length of time in milliseconds, to a tenth.
@@ -1016,6 +1066,29 @@ mod tests {
         assert_eq!(summed(&[&long, &short]), [Some(1), None, Some(13), Some(4)]);
         assert_eq!(summed(&[&[None, None]]), [None, None]);
         assert!(summed(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_labs_choices_have_names() {
+        assert_eq!(noise_name(None), "By ear");
+        assert_eq!(noise_name(Some(NoiseStrength::VeryHigh)), "Very high");
+        assert_eq!(largest_name(None), "Whatever is offered");
+        assert_eq!(largest_name(Some(360)), "360p");
+        assert_eq!(size_name(Some((1280, 720)), 0), "1280 × 720");
+        assert_eq!(size_name(Some((1280, 720)), 2), "320 × 180");
+        assert_eq!(size_name(None, 1), "Halved");
+        // The usual rates, by height: as the sizes are offered.
+        let camera = Some((1280, 720));
+        assert_eq!(
+            [
+                usual_kbit(camera, 0),
+                usual_kbit(camera, 1),
+                usual_kbit(camera, 2)
+            ],
+            [1500, 500, 150]
+        );
+        assert_eq!(usual_kbit(Some((640, 360)), 0), 500);
+        assert_eq!(usual_kbit(None, 0), 1500);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test may stop where it stands")]
 
+use palaver_harness::lab::Lab;
 use palaver_harness::picture::Slot;
 use palaver_harness::show::{Projector, Screen, Seat};
 use palaver_media::picture::{Pattern, Size};
@@ -26,11 +27,7 @@ fn machine(network: &MemoryNetwork, name: &str, camera: bool) -> Machine {
     // A camera 640 by 360 is offered at that size, halved and quartered.
     let screen = Screen::new(camera.then(|| Arc::new(Slot::default())), (640, 360));
     let options = Options {
-        cameras: if camera {
-            screen.offers.clone()
-        } else {
-            Vec::new()
-        },
+        cameras: if camera { screen.offers() } else { Vec::new() },
         ..Options::named(name)
     };
     let (mut participant, call) =
@@ -173,4 +170,53 @@ async fn a_picture_drawn_larger_changes_to_a_larger_size_without_stopping() {
     assert_ne!(bo.projector.showing()[&id(&ana)], small);
     assert_eq!(bo.screen.meter.failed(), None);
     assert_eq!(ana.screen.meter.failed(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_lab_says_is_followed_while_the_meeting_lasts() {
+    let network = MemoryNetwork::new();
+    let mut ana = machine(&network, "Ana", true);
+    let mut bo = machine(&network, "Bo", false);
+    ana.participant.create_meeting().await;
+    bo.participant
+        .join(vec![ana.participant.address().clone()])
+        .await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    let seat = bo.screen.wall.of(&id(&ana));
+    let across = |seat: &Seat| seat.slot.newer_than(0).map(|(_, p)| p.size().width());
+    let mut clock = Clock::new();
+
+    // Drawn 300 high, Bo watches the size 360 high.
+    bo.screen.wall.set_tall(300);
+    for _ in 0..30 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(across(&seat), Some(640));
+
+    // Told to ask for nothing above 180, and to change at once: it does.
+    let lab = bo.screen.bench.get();
+    bo.screen.bench.set(Lab {
+        largest: Some(180),
+        hold: Duration::ZERO,
+        ..lab
+    });
+    for _ in 0..20 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(across(&seat), Some(320));
+
+    // Ana's encoder is made again for another rate and another spacing of key frames,
+    // and the picture goes on, its groups numbered on from where they were.
+    let mut lab = ana.screen.bench.get();
+    lab.sizes[1].kbit = Some(90);
+    lab.key_every = Duration::from_secs(1);
+    ana.screen.bench.set(lab);
+    let before = seat.slot.count();
+    for _ in 0..60 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert!(seat.slot.count() >= before + 40, "the picture stopped");
+    assert_eq!(across(&seat), Some(320));
+    assert_eq!(ana.screen.meter.failed(), None);
+    assert_eq!(bo.screen.meter.failed(), None);
 }

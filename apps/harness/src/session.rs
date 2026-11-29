@@ -12,14 +12,15 @@
 
 use crate::history::{Filmed, Heard, History, Linked, Past, Shown};
 pub use crate::history::{Flowed, LinkLine, Path, PictureLine, SentLine, VoiceLine};
-use crate::live::{Live, Reading, Tuning};
+use crate::lab::Bench;
+use crate::live::{Live, Reading};
 use crate::show::{Meter, Screen, Show, Wall, others};
 use palaver_media::Channels;
 use palaver_net::quic::QuicOptions;
 use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
-use palaver_sdk::{Call, LinkGauge, Options, Participant, Status, entry_points};
+use palaver_sdk::{Call, LinkGauge, Offer, Options, Participant, Status, entry_points};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -374,9 +375,10 @@ impl Sound for Live {
 }
 
 /// The real thing: nodes over QUIC, sound on the system's devices.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Real {
-    pub tuning: Tuning,
+    /// Where the sound's settings are read from, each time a meeting is started.
+    pub bench: Arc<Bench>,
 }
 
 impl World for Real {
@@ -388,7 +390,7 @@ impl World for Real {
         options: Options,
     ) -> Result<(Participant, Call), String> {
         let options = Options {
-            jitter: self.tuning.applied(options.jitter),
+            jitter: self.bench.get().tuning.applied(options.jitter),
             ..options
         };
         Participant::on_quic(QuicOptions::default(), Vec::new(), secret, options)
@@ -396,8 +398,9 @@ impl World for Real {
     }
 
     fn sound(&mut self, call: Call, playout: Channels) -> Result<Live, Box<NoSound>> {
-        let cleaning = Some(self.tuning.cleaning());
-        Live::start(call, cleaning, playout, self.tuning).map_err(|failed| {
+        let tuning = self.bench.get().tuning;
+        let cleaning = Some(tuning.cleaning());
+        Live::start(call, cleaning, playout, tuning).map_err(|failed| {
             Box::new(NoSound {
                 why: format!("Sound: {}", failed.error),
                 call: failed.call,
@@ -424,7 +427,7 @@ const fn name_of(network: Network) -> &'static str {
 impl Session {
     /// Start the thread. It ends when the session is dropped.
     #[must_use]
-    pub fn start(tuning: Tuning, screen: Option<Screen>) -> Self {
+    pub fn start(bench: Arc<Bench>, screen: Option<Screen>) -> Self {
         let (orders, taken) = unbounded_channel();
         let view = Arc::new(Mutex::new(View::default()));
         let shown = Arc::clone(&view);
@@ -438,7 +441,7 @@ impl Session {
                 });
                 return;
             };
-            runtime.block_on(run(taken, &shown, Real { tuning }, screen));
+            runtime.block_on(run(taken, &shown, Real { bench }, screen));
         });
         Self { orders, view }
     }
@@ -673,9 +676,24 @@ impl Asked<'_> {
             cameras: self
                 .screen
                 .filter(|screen| screen.camera.is_some())
-                .map(|screen| screen.offers.clone())
+                .map(Screen::offers)
                 .unwrap_or_default(),
             ..Options::named(self.name)
+        }
+    }
+
+    /// What the camera offers may be changed while the meeting lasts: if it is not
+    /// what the meeting was last told (`offered`), tell it.
+    async fn offer_again(
+        &self,
+        participant: &Participant,
+        offered: &mut Vec<Offer>,
+        playout: Channels,
+    ) {
+        let offers = self.options(playout).cameras;
+        if offers != *offered {
+            participant.offer_cameras(offers.clone()).await;
+            *offered = offers;
         }
     }
 
@@ -744,6 +762,8 @@ async fn meeting<W: World>(
     pulse.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut gauges = Gauges::new(asked.screen);
     let mut replied = false;
+    // What this machine's camera offers, as the meeting was last told.
+    let mut offered = asked.options(playout).cameras;
     let ended = loop {
         tokio::select! {
             _ = beat.tick() => {}
@@ -769,6 +789,7 @@ async fn meeting<W: World>(
         if !live.running() {
             break Err(String::from("The sound stopped."));
         }
+        asked.offer_again(&participant, &mut offered, playout).await;
         let status = participant.control().status().borrow().clone();
         if let (true, false, Some(invitation)) = (status.nobody_answers, replied, &invitation) {
             // It cannot get in on its own. Its public address is wanted now, for the

@@ -10,6 +10,7 @@
 //! network nor the window has to spare. The work of each turn is in [`Projector`], which
 //! never waits, so that tests can turn it by hand.
 
+use crate::lab::Bench;
 use crate::picture::{PER_SECOND, Slot};
 use palaver_media::picture::Picture;
 use palaver_media::video::{
@@ -29,9 +30,6 @@ use tokio::sync::watch;
 const REST: Duration = Duration::from_millis(5);
 /// The rate a picture is coded at when its track does not say, in bits a second.
 const BITRATE: u32 = 500_000;
-/// A key frame by itself this often, in pictures: ten seconds. Whoever needs one sooner
-/// asks.
-const KEY_EVERY: u32 = 300;
 
 /// What coding has come to so far, one way.
 #[derive(Debug, Default)]
@@ -307,8 +305,10 @@ pub struct Screen {
     /// Where this machine's own pictures are put, if it makes any: they are sent to
     /// whoever watches.
     pub camera: Option<Arc<Slot>>,
-    /// The sizes of its camera this machine offers the meeting, if it has one.
-    pub offers: Vec<Offer>,
+    /// How large the camera's pictures are, across and down.
+    pub size: (u32, u32),
+    /// What may be changed while the program runs.
+    pub bench: Arc<Bench>,
     /// Where the pictures of the others are put.
     pub wall: Arc<Wall>,
     pub meter: Arc<Meter>,
@@ -321,10 +321,21 @@ impl Screen {
     pub fn new(camera: Option<Arc<Slot>>, size: (u32, u32)) -> Self {
         Self {
             camera,
-            offers: Offer::sizes_of(size.0, size.1, PER_SECOND),
+            size,
+            bench: Arc::new(Bench::default()),
             wall: Arc::new(Wall::default()),
             meter: Arc::new(Meter::default()),
         }
+    }
+}
+
+impl Screen {
+    /// The sizes of its camera this machine offers the meeting now.
+    #[must_use]
+    pub fn offers(&self) -> Vec<Offer> {
+        self.bench
+            .get()
+            .offers(self.size.0, self.size.1, PER_SECOND)
     }
 }
 
@@ -344,16 +355,30 @@ pub fn others(tracks: &[VideoTrack]) -> Vec<(&ParticipantId, Vec<&VideoTrack>)> 
 
 /// Which of the sizes someone offers to watch for a picture drawn `tall` pixels high.
 ///
-/// The smallest that need not be stretched by more than a quarter to fill it; the
-/// largest there is, if none is that large. (A picture a pixel higher than a size is
-/// not worth the next size up, which costs three times as much to send.) A track that
-/// does not say what it is is taken only when none does.
+/// The smallest that need not be stretched by more than `stretch` percent to fill it;
+/// the largest there is, if none is that large. (A picture a pixel higher than a size
+/// is not worth the next size up, which costs three times as much to send.) Nothing
+/// higher than `largest` is taken while anything else is offered. A track that does
+/// not say what it is is taken only when none does.
 #[must_use]
-pub fn pick<'a>(sizes: &[&'a VideoTrack], tall: u32) -> Option<&'a VideoTrack> {
+pub fn pick<'a>(
+    sizes: &[&'a VideoTrack],
+    tall: u32,
+    stretch: u32,
+    largest: Option<u32>,
+) -> Option<&'a VideoTrack> {
     let high = |track: &VideoTrack| track.shape.map(|shape| shape.height);
+    // Nothing above the largest that may be asked for, unless there is nothing else.
+    let allowed: Vec<&VideoTrack> = sizes
+        .iter()
+        .copied()
+        .filter(|track| largest.is_none_or(|most| high(track).is_none_or(|high| high <= most)))
+        .collect();
+    let sizes: &[&VideoTrack] = if allowed.is_empty() { sizes } else { &allowed };
     let covers = |track: &VideoTrack| {
         high(track).is_some_and(|high| {
-            let stretched = u64::from(high).saturating_mul(u64::from(100 + STRETCH)) / 100;
+            let stretched =
+                u64::from(high).saturating_mul(u64::from(stretch.saturating_add(100))) / 100;
             stretched >= u64::from(tall)
         })
     };
@@ -364,16 +389,6 @@ pub fn pick<'a>(sizes: &[&'a VideoTrack], tall: u32) -> Option<&'a VideoTrack> {
         .or_else(|| said().max_by_key(|track| high(track)))
         .or_else(|| sizes.first().copied())
 }
-
-/// How far a size may be stretched before the next size up is asked for, in percent.
-///
-/// A share of its height and not a count of pixels: a few pixels are much to a small
-/// size and nothing to a large one.
-pub const STRETCH: u32 = 25;
-
-/// How long another size must have been the one to watch before it is changed to:
-/// a window being dragged larger passes through many sizes.
-const HOLD: Duration = Duration::from_millis(500);
 
 /// Someone whose picture is watched.
 struct Watched {
@@ -394,6 +409,9 @@ pub struct Projector {
     /// The count of the last of this machine's pictures that was taken.
     seen: u64,
     watching: BTreeMap<ParticipantId, Watched>,
+    /// What the encoder of each size of the camera was made for: its rate, and how
+    /// often it makes a key frame by itself.
+    made: BTreeMap<Vec<u8>, (u32, u32)>,
 }
 
 impl Projector {
@@ -405,6 +423,7 @@ impl Projector {
             seen: screen.camera.as_ref().map_or(0, |slot| slot.count()),
             screen,
             watching: BTreeMap::new(),
+            made: BTreeMap::new(),
         }
     }
 
@@ -422,6 +441,7 @@ impl Projector {
     /// Watch everyone the plan has a picture of, each at the size that suits how
     /// large it is drawn at `at`, and nobody the plan no longer has.
     fn watch_others(&mut self, at: Duration) {
+        let lab = self.screen.bench.get();
         let tracks = self.pictures.tracks();
         // Only what is on the screen is watched: a picture nobody looks at costs its
         // sender and every link on the way.
@@ -442,11 +462,12 @@ impl Projector {
         }
         for (who, sizes) in &others {
             let tall = self.screen.wall.tall_of(who);
-            let Some(choice) = pick(sizes, tall).map(|track| track.alias) else {
+            let picked = pick(sizes, tall, lab.stretch, lab.largest);
+            let Some(choice) = picked.map(|track| track.alias) else {
                 continue;
             };
             let offered = |alias: &u64| sizes.iter().any(|track| track.alias == *alias);
-            self.settle(who, choice, offered, at);
+            self.settle(who, choice, offered, (at, lab.hold));
         }
         let who: Vec<&ParticipantId> = others.iter().map(|(who, _)| *who).collect();
         self.screen.wall.keep(&who);
@@ -458,7 +479,7 @@ impl Projector {
         who: &ParticipantId,
         choice: u64,
         offered: impl Fn(&u64) -> bool,
-        at: Duration,
+        (at, hold): (Duration, Duration),
     ) {
         let seat = self.screen.wall.of(who);
         let watched = self.watching.entry(who.clone()).or_insert_with(|| Watched {
@@ -485,7 +506,7 @@ impl Projector {
                 _ => at,
             };
             watched.wish = Some((choice, since));
-            at.saturating_sub(since) >= HOLD
+            at.saturating_sub(since) >= hold
         };
         let mut begun = None;
         if change {
@@ -561,13 +582,30 @@ impl Projector {
             return;
         };
         self.seen = seen;
-        let filmed = self.pictures.film_all(&picture, |track, size| {
+        // An encoder is made for a rate and for how often it makes key frames; where
+        // either has been changed, it is made again.
+        let lab = self.screen.bench.get();
+        let key_every = lab.key_every_frames(PER_SECOND);
+        self.pictures.set_key_gap(lab.key_gap);
+        let wanted = |track: &VideoTrack| {
             let bitrate = track.shape.map_or(BITRATE, |shape| shape.bitrate);
+            (bitrate, key_every)
+        };
+        for track in self.pictures.tracks().iter().filter(|track| track.own) {
+            let stale = self.made.get(&track.rendition);
+            if stale.is_some_and(|made| *made != wanted(track)) {
+                self.pictures.renew_camera(&track.rendition);
+            }
+        }
+        let made = &mut self.made;
+        let filmed = self.pictures.film_all(&picture, |track, size| {
+            let (bitrate, key_every) = wanted(track);
             let settings = Settings {
-                key_every: Some(KEY_EVERY),
+                key_every: Some(key_every),
                 ..Settings::new(size, bitrate)
             };
             let codec = SoftwareEncoder::new(settings)?;
+            made.insert(track.rendition.clone(), (bitrate, key_every));
             let count = meter.sent_of(&track.rendition);
             Ok(Timed { codec, count })
         });
@@ -652,7 +690,7 @@ mod tests {
             track(3, 1, Some(360), false),
         ];
         let sizes: Vec<&VideoTrack> = offered.iter().collect();
-        let picked = |tall| pick(&sizes, tall).map(|track| track.alias);
+        let picked = |tall| pick(&sizes, tall, 25, None).map(|track| track.alias);
         assert_eq!(picked(0), Some(2));
         assert_eq!(picked(180), Some(2));
         // A little larger than a size is still that size, stretched: up to a quarter.
@@ -664,9 +702,17 @@ mod tests {
         assert_eq!(picked(2000), Some(1));
         // A track that does not say what it is is taken only when none does.
         let (unsaid, small) = (track(7, 1, None, false), track(8, 1, Some(90), false));
-        assert_eq!(pick(&[&unsaid, &small], 500).map(|t| t.alias), Some(8));
-        assert_eq!(pick(&[&unsaid], 500).map(|t| t.alias), Some(7));
-        assert_eq!(pick(&[], 500), None);
+        let only = |sizes: &[&VideoTrack]| pick(sizes, 500, 25, None).map(|t| t.alias);
+        assert_eq!(only(&[&unsaid, &small]), Some(8));
+        assert_eq!(only(&[&unsaid]), Some(7));
+        assert_eq!(only(&[]), None);
+        // With no stretching allowed, a pixel over a size is the next size up.
+        assert_eq!(pick(&sizes, 181, 0, None).map(|t| t.alias), Some(3));
+        // Nothing above the largest that may be asked for, however large it is drawn;
+        // and if all of them are above it, the smallest of those.
+        assert_eq!(pick(&sizes, 2000, 25, Some(360)).map(|t| t.alias), Some(3));
+        assert_eq!(pick(&sizes, 100, 25, Some(360)).map(|t| t.alias), Some(2));
+        assert_eq!(pick(&sizes, 2000, 25, Some(90)).map(|t| t.alias), Some(1));
     }
 
     #[test]

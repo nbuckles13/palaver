@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// How long someone on another page must have been speaking before they are brought to
-/// the first: a cough does not move anyone.
+/// the first, unless told otherwise: a cough does not move anyone.
 pub const SPEAKS_FOR: Duration = Duration::from_secs(2);
 /// A pause shorter than this is part of the same speaking.
 pub const PAUSE: Duration = Duration::from_secs(1);
@@ -29,13 +29,26 @@ struct Spoke {
 }
 
 /// Everyone else in the meeting, in their places.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Pages {
     /// Everyone, in the order of their places: the first page's first.
     order: Vec<ParticipantId>,
     /// The page being looked at, counted from nought.
     page: usize,
     spoke: BTreeMap<ParticipantId, Spoke>,
+    /// How long someone on another page must have been speaking to be brought over.
+    speaks_for: Duration,
+}
+
+impl Default for Pages {
+    fn default() -> Self {
+        Self {
+            order: Vec::new(),
+            page: 0,
+            spoke: BTreeMap::new(),
+            speaks_for: SPEAKS_FOR,
+        }
+    }
 }
 
 impl Pages {
@@ -76,7 +89,7 @@ impl Pages {
             let Some(spoke) = self.order.get(place).and_then(|id| self.spoke.get(id)) else {
                 continue;
             };
-            if !speaking_now(spoke) || spoke.last.saturating_sub(spoke.since) < SPEAKS_FOR {
+            if !speaking_now(spoke) || spoke.last.saturating_sub(spoke.since) < self.speaks_for {
                 continue;
             }
             // Of those on the first page not speaking, the one last heard longest ago;
@@ -97,6 +110,12 @@ impl Pages {
                 self.order.swap(first, place);
             }
         }
+    }
+
+    /// Someone on another page is brought to the first once they have been speaking
+    /// for `speaks_for`, from now on.
+    pub const fn set_speaks_for(&mut self, speaks_for: Duration) {
+        self.speaks_for = speaks_for;
     }
 
     /// How many pages there are, with `to_a_page` tiles to each: one at the least.
@@ -236,6 +255,22 @@ mod tests {
             !pages.heard_within(&id(1), secs(10), secs(20)),
             "never heard"
         );
+    }
+
+    #[test]
+    fn how_long_someone_must_speak_to_be_brought_over_can_be_changed() {
+        let mut pages = Pages::default();
+        pages.set_speaks_for(secs(5));
+        for at in 0..=4 {
+            pages.note(secs(at), &six(&[6]), 4);
+        }
+        assert_eq!(shown(&pages, 4), [1, 2, 3, 4], "four seconds is not five");
+        pages.note(secs(5), &six(&[6]), 4);
+        assert_eq!(shown(&pages, 4), [1, 2, 3, 6]);
+        // At once, with no wait at all.
+        pages.set_speaks_for(Duration::ZERO);
+        pages.note(secs(20), &six(&[5]), 4);
+        assert_eq!(shown(&pages, 4), [1, 2, 5, 6]);
     }
 
     #[test]

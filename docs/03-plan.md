@@ -406,7 +406,7 @@ target where it was when the lateness is a trend and not a scatter, and shed soo
 ### The statistics panel
 
 The details slide out beside the meeting (the window grows by their width), in tabs:
-Audio, Video, Network, System. Each is a table of the numbers as they stand, with a
+Audio, Video, Network, System, and Lab (what can be changed: see below). Each is a table of the numbers as they stand, with a
 total under the columns that add up (frames lost, kbit/s, key frames asked for; not a
 delay or a size), a small line in each row, and under the table the lines of whichever
 row is chosen (or of all of them together, where the total can be chosen), over the
@@ -442,12 +442,18 @@ whether a muted sender should send the same, for the measurements' sake.
 
 To do:
 
-- A Lab tab: the numbers that are fixed in the code today, each to be changed while
-  the meeting runs (noise removal, the jitter buffer's floor and margin, the speaker's
-  lead, voices heard at once, the wait before changing a picture's size, how far a
-  size may be stretched before the next is asked for (a percentage), the sizes on
-  offer and their rates, key frames). Keeping what was chosen from one run to the next
-  comes after.
+- More in the Lab tab. It has: for sound (taking hold when a meeting is next
+  started) noise removal, the jitter buffer's floor and margin, the speaker's lead;
+  for pictures shown (at once) how far a size may be stretched before the next is
+  asked for, the wait before changing size, the largest size to ask for, how long
+  someone speaks before they are brought to the first page, how long a place on the
+  floor is kept; for pictures sent (at once) which sizes are offered and at what
+  rates, how often a key frame comes by itself, and how near together asked ones may
+  be. Still to add: how many voices are heard at once (the conductor's to say, in
+  the plan), pictures a second (the camera's), the sound's settings changed while a
+  meeting runs, and keeping what was chosen from one run to the next. From the first
+  drawing, later: a made-up voice or a file for a microphone, a link made worse on
+  purpose, a filler track for load.
 - An Events tab: the plan's changes, links made and lost, sizes changed.
 - More to draw as it comes: what the microphone sends, each hop of a voice that came
   by more than one.
