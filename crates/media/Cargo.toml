@@ -15,6 +15,8 @@ palaver-opus = { workspace = true }
 sonora = { workspace = true }
 # H.264 in software: the first backend behind `video`.
 openh264 = { workspace = true }
+# H.264 on the graphics hardware, on Windows; on other systems it holds nothing.
+palaver-mf = { workspace = true }
 
 [lints]
 workspace = true

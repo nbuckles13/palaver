@@ -98,7 +98,14 @@ Exit: transport, draft and codec approach chosen; workspace skeleton; CI on Linu
         a gap; the bot offers all three. Done: the size follows how large the
         picture is drawn and nothing else; following what the network can carry
         comes with the work on bad networks.
-  5. Hardware encoding on Windows.
+  5. Hardware encoding on Windows. Done for the encoder (Media Foundation, with the
+     processor's encoder wherever the hardware has none or gives up; the Lab can
+     choose). Left for later, each where a measurement calls for it: decoding on the
+     hardware; handing the encoder a picture that is already on the graphics card
+     (with camera capture); making the three encoders off the thread that shows the
+     pictures (each takes a quarter of a second to start); and, before anything is
+     given out, a Windows without Media Foundation (the N editions), where the
+     program as built would not start at all.
 - Default routes, hop-by-hop resolution, dedupe; every edge khef peered with ≥2 khefs.
 - Roster, self mute (of the microphone, done; of the camera, to do: see "Turning the
   camera off"), host role, catalog track.

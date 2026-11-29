@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 /// Directories of the crates that wrap a C library, with a trailing slash.
-pub const C_WRAPPERS: &[&str] = &["crates/opus/"];
+pub const C_WRAPPERS: &[&str] = &["crates/opus/", "crates/mf/"];
 
 // Built in pieces so that this file does not contain what it searches for.
 const KEYWORD: &str = concat!("un", "safe");

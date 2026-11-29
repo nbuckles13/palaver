@@ -352,6 +352,10 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     assert!(desk.shows("Bo over two minutes") && !desk.shows("All pictures over two minutes"));
     desk.show(|view| view.details.picture_trouble = Some(String::from("no codec")));
     assert!(desk.shows("Pictures stopped: no codec"));
+    // Where the camera is coded is said once anything is.
+    assert!(!desk.shows("Coded on the graphics hardware."));
+    desk.show(|view| view.details.on_hardware = (3, 3));
+    assert!(desk.shows("Coded on the graphics hardware."));
     // Someone who leaves takes their picture along.
     desk.show(|view| {
         view.people.truncate(2);
@@ -718,6 +722,7 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
         "Keeps the floor for",
         "Key frame by itself every",
         "Halved",
+        "Coded by",
     ] {
         assert!(desk.shows(row), "{row}");
     }

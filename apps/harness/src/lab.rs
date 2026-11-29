@@ -6,6 +6,7 @@
 //! next time a meeting is started. Nothing here is kept from one run to the next.
 
 use crate::live::Tuning;
+use palaver_media::video::Prefer;
 use palaver_sdk::{Offer, Shape};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -42,6 +43,8 @@ pub struct Lab {
     pub key_every: Duration,
     /// The fewest frames between two key frames made because they were asked for.
     pub key_gap: u32,
+    /// Which encoder codes this machine's camera, where there is a choice.
+    pub encoder: Prefer,
 }
 
 impl Default for Lab {
@@ -61,6 +64,7 @@ impl Default for Lab {
             sizes: [usual; 3],
             key_every: Duration::from_secs(10),
             key_gap: 15,
+            encoder: Prefer::Hardware,
         }
     }
 }

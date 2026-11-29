@@ -14,6 +14,7 @@ use eframe::egui::{
     self, Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use palaver_media::process::NoiseStrength;
+use palaver_media::video::Prefer;
 use palaver_proto::ParticipantId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -386,6 +387,10 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             "Watched by: how many say they have it on the screen. A size is made while \
              anyone asks for it.",
         ));
+        let (hardware, all) = view.details.on_hardware;
+        if let Some(said) = words::coded_said(hardware, all) {
+            ui.label(dim(&said));
+        }
     }
     if let Some(looped) = &own.looped {
         ui.label(dim(looped));
@@ -827,6 +832,16 @@ fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
             (0, 90),
             " frames",
         );
+        ui.label(RichText::new("Coded by").small().color(ember::QUIET))
+            .on_hover_text(words::ENCODER_HINT);
+        egui::ComboBox::from_id_salt("lab-encoder")
+            .selected_text(words::encoder_name(lab.encoder))
+            .show_ui(ui, |ui| {
+                for choice in [Prefer::Hardware, Prefer::Software] {
+                    ui.selectable_value(&mut lab.encoder, choice, words::encoder_name(choice));
+                }
+            });
+        ui.end_row();
     });
     ui.label(dim(
         "A size taken off is withdrawn from the meeting; whoever watched it moves to another.",
@@ -842,6 +857,13 @@ fn lab(ui: &mut Ui, own: &Own) {
     };
     let before = bench.get();
     let mut lab = before;
+    // At the top, where it is in reach however long the list below grows.
+    ui.horizontal(|ui| {
+        if ui.button("Back to the usual").clicked() {
+            lab = Lab::default();
+        }
+        ui.label(dim("Nothing here is kept when the program closes."));
+    });
     lab_sound(ui, &mut lab);
     lab_shown(ui, &mut lab);
     lab_sent(
@@ -849,11 +871,6 @@ fn lab(ui: &mut Ui, own: &Own) {
         &mut lab,
         own.drawn.map(|(width, height, _)| (width, height)),
     );
-    ui.add_space(8.0);
-    if ui.button("Back to the usual").clicked() {
-        lab = Lab::default();
-    }
-    ui.label(dim("Nothing here is kept when the program closes."));
     if lab != before {
         bench.set(lab);
     }

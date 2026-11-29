@@ -7,6 +7,7 @@ use palaver_harness::lab::Lab;
 use palaver_harness::picture::Slot;
 use palaver_harness::show::{Projector, Screen, Seat};
 use palaver_media::picture::{Pattern, Size};
+use palaver_media::video::Prefer;
 use palaver_net::memory::MemoryNetwork;
 use palaver_proto::{ParticipantId, Secret};
 use palaver_sdk::{Call, Options, Participant, Status};
@@ -217,6 +218,21 @@ async fn what_the_lab_says_is_followed_while_the_meeting_lasts() {
     }
     assert!(seat.slot.count() >= before + 40, "the picture stopped");
     assert_eq!(across(&seat), Some(320));
+
+    // Told to code on the processor, whatever this machine has, Ana does, and the
+    // picture goes on.
+    let lab = ana.screen.bench.get();
+    ana.screen.bench.set(Lab {
+        encoder: Prefer::Software,
+        ..lab
+    });
+    let before = seat.slot.count();
+    for _ in 0..60 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert!(seat.slot.count() >= before + 40, "the picture stopped");
+    let (hardware, all) = ana.screen.meter.on_hardware();
+    assert!(hardware == 0 && all > 0, "{hardware} of {all} on hardware");
     assert_eq!(ana.screen.meter.failed(), None);
     assert_eq!(bo.screen.meter.failed(), None);
 }
