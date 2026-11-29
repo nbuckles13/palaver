@@ -514,7 +514,9 @@ upstream, not asked of the publisher's goodwill.
 Seen 2026-11-28 in a meeting of four: sound's tree was a line, first joiner to second
 to third to fourth, where a star round the conductor would be one hop shorter for
 most. Each had joined by the ticket in the file the app keeps, which every window
-rewrites with a ticket that puts itself first: so each was let in by the one before. The wiring rule does this by
+then rewrote with a ticket that put itself first: so each was let in by the one
+before. (The file is now written only by whoever starts the meeting, so that everyone
+comes in through that one; the rule is as it was.) The wiring rule does this by
 design for now: it changes as little as possible, and it prefers a link that is
 already up (the joiner's link to whoever let it in) to a place nearer the root.
 Every hop adds a little delay to a voice, and all of a far node's pictures cross
