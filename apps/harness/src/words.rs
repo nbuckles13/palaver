@@ -446,11 +446,11 @@ pub fn summed(pasts: &[&[Option<u32>]]) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// What a strength of noise removal is called; `None` leaves it to the ear.
+/// What a strength of noise removal is called; `None` lets the program choose.
 #[must_use]
 pub const fn noise_name(noise: Option<NoiseStrength>) -> &'static str {
     match noise {
-        None => "By ear",
+        None => "Automatic",
         Some(NoiseStrength::Low) => "Low",
         Some(NoiseStrength::Moderate) => "Moderate",
         Some(NoiseStrength::High) => "High",
@@ -467,15 +467,12 @@ pub fn largest_name(largest: Option<u32>) -> String {
     )
 }
 
-/// The size of a camera's picture whole (`place` nought), halved or quartered: as its
-/// measure if the camera's is known, and in words if not.
+/// The size of a camera's picture whole (`place` nought), halved or quartered, by its
+/// height: `720p`. A camera not yet seen is taken to be 720 high.
 #[must_use]
 pub fn size_name(camera: Option<(u32, u32)>, place: usize) -> String {
-    let by = 1u32 << place.min(2);
-    match camera {
-        Some((width, height)) => format!("{} × {}", width / by, height / by),
-        None => String::from(["Whole", "Halved", "Quartered"][place.min(2)]),
-    }
+    let high = camera.map_or(720, |(_, height)| height);
+    format!("{}p", high >> place.min(2))
 }
 
 /// The rate a size of a camera is usually coded at, in thousands of bits a second.
@@ -506,9 +503,42 @@ pub const fn encoder_name(prefer: Prefer) -> &'static str {
 
 /// What the choice of encoder means, for whoever rests on it.
 pub const ENCODER_HINT: &str = "Where your camera's pictures are coded. The graphics \
-     hardware does it in about a tenth of the time and leaves the processor free; where a \
-     machine has none, or it will not start, the processor does it whatever is chosen. \
-     Details, Video says which is at work.";
+     hardware leaves the processor free, and is used for sizes 360p and up; smaller ones \
+     are as quick on the processor. Where a machine has no hardware encoder, or it will \
+     not start, the processor does it whatever is chosen. Details, Video says which is \
+     at work.";
+
+/// What each row of the Lab does, for whoever rests on its name.
+pub mod lab_hint {
+    pub const NOISE: &str = "How hard steady background noise is taken out of your \
+         microphone. Automatic uses the usual strength, and a stronger one for a \
+         microphone found to be noisy.";
+    pub const VOICE_LEAST: &str = "The least time each voice is held before it is played, \
+         to even out its arrival. At 0 the delay goes as low as the network allows; more \
+         hides more lateness and adds delay.";
+    pub const VOICE_EXTRA: &str = "Added on top of the delay that the lateness seen calls \
+         for. More means fewer gaps in a voice, and more delay.";
+    pub const SPEAKER: &str = "How much sound is kept ready for the speaker. Less is less \
+         delay; too little and the sound runs dry and crackles.";
+    pub const STRETCH: &str = "How far a picture may be enlarged before the next size up \
+         is asked for. At 25 % a 360p picture is shown up to 450 pixels high.";
+    pub const HOLD: &str = "How long another size must have been the better one before the \
+         picture changes to it, so that it does not flap while a window is resized.";
+    pub const LARGEST: &str = "Never ask for a size above this, however large a picture is \
+         drawn. Less to download.";
+    pub const SPEAKS: &str = "With more people than fit on a page: how long someone on a \
+         later page must speak before they are brought to the first.";
+    pub const FLOOR: &str = "In the circle: how long someone stays in the middle after \
+         they were last heard.";
+    pub const SIZE: &str = "Offer this size to the meeting, coded at the rate beside it.";
+    pub const KEY_EVERY: &str = "A key frame is a whole picture that needs nothing before \
+         it. One is sent this often without being asked for. Oftener recovers sooner from \
+         loss and costs more bits.";
+    pub const KEY_GAP: &str = "Watchers ask for a key frame when they join or lose their \
+         place. This is the fewest frames between two made for the asking, so that many \
+         askers cost one.";
+    pub const TREND: &str = "over the last two minutes";
+}
 
 /// Where the camera's sizes are coded: `hardware` of `all` on the graphics hardware.
 /// `None` while nothing is coded.
@@ -1100,13 +1130,14 @@ mod tests {
 
     #[test]
     fn the_labs_choices_have_names() {
-        assert_eq!(noise_name(None), "By ear");
+        assert_eq!(noise_name(None), "Automatic");
         assert_eq!(noise_name(Some(NoiseStrength::VeryHigh)), "Very high");
         assert_eq!(largest_name(None), "Whatever is offered");
         assert_eq!(largest_name(Some(360)), "360p");
-        assert_eq!(size_name(Some((1280, 720)), 0), "1280 × 720");
-        assert_eq!(size_name(Some((1280, 720)), 2), "320 × 180");
-        assert_eq!(size_name(None, 1), "Halved");
+        assert_eq!(size_name(Some((1280, 720)), 0), "720p");
+        assert_eq!(size_name(Some((1280, 720)), 2), "180p");
+        assert_eq!(size_name(Some((640, 360)), 1), "180p");
+        assert_eq!(size_name(None, 1), "360p");
         // The usual rates, by height: as the sizes are offered.
         let camera = Some((1280, 720));
         assert_eq!(

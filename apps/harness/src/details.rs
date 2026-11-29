@@ -10,6 +10,7 @@ use crate::lab::{Bench, Lab};
 use crate::session::{Map, View};
 use crate::ui::ember;
 use crate::words;
+use crate::words::lab_hint as hint;
 use eframe::egui::{
     self, Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
@@ -176,8 +177,9 @@ fn choosing_hint(ui: &mut Ui, total: bool) {
 }
 
 /// A number over the last two minutes, small enough for a cell of a table.
-fn spark(ui: &mut Ui, past: &[Option<u32>], least: u32) {
-    let (area, _) = ui.allocate_exact_size(Vec2::new(64.0, 14.0), Sense::hover());
+fn spark(ui: &mut Ui, what: &str, past: &[Option<u32>], least: u32) {
+    let (area, cell) = ui.allocate_exact_size(Vec2::new(64.0, 14.0), Sense::hover());
+    cell.on_hover_text(format!("{what} {}", words::lab_hint::TREND));
     let top = words::plot_top(past, least);
     let inner = area.shrink(1.0);
     let place = |(x, y): (f32, f32)| {
@@ -288,7 +290,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         "Lost",
         "Late",
         "Rebuilt",
-        "",
+        "2 min",
     ];
     table(ui, "voices", &heads, |ui| {
         for voice in voices {
@@ -351,7 +353,7 @@ fn voice_row(
     ui.label(number(voice.stats.lost.to_string()));
     ui.label(number(voice.stats.late.to_string()));
     ui.label(number(rebuilt(voice).to_string()));
-    spark(ui, &voice.delay_past, 100);
+    spark(ui, "Heard after, in ms,", &voice.delay_past, 100);
     ui.end_row();
 }
 
@@ -364,7 +366,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
     } else {
-        let heads = ["Size", "Watched by", "kbit/s", "fps", "Encode", ""];
+        let heads = ["Size", "Watched by", "kbit/s", "fps", "Encode", "2 min"];
         table(ui, "sent", &heads, |ui| {
             for line in sent {
                 sent_row(ui, line);
@@ -407,7 +409,9 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         .clone()
         .filter(|id| shown.iter().any(|line| line.id == *id))
         .or_else(|| shown.first().map(|line| line.id.clone()));
-    let heads = ["Picture", "Size", "kbit/s", "fps", "Decode", "Keys", ""];
+    let heads = [
+        "Picture", "Size", "kbit/s", "fps", "Decode", "Keys", "2 min",
+    ];
     table(ui, "shown", &heads, |ui| {
         for line in shown {
             let is_picked = !chosen.all_pictures && Some(&line.id) == picked.as_ref();
@@ -420,7 +424,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             ui.label(number(line.flowed.pace.to_string()));
             ui.label(number(words::tenths(line.flowed.cost)));
             ui.label(number(line.keys.to_string()));
-            spark(ui, &line.rate_past, 100);
+            spark(ui, "kbit/s", &line.rate_past, 100);
             ui.end_row();
         }
         let rate: u32 = shown.iter().map(|line| line.flowed.rate).sum();
@@ -459,7 +463,7 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
         ui.label(number(line.flowed.rate.to_string()));
         ui.label(number(line.flowed.pace.to_string()));
         ui.label(number(words::tenths(line.flowed.cost)));
-        spark(ui, &line.rate_past, 100);
+        spark(ui, "kbit/s", &line.rate_past, 100);
     } else {
         ui.label(number(dash()));
         ui.label(number(dash()));
@@ -500,7 +504,15 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .clone()
         .filter(|name| links.iter().any(|link| link.name == *name))
         .or_else(|| links.first().map(|link| link.name.clone()));
-    let heads = ["Link to", "Path", "Round trip", "Lost", "Up", "Down", ""];
+    let heads = [
+        "Link to",
+        "Path",
+        "Round trip",
+        "Lost",
+        "Up",
+        "Down",
+        "2 min",
+    ];
     table(ui, "links", &heads, |ui| {
         for link in links {
             let is_picked = !chosen.all_links && Some(&link.name) == picked.as_ref();
@@ -514,7 +526,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(number(words::lost_share(link.sent, link.lost)));
             ui.label(number(link.up.to_string()));
             ui.label(number(link.down.to_string()));
-            spark(ui, &link.rtt_past, 50);
+            spark(ui, "Round trip, in ms,", &link.rtt_past, 50);
             ui.end_row();
         }
         let up: u32 = links.iter().map(|link| link.up).sum();
@@ -679,7 +691,7 @@ fn system(ui: &mut Ui, view: &View, own: &Own) {
 
 /// A slider as the Lab draws them: short enough for the drawer, with a rail that can
 /// be seen against it.
-fn slider(ui: &mut Ui, enabled: bool, value: &mut u32, range: (u32, u32), unit: &str) {
+fn slider(ui: &mut Ui, enabled: bool, value: &mut u32, range: (u32, u32, u32), unit: &str) {
     ui.scope(|ui| {
         ui.spacing_mut().slider_width = 110.0;
         let visuals = ui.visuals_mut();
@@ -690,18 +702,29 @@ fn slider(ui: &mut Ui, enabled: bool, value: &mut u32, range: (u32, u32), unit: 
         visuals.selection.bg_fill = ember::EMBER_LOW;
         ui.add_enabled(
             enabled,
-            egui::Slider::new(value, range.0..=range.1).suffix(unit),
+            egui::Slider::new(value, range.0..=range.1)
+                .step_by(f64::from(range.2))
+                .suffix(unit),
         );
     });
 }
 
-/// A row of the Lab: what a number is, and a slider for it between two ends, with its
-/// unit.
-fn dial(ui: &mut Ui, what: &str, value: &mut u32, range: (u32, u32), unit: &str) {
-    ui.label(RichText::new(what).small().color(ember::QUIET));
+/// The name of a row of the Lab, which says what the row does where the pointer rests.
+fn named(ui: &mut Ui, what: &str, hint: &str) {
+    ui.label(RichText::new(what).small().color(ember::QUIET))
+        .on_hover_text(hint);
+}
+
+/// A row of the Lab: what a number is (`what.0`, and `what.1` for whoever rests on
+/// it), and a slider for it between two ends by a step, with its unit.
+fn dial(ui: &mut Ui, what: (&str, &str), value: &mut u32, range: (u32, u32, u32), unit: &str) {
+    named(ui, what.0, what.1);
     slider(ui, true, value, range, unit);
     ui.end_row();
 }
+
+/// A frame of sound, in milliseconds: what the voices' delays are counted in.
+const FRAME_MS: u32 = 20;
 
 /// A part of the Lab: its name, when a change in it takes hold, and its rows.
 fn lab_part(ui: &mut Ui, name: &str, when: &str, rows: impl FnOnce(&mut Ui)) {
@@ -724,7 +747,7 @@ const NEXT: &str = "A change takes hold when a meeting is next started.";
 /// The sound's settings.
 fn lab_sound(ui: &mut Ui, lab: &mut Lab) {
     lab_part(ui, "Sound", NEXT, |ui| {
-        ui.label(RichText::new("Noise removal").small().color(ember::QUIET));
+        named(ui, "Noise removal", hint::NOISE);
         let noise = &mut lab.tuning.noise;
         egui::ComboBox::from_id_salt("lab-noise")
             .selected_text(words::noise_name(*noise))
@@ -741,49 +764,31 @@ fn lab_sound(ui: &mut Ui, lab: &mut Lab) {
             });
         ui.end_row();
         let tuning = &mut lab.tuning;
-        dial(
-            ui,
-            "Least a voice waits",
-            &mut tuning.floor_frames,
-            (0, 25),
-            " frames",
-        );
-        dial(
-            ui,
-            "Added for lateness",
-            &mut tuning.margin_frames,
-            (0, 25),
-            " frames",
-        );
-        dial(
-            ui,
-            "Speaker holds ahead",
-            &mut tuning.lead_ms,
-            (10, 500),
-            " ms",
-        );
+        // Kept in frames of sound, shown in milliseconds like everything else.
+        let whole = (0, 25 * FRAME_MS, FRAME_MS);
+        let mut least = tuning.floor_frames.saturating_mul(FRAME_MS);
+        let what = ("Minimum voice delay", hint::VOICE_LEAST);
+        dial(ui, what, &mut least, whole, " ms");
+        tuning.floor_frames = least / FRAME_MS;
+        let mut extra = tuning.margin_frames.saturating_mul(FRAME_MS);
+        let what = ("Extra voice delay", hint::VOICE_EXTRA);
+        dial(ui, what, &mut extra, whole, " ms");
+        tuning.margin_frames = extra / FRAME_MS;
+        let what = ("Speaker buffer", hint::SPEAKER);
+        dial(ui, what, &mut tuning.lead_ms, (10, 500, 1), " ms");
     });
-    ui.label(dim("A frame of sound is 20 ms."));
 }
 
 /// How the pictures of the others are chosen and placed.
 fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
     lab_part(ui, "Pictures you are shown", NOW, |ui| {
-        dial(
-            ui,
-            "Stretch before the next size",
-            &mut lab.stretch,
-            (0, 100),
-            " %",
-        );
+        let what = ("Stretch before the next size", hint::STRETCH);
+        dial(ui, what, &mut lab.stretch, (0, 100, 1), " %");
         let mut hold = millis_of(lab.hold);
-        dial(ui, "Wait before changing size", &mut hold, (0, 3000), " ms");
+        let what = ("Wait before changing size", hint::HOLD);
+        dial(ui, what, &mut hold, (0, 3000, 50), " ms");
         lab.hold = Duration::from_millis(u64::from(hold));
-        ui.label(
-            RichText::new("Largest size to ask for")
-                .small()
-                .color(ember::QUIET),
-        );
+        named(ui, "Largest size to ask for", hint::LARGEST);
         egui::ComboBox::from_id_salt("lab-largest")
             .selected_text(words::largest_name(lab.largest))
             .show_ui(ui, |ui| {
@@ -793,16 +798,12 @@ fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
             });
         ui.end_row();
         let mut speaks = millis_of(lab.speaks_for);
-        dial(
-            ui,
-            "Speaking before page 1",
-            &mut speaks,
-            (0, 10_000),
-            " ms",
-        );
+        let what = ("Speaking before page 1", hint::SPEAKS);
+        dial(ui, what, &mut speaks, (0, 10_000, 100), " ms");
         lab.speaks_for = Duration::from_millis(u64::from(speaks));
         let mut floor = u32::try_from(lab.floor_for.as_secs()).unwrap_or(u32::MAX);
-        dial(ui, "Keeps the floor for", &mut floor, (1, 120), " s");
+        let what = ("Keeps the floor for", hint::FLOOR);
+        dial(ui, what, &mut floor, (1, 120, 1), " s");
         lab.floor_for = Duration::from_secs(u64::from(floor));
     });
 }
@@ -812,10 +813,11 @@ fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
     lab_part(ui, "Pictures you send", NOW, |ui| {
         for (place, offered) in lab.sizes.iter_mut().enumerate() {
             let name = words::size_name(camera, place);
-            ui.checkbox(&mut offered.on, RichText::new(name).small());
+            ui.checkbox(&mut offered.on, RichText::new(name).small())
+                .on_hover_text(hint::SIZE);
             let usual = words::usual_kbit(camera, place);
             let mut kbit = offered.kbit.unwrap_or(usual);
-            slider(ui, offered.on, &mut kbit, (50, 4000), " kbit/s");
+            slider(ui, offered.on, &mut kbit, (50, 4000, 10), " kbit/s");
             // Left where it is, a size keeps the usual rate for its height.
             if kbit != usual || offered.kbit.is_some() {
                 offered.kbit = Some(kbit);
@@ -823,17 +825,12 @@ fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
             ui.end_row();
         }
         let mut every = u32::try_from(lab.key_every.as_secs()).unwrap_or(u32::MAX);
-        dial(ui, "Key frame by itself every", &mut every, (1, 60), " s");
+        let what = ("Key frame by itself every", hint::KEY_EVERY);
+        dial(ui, what, &mut every, (1, 60, 1), " s");
         lab.key_every = Duration::from_secs(u64::from(every));
-        dial(
-            ui,
-            "Asked key frames apart",
-            &mut lab.key_gap,
-            (0, 90),
-            " frames",
-        );
-        ui.label(RichText::new("Coded by").small().color(ember::QUIET))
-            .on_hover_text(words::ENCODER_HINT);
+        let what = ("Asked key frames apart", hint::KEY_GAP);
+        dial(ui, what, &mut lab.key_gap, (0, 90, 1), " frames");
+        named(ui, "Coded by", words::ENCODER_HINT);
         egui::ComboBox::from_id_salt("lab-encoder")
             .selected_text(words::encoder_name(lab.encoder))
             .show_ui(ui, |ui| {

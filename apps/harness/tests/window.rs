@@ -721,7 +721,9 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
         "Largest size to ask for",
         "Keeps the floor for",
         "Key frame by itself every",
-        "Halved",
+        "360p",
+        "Minimum voice delay",
+        "Speaker buffer",
         "Coded by",
     ] {
         assert!(desk.shows(row), "{row}");
@@ -730,7 +732,7 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     // at a click.
     let bench = desk.harness.state().bench();
     assert_eq!(bench.get(), Lab::default());
-    desk.click("Halved");
+    desk.click("360p");
     assert!(!bench.get().sizes[1].on);
     desk.click("Back to the usual");
     assert_eq!(bench.get(), Lab::default());
