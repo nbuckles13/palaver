@@ -664,7 +664,14 @@ impl Show {
             let began = std::time::Instant::now();
             while !stopping.load(Ordering::Relaxed) {
                 projector.turn(began.elapsed());
-                std::thread::park_timeout(REST);
+                // Not `park_timeout`: on Windows that wakes on the system's coarse
+                // clock, some fifteen milliseconds on (measured), where `sleep` keeps
+                // a timer of its own that is good to well under one.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the rest of a thread that works on real pictures in real time"
+                )]
+                std::thread::sleep(REST);
             }
         });
         Self {
