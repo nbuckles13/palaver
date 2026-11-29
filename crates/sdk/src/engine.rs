@@ -36,7 +36,7 @@ use palaver_node::{Config as NodeConfig, Node, Output, VideoTrack};
 use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -267,7 +267,11 @@ pub enum VideoIn {
 pub struct VideoPort {
     commands: mpsc::UnboundedSender<Command>,
     events: mpsc::UnboundedReceiver<VideoIn>,
+    wake: Arc<OnceLock<Wake>>,
 }
+
+/// What a [`VideoPort`]'s reader has asked to be called when something waits for it.
+type Wake = Box<dyn Fn() + Send + Sync>;
 
 impl VideoPort {
     /// Begin to watch the video track with `alias`, or stop. Watching lasts through
@@ -313,6 +317,13 @@ impl VideoPort {
     pub fn try_next(&mut self) -> Option<VideoIn> {
         self.events.try_recv().ok()
     }
+
+    /// Have `wake` called each time something is put here to be read: for a reader
+    /// on a thread of its own, which rests until there is something. It may already
+    /// hold things when this is asked. Only the first asking counts.
+    pub fn on_event(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.wake.set(Box::new(wake));
+    }
 }
 
 /// A running node.
@@ -339,6 +350,7 @@ impl Engine {
         let (inputs, inputs_in) = mpsc::channel(INPUT_QUEUE);
         let (camera, camera_in) = mpsc::unbounded_channel();
         let (video_out, video_in) = mpsc::unbounded_channel();
+        let video_wake = Arc::new(OnceLock::new());
         let endpoint = Arc::new(endpoint);
 
         // The first report's sequence number must be higher than any this key used before.
@@ -392,6 +404,7 @@ impl Engine {
             started: Instant::now(),
             audio_out,
             video_out,
+            video_wake: Arc::clone(&video_wake),
             status: status_out,
             scratch: Vec::new(),
         };
@@ -409,6 +422,7 @@ impl Engine {
             video: Some(VideoPort {
                 commands: camera,
                 events: video_in,
+                wake: video_wake,
             }),
             task,
         }
@@ -671,6 +685,7 @@ struct Run<E: Endpoint> {
     started: Instant,
     audio_out: mpsc::Sender<AudioIn>,
     video_out: mpsc::UnboundedSender<VideoIn>,
+    video_wake: Arc<OnceLock<Wake>>,
     status: watch::Sender<Status>,
     scratch: Vec<u8>,
 }
@@ -974,11 +989,9 @@ impl<E: Endpoint> Run<E> {
                 Output::Stream { peer, action } => self.stream(peer, action),
                 // Whoever runs the pictures may have gone; then there is nobody to tell.
                 Output::Produce { alias, wanted } => {
-                    let _ = self.video_out.send(VideoIn::Produce { alias, wanted });
+                    self.tell_video(VideoIn::Produce { alias, wanted });
                 }
-                Output::KeyFrame { alias } => {
-                    let _ = self.video_out.send(VideoIn::KeyFrame { alias });
-                }
+                Output::KeyFrame { alias } => self.tell_video(VideoIn::KeyFrame { alias }),
                 Output::Video {
                     alias,
                     group,
@@ -986,7 +999,7 @@ impl<E: Endpoint> Run<E> {
                     bytes,
                     fin,
                 } => {
-                    let _ = self.video_out.send(VideoIn::Group {
+                    self.tell_video(VideoIn::Group {
                         alias,
                         group,
                         start,
@@ -995,7 +1008,7 @@ impl<E: Endpoint> Run<E> {
                     });
                 }
                 Output::VideoReset { alias, group } => {
-                    let _ = self.video_out.send(VideoIn::Reset { alias, group });
+                    self.tell_video(VideoIn::Reset { alias, group });
                 }
             }
         }
@@ -1207,6 +1220,16 @@ impl<E: Endpoint> Run<E> {
             tokio::time::sleep(KNOCK_PAUSE).await;
             let _ = inputs.send(Input::Knock).await;
         });
+    }
+
+    /// Put something where whoever runs the pictures reads, and wake them if they
+    /// asked to be. They may have gone; then there is nobody to tell.
+    fn tell_video(&self, event: VideoIn) {
+        if self.video_out.send(event).is_ok()
+            && let Some(wake) = self.video_wake.get()
+        {
+            wake();
+        }
     }
 
     /// Planned peers with a lower id dial this node. Through NATs their packets arrive

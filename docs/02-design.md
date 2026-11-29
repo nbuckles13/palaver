@@ -613,7 +613,9 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   a decoder of its own; the screen's own drawing makes it the size it is drawn. The
   details give, for what is sent and for each picture shown, its size, the rate, the
   frames a second and the time to code one. The app's own picture is hidden until
-  asked for. Coding runs on a thread of its own, which looks for work every 5 ms.
+  asked for. Coding runs on a thread of its own, which a picture wakes at
+  once (one from the camera to code, or one from the network to show) and which
+  looks at the rest (how large a tile is drawn, the Lab, the plan) every 50 ms.
 - **Not yet**: keeping the group in hand for whoever joins part way; the new way taken
   up before the old is dropped; anything for a link that cannot keep up.
 

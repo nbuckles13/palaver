@@ -27,7 +27,10 @@ pub struct Slot {
     newest: Mutex<Option<Arc<Picture>>>,
     /// How many pictures have been put in.
     count: AtomicU64,
+    /// Whoever draws the picture.
     wake: Mutex<Option<Wake>>,
+    /// Whoever works on it: a camera's picture is coded as well as drawn.
+    work: Mutex<Option<Wake>>,
 }
 
 impl std::fmt::Debug for Slot {
@@ -45,10 +48,12 @@ impl Slot {
             *newest = Some(Arc::new(picture));
         }
         self.count.fetch_add(1, Ordering::Relaxed);
-        if let Ok(wake) = self.wake.lock()
-            && let Some(wake) = wake.as_ref()
-        {
-            wake();
+        for asked in [&self.wake, &self.work] {
+            if let Ok(wake) = asked.lock()
+                && let Some(wake) = wake.as_ref()
+            {
+                wake();
+            }
         }
     }
 
@@ -70,9 +75,17 @@ impl Slot {
         self.count.load(Ordering::Relaxed)
     }
 
-    /// Have `wake` called each time a picture is put in.
+    /// Have `wake` called each time a picture is put in: for whoever draws it.
     pub fn on_new(&self, wake: impl Fn() + Send + 'static) {
         if let Ok(mut held) = self.wake.lock() {
+            *held = Some(Box::new(wake));
+        }
+    }
+
+    /// Have `wake` called each time a picture is put in, as well as whoever draws it
+    /// is: for whoever works on the picture. The one asked last is the one called.
+    pub fn on_new_for_work(&self, wake: impl Fn() + Send + 'static) {
+        if let Ok(mut held) = self.work.lock() {
             *held = Some(Box::new(wake));
         }
     }
@@ -295,6 +308,13 @@ mod tests {
         slot.put(Picture::black(size()));
         slot.put(Picture::black(size()));
         assert_eq!(woken.load(Ordering::Relaxed), 2);
+        // Whoever works on the picture is woken as well, not instead.
+        let working = Arc::clone(&woken);
+        slot.on_new_for_work(move || {
+            working.fetch_add(10, Ordering::Relaxed);
+        });
+        slot.put(Picture::black(size()));
+        assert_eq!(woken.load(Ordering::Relaxed), 13);
     }
 
     #[test]

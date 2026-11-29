@@ -20,6 +20,8 @@ use palaver_net::memory::{MemoryEndpoint, MemoryNetwork};
 use palaver_net::transport::Peer;
 use palaver_proto::{MediaTrack, ParticipantId, Secret, Signer, Source};
 use palaver_sdk::{Engine, EngineConfig, Status, VideoIn, VideoReceiver, VideoSender};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -308,6 +310,12 @@ async fn a_camera_watched_across_the_meeting_is_coded_sent_and_shown() {
     let alias = camera.alias;
 
     let mut screen = members[2].engine.video().unwrap();
+    // Whoever reads the door is told each time something is put there.
+    let woken = Arc::new(AtomicU64::new(0));
+    let counting = Arc::clone(&woken);
+    screen.on_event(move || {
+        counting.fetch_add(1, Ordering::Relaxed);
+    });
     let mut lens = members[1].engine.video().unwrap();
     assert!(members[1].engine.video().is_none(), "there is one door");
     screen.watch(alias, true);
@@ -352,6 +360,7 @@ async fn a_camera_watched_across_the_meeting_is_coded_sent_and_shown() {
         }
     }
     assert_eq!(shown.len(), 10, "every picture, in step with the camera");
+    assert!(woken.load(Ordering::Relaxed) >= 10, "told of each");
     assert!(shown.iter().all(|picture| picture.size() == size));
 
     // Nobody watching, nothing to make.
