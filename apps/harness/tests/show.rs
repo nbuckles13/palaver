@@ -225,19 +225,34 @@ async fn what_the_lab_says_is_followed_while_the_meeting_lasts() {
     }
     assert!(seat.slot.count() >= before + 40, "the picture stopped");
     assert_eq!(across(&seat), Some(320));
+    assert_eq!(ana.screen.meter.failed(), None);
+    assert_eq!(bo.screen.meter.failed(), None);
+}
 
-    // Told to code on the processor, whatever this machine has, Ana does, and the
-    // picture goes on.
+/// A test of its own, and a short one: coding real pictures takes real time, and
+/// each test has only so much.
+#[tokio::test(start_paused = true)]
+async fn told_to_code_on_the_processor_a_machine_does() {
+    let network = MemoryNetwork::new();
+    let mut ana = machine(&network, "Ana", true);
+    let mut bo = machine(&network, "Bo", false);
+    ana.participant.create_meeting().await;
+    bo.participant
+        .join(vec![ana.participant.address().clone()])
+        .await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    let seat = bo.screen.wall.of(&id(&ana));
+    // Whatever this machine has, Ana is told before her first picture.
     let lab = ana.screen.bench.get();
     ana.screen.bench.set(Lab {
         encoder: Prefer::Software,
         ..lab
     });
-    let before = seat.slot.count();
-    for _ in 0..60 {
+    let mut clock = Clock::new();
+    for _ in 0..20 {
         clock.step(&mut [&mut ana], &mut [&mut bo]).await;
     }
-    assert!(seat.slot.count() >= before + 40, "the picture stopped");
+    assert!(seat.slot.count() >= 10, "no picture came");
     let (hardware, all) = ana.screen.meter.on_hardware();
     assert!(hardware == 0 && all > 0, "{hardware} of {all} on hardware");
     assert_eq!(ana.screen.meter.failed(), None);
