@@ -13,14 +13,15 @@
 //!                                           machine's own picture, in place of a camera;
 //!                                           --coded shows it also as it would be sent,
 //!                                           encoded at that rate and decoded again
-//! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout]]]]]
+//! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout [across,down]]]]]]
 //!                                           a picture of the window, taken by itself:
 //!                                           of the first screen, or with a name, of a
 //!                                           meeting started under it, or joined by
 //!                                           the ticket in the file; with a tab
 //!                                           (audio, video, network, system), that
 //!                                           tab of the details, and with a layout
-//!                                           (circle, grid, map), the people so laid out
+//!                                           (circle, grid, map), the people so laid out;
+//!                                           with a place, the pointer put there first
 //! palaver-harness create [options]          start a meeting; prints a ticket to hand on
 //! palaver-harness join <ticket> [options]   join one
 //!
@@ -315,6 +316,7 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             name: args.next(),
             tab: Tab::default(),
             layout: Layout::default(),
+            point: None,
         });
         match args.next().as_deref() {
             Some("pattern") => setup.pattern = true,
@@ -330,6 +332,12 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
         }
         if let (Some(shot), Some(name)) = (setup.shot.as_mut(), args.next()) {
             shot.layout = Layout::named(&name).ok_or_else(|| format!("no such layout: {name}"))?;
+        }
+        if let (Some(shot), Some(place)) = (setup.shot.as_mut(), args.next()) {
+            let both = place
+                .split_once(',')
+                .and_then(|(across, down)| Some((across.parse().ok()?, down.parse().ok()?)));
+            shot.point = Some(both.ok_or_else(|| format!("not a place (across,down): {place}"))?);
         }
         return Ok(setup);
     }
