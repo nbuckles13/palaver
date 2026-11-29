@@ -6,6 +6,7 @@
 use crate::check::Finding;
 use crate::history::Path;
 use palaver_media::process::NoiseStrength;
+use palaver_media::video::Prefer;
 use palaver_sdk::{Open, Reach};
 use std::time::Duration;
 
@@ -491,6 +492,35 @@ pub const fn usual_kbit(camera: Option<(u32, u32)>, place: usize) -> u32 {
         500
     } else {
         150
+    }
+}
+
+/// What the Lab calls each choice of encoder.
+#[must_use]
+pub const fn encoder_name(prefer: Prefer) -> &'static str {
+    match prefer {
+        Prefer::Hardware => "Graphics hardware",
+        Prefer::Software => "Processor",
+    }
+}
+
+/// What the choice of encoder means, for whoever rests on it.
+pub const ENCODER_HINT: &str = "Where your camera's pictures are coded. The graphics \
+     hardware does it in about a tenth of the time and leaves the processor free; where a \
+     machine has none, or it will not start, the processor does it whatever is chosen. \
+     Details, Video says which is at work.";
+
+/// Where the camera's sizes are coded: `hardware` of `all` on the graphics hardware.
+/// `None` while nothing is coded.
+#[must_use]
+pub fn coded_said(hardware: usize, all: usize) -> Option<String> {
+    match (hardware, all) {
+        (_, 0) => None,
+        (0, _) => Some(String::from("Coded on the processor.")),
+        (some, all) if some >= all => Some(String::from("Coded on the graphics hardware.")),
+        (some, all) => Some(format!(
+            "{some} of {all} sizes coded on the graphics hardware, the rest on the processor."
+        )),
     }
 }
 
@@ -1194,6 +1224,18 @@ mod tests {
         // Never too small to make out, even with no room at all; nor for nobody.
         assert!((map_disc(&many, 100.0, 60.0) - 36.0).abs() < 0.01);
         assert!(map_disc(&[], 840.0, 400.0) > 36.0);
+    }
+
+    #[test]
+    fn where_the_camera_is_coded_is_said_once_anything_is() {
+        assert_eq!(coded_said(0, 0), None);
+        assert_eq!(coded_said(0, 3).unwrap(), "Coded on the processor.");
+        assert_eq!(coded_said(3, 3).unwrap(), "Coded on the graphics hardware.");
+        assert_eq!(
+            coded_said(2, 3).unwrap(),
+            "2 of 3 sizes coded on the graphics hardware, the rest on the processor."
+        );
+        assert_eq!(encoder_name(Prefer::Software), "Processor");
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::lab::Bench;
 use crate::picture::{PER_SECOND, Slot};
 use palaver_media::picture::Picture;
 use palaver_media::video::{
-    Decode, Encode, Error, Kind, Settings, SoftwareDecoder, SoftwareEncoder,
+    CameraEncoder, Decode, Encode, Error, Kind, Prefer, Settings, SoftwareDecoder,
 };
 use palaver_proto::ParticipantId;
 use palaver_sdk::{Offer, Pictures, Status, VideoPort, VideoTrack};
@@ -37,6 +37,8 @@ pub struct Count {
     frames: AtomicU64,
     bytes: AtomicU64,
     nanos: AtomicU64,
+    /// Whether the newest was coded on the graphics hardware.
+    hardware: AtomicBool,
 }
 
 /// A [`Count`] as it stood at one moment.
@@ -108,6 +110,24 @@ impl Meter {
             })
     }
 
+    /// Of the sizes of the camera that have been coded, how many were last coded on
+    /// the graphics hardware, and how many there are.
+    #[must_use]
+    pub fn on_hardware(&self) -> (usize, usize) {
+        let Ok(sent) = self.sent.lock() else {
+            return (0, 0);
+        };
+        let coded = sent.values().filter(|count| count.read().frames > 0);
+        let (mut hardware, mut all) = (0usize, 0usize);
+        for count in coded {
+            all = all.saturating_add(1);
+            if count.hardware.load(Ordering::Relaxed) {
+                hardware = hardware.saturating_add(1);
+            }
+        }
+        (hardware, all)
+    }
+
     /// Why the pictures stopped, one way or both, if they did.
     #[must_use]
     pub fn failed(&self) -> Option<String> {
@@ -133,12 +153,18 @@ impl<E: Encode> Encode for Timed<E> {
         let kind = self.codec.encode(picture, out)?;
         if kind.is_some() {
             self.count.add(out.len(), began.elapsed());
+            let hardware = self.codec.on_hardware();
+            self.count.hardware.store(hardware, Ordering::Relaxed);
         }
         Ok(kind)
     }
 
     fn ask_for_key(&mut self) {
         self.codec.ask_for_key();
+    }
+
+    fn on_hardware(&self) -> bool {
+        self.codec.on_hardware()
     }
 }
 
@@ -404,14 +430,14 @@ struct Watched {
 
 /// The work between the node's pictures and the window's slots, a turn at a time.
 pub struct Projector {
-    pictures: Pictures<Timed<SoftwareEncoder>, Timed<SoftwareDecoder>>,
+    pictures: Pictures<Timed<CameraEncoder>, Timed<SoftwareDecoder>>,
     screen: Screen,
     /// The count of the last of this machine's pictures that was taken.
     seen: u64,
     watching: BTreeMap<ParticipantId, Watched>,
-    /// What the encoder of each size of the camera was made for: its rate, and how
-    /// often it makes a key frame by itself.
-    made: BTreeMap<Vec<u8>, (u32, u32)>,
+    /// What the encoder of each size of the camera was made for: its rate, how often
+    /// it makes a key frame by itself, and which encoder was asked for.
+    made: BTreeMap<Vec<u8>, (u32, u32, Prefer)>,
 }
 
 impl Projector {
@@ -589,7 +615,7 @@ impl Projector {
         self.pictures.set_key_gap(lab.key_gap);
         let wanted = |track: &VideoTrack| {
             let bitrate = track.shape.map_or(BITRATE, |shape| shape.bitrate);
-            (bitrate, key_every)
+            (bitrate, key_every, lab.encoder)
         };
         for track in self.pictures.tracks().iter().filter(|track| track.own) {
             let stale = self.made.get(&track.rendition);
@@ -599,13 +625,13 @@ impl Projector {
         }
         let made = &mut self.made;
         let filmed = self.pictures.film_all(&picture, |track, size| {
-            let (bitrate, key_every) = wanted(track);
+            let (bitrate, key_every, prefer) = wanted(track);
             let settings = Settings {
                 key_every: Some(key_every),
                 ..Settings::new(size, bitrate)
             };
-            let codec = SoftwareEncoder::new(settings)?;
-            made.insert(track.rendition.clone(), (bitrate, key_every));
+            let codec = CameraEncoder::new(settings, prefer)?;
+            made.insert(track.rendition.clone(), (bitrate, key_every, prefer));
             let count = meter.sent_of(&track.rendition);
             Ok(Timed { codec, count })
         });

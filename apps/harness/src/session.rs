@@ -126,6 +126,9 @@ pub struct Details {
     pub map: Map,
     /// Why the pictures stopped, if they did.
     pub picture_trouble: Option<String>,
+    /// Of the sizes of the camera being coded, how many are coded on the graphics
+    /// hardware, and how many there are.
+    pub on_hardware: (usize, usize),
 }
 
 /// Someone else whose picture there is to show.
@@ -599,6 +602,10 @@ fn refresh(
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of),
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
+        on_hardware: gauges
+            .meter
+            .as_ref()
+            .map_or((0, 0), |meter| meter.on_hardware()),
     };
     let pictures = pictured(gauges.wall.is_some(), status, name_of);
     let me = participant.control().me().clone();

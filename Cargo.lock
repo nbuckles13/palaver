@@ -2201,9 +2201,17 @@ name = "palaver-media"
 version = "0.0.0"
 dependencies = [
  "openh264",
+ "palaver-mf",
  "palaver-opus",
  "palaver-proto",
  "sonora",
+]
+
+[[package]]
+name = "palaver-mf"
+version = "0.0.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

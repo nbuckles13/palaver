@@ -3,6 +3,9 @@
 //! [`Encode`] and [`Decode`] are our own interface, so that what does the work can
 //! change: [`SoftwareEncoder`] and [`SoftwareDecoder`] (openh264, on the processor) are
 //! the first, and the hardware ones of each system come behind the same two traits.
+//! [`HardwareEncoder`] is the first of those (Media Foundation, on Windows), and
+//! [`CameraEncoder`] is whichever of the two a machine has: the hardware's where there
+//! is one, since a node needs its processor for the sound and the relaying.
 //!
 //! What an encoder gives for a picture is a whole coded frame in the byte-stream form
 //! (start codes before each unit), which is what a decoder takes. A [`Kind::Key`] frame
@@ -24,6 +27,8 @@ pub enum Error {
     /// The picture is not the size the encoder was made for, or its size is odd either
     /// way, which this codec does not take.
     Size,
+    /// This machine has no encoder of the kind asked for.
+    Absent,
     /// The codec refused, in its own words.
     Codec(String),
 }
@@ -32,6 +37,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Size => f.write_str("a picture of a size the codec does not take"),
+            Self::Absent => f.write_str("this machine has no such encoder"),
             Self::Codec(why) => write!(f, "the video codec refused: {why}"),
         }
     }
@@ -86,6 +92,11 @@ pub trait Encode {
 
     /// Make the next frame a key frame: someone has begun to watch, or lost their place.
     fn ask_for_key(&mut self);
+
+    /// Whether the coding is done on the graphics hardware and not the processor.
+    fn on_hardware(&self) -> bool {
+        false
+    }
 }
 
 /// Turns coded frames back into pictures.
@@ -249,5 +260,163 @@ impl Decode for SoftwareDecoder {
         copy_plane(decoded.u(), colour_stride, planes.blue, across);
         copy_plane(decoded.v(), colour_stride, planes.red, across);
         Ok(Some(picture))
+    }
+}
+
+impl From<palaver_mf::Error> for Error {
+    fn from(error: palaver_mf::Error) -> Self {
+        match error {
+            palaver_mf::Error::Size => Self::Size,
+            palaver_mf::Error::Unsupported | palaver_mf::Error::NoEncoder => Self::Absent,
+            palaver_mf::Error::TimedOut | palaver_mf::Error::Failed(_) => {
+                Self::Codec(error.to_string())
+            }
+        }
+    }
+}
+
+/// H.264 by the encoder the system provides: on Windows, Media Foundation's.
+///
+/// It must be used on the thread that made it. It never lets a picture go, but it may
+/// hold one back: the frame a call gives may be the frame of the picture before.
+#[derive(Debug)]
+pub struct HardwareEncoder {
+    inner: palaver_mf::H264Encoder,
+}
+
+impl HardwareEncoder {
+    /// The encoder on the graphics hardware.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Size`] if the size is odd either way; [`Error::Absent`] if this
+    /// machine has none; [`Error::Codec`] if it will not start with these settings.
+    pub fn new(settings: Settings) -> Result<Self, Error> {
+        Self::make(settings, false)
+    }
+
+    /// The encoder on the graphics hardware, or the system's own on the processor
+    /// where there is none: for machines that test without graphics hardware.
+    ///
+    /// # Errors
+    ///
+    /// As [`HardwareEncoder::new`].
+    pub fn of_the_system(settings: Settings) -> Result<Self, Error> {
+        Self::make(settings, true)
+    }
+
+    fn make(settings: Settings, software_too: bool) -> Result<Self, Error> {
+        let size = settings.size;
+        if !size.width().is_multiple_of(2) || !size.height().is_multiple_of(2) {
+            return Err(Error::Size);
+        }
+        let inner = palaver_mf::H264Encoder::new(palaver_mf::Config {
+            width: settings.size.width(),
+            height: settings.size.height(),
+            per_second: settings.per_second.max(1),
+            bitrate: settings.bitrate,
+            key_every: settings.key_every,
+            software_too,
+        })?;
+        Ok(Self { inner })
+    }
+}
+
+impl Encode for HardwareEncoder {
+    fn encode(&mut self, picture: &Picture, out: &mut Vec<u8>) -> Result<Option<Kind>, Error> {
+        let (blue, red) = picture.colour();
+        let framed = self.inner.encode(picture.luma(), blue, red, out)?;
+        if !framed || out.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(if palaver_mf::is_key_frame(out) {
+            Kind::Key
+        } else {
+            Kind::Delta
+        }))
+    }
+
+    fn ask_for_key(&mut self) {
+        self.inner.ask_for_key();
+    }
+
+    fn on_hardware(&self) -> bool {
+        self.inner.is_hardware()
+    }
+}
+
+/// Which encoder to make for a camera.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prefer {
+    /// The graphics hardware's, where there is one and it will start.
+    Hardware,
+    /// The one on the processor, whatever there is.
+    Software,
+}
+
+/// Which encoder a [`CameraEncoder`] has.
+enum Which {
+    Hardware(HardwareEncoder),
+    Software(Box<SoftwareEncoder>),
+}
+
+/// Whichever encoder this machine has for a camera: the graphics hardware's, or the
+/// one on the processor where there is none, or it will not start, or it fails.
+pub struct CameraEncoder {
+    which: Which,
+    settings: Settings,
+}
+
+impl CameraEncoder {
+    /// It must be used on the thread that makes it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Size`] if the size is odd either way; [`Error::Codec`] if not even
+    /// the encoder on the processor will start with these settings.
+    pub fn new(settings: Settings, prefer: Prefer) -> Result<Self, Error> {
+        let hardware = match prefer {
+            Prefer::Hardware => HardwareEncoder::new(settings).ok(),
+            Prefer::Software => None,
+        };
+        let which = match hardware {
+            Some(hardware) => Which::Hardware(hardware),
+            None => Which::Software(Box::new(SoftwareEncoder::new(settings)?)),
+        };
+        Ok(Self { which, settings })
+    }
+}
+
+impl Encode for CameraEncoder {
+    fn encode(&mut self, picture: &Picture, out: &mut Vec<u8>) -> Result<Option<Kind>, Error> {
+        match &mut self.which {
+            Which::Software(software) => return software.encode(picture, out),
+            Which::Hardware(hardware) => match hardware.encode(picture, out) {
+                Err(Error::Codec(_)) => {}
+                other => return other,
+            },
+        }
+        // The hardware has given up (a driver may, and some allow only so many
+        // encoders at once): go on with the processor, from a key frame, since what
+        // the watchers have decoded so far was not made by this encoder.
+        let mut software = Box::new(SoftwareEncoder::new(self.settings)?);
+        software.ask_for_key();
+        let coded = software.encode(picture, out);
+        self.which = Which::Software(software);
+        coded
+    }
+
+    fn ask_for_key(&mut self) {
+        match &mut self.which {
+            Which::Hardware(hardware) => hardware.ask_for_key(),
+            Which::Software(software) => software.ask_for_key(),
+        }
+    }
+
+    fn on_hardware(&self) -> bool {
+        match &self.which {
+            Which::Hardware(hardware) => hardware.on_hardware(),
+            Which::Software(_) => false,
+        }
     }
 }

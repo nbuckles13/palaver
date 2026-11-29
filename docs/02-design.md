@@ -1062,6 +1062,17 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   Media Foundation on Windows first, then VideoToolbox, VAAPI/NVENC, MediaCodec. `moq-video`'s
   backends (MIT/Apache) are the starting point to copy from, without its `moq-net`/`hang`
   dependencies. Software encoders may skip frames to hold a bitrate; the pipeline tolerates it.
+  The first hardware backend is in (2026-11-28): `palaver-mf`, the one crate with
+  unsafe code for Media Foundation, gives H.264 from the graphics hardware's encoder
+  (constant rate, no pictures held to look ahead, Main profile, a key frame when
+  asked), and `media::video::CameraEncoder` is that where a machine has one and
+  openh264 otherwise: also when the hardware will not start (drivers allow only so
+  many encoders at once) or fails later, when it goes on from a key frame. What it
+  makes is read by the decoder everyone has. A hardware encoder may hold a picture
+  back and give its frame with the next; nothing after it minds. Measured on a
+  desktop with the moving pattern (wall time for a frame, most of it waiting, not
+  work): 1.6 ms at 1280 × 720 against 3.1 ms on the processor, 0.6 ms at the two
+  smaller sizes against 1.2 and 0.5 ms. Starting one takes a quarter of a second.
 - **Pictures** (`media::picture`): a frame of video is kept as cameras and codecs keep
   one (I420: brightness for every pixel, colour for every two by two), and turned into
   what a screen wants in whole-number arithmetic. `Pattern` makes moving pictures for
