@@ -64,6 +64,13 @@ impl Clock {
 
     /// One thirtieth of a second: each of `filming` films a picture, and then each of
     /// `watching` shows what has come.
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::future_not_send,
+            reason = "a hardware encoder stays on the thread that made it, as a test's does"
+        )
+    )]
     async fn step(&mut self, filming: &mut [&mut Machine], watching: &mut [&mut Machine]) {
         for filmed in filming.iter_mut() {
             let camera = filmed.screen.camera.clone().unwrap();
