@@ -576,11 +576,15 @@ impl Window {
                     _ if words::is_trouble(finding) => ember::EMBER,
                     _ => ember::DIM,
                 };
-                ui.label(
+                let hint = ui.label(
                     RichText::new(words::microphone_hint(finding, words::System::HERE))
                         .small()
                         .color(colour),
                 );
+                // Room for two lines whatever is said, so that what is below does
+                // not move as the finding changes from one short word to another.
+                let two_lines = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
+                ui.add_space((two_lines - hint.rect.height()).max(0.0));
                 settings_link(ui, finding, &device);
                 if let Some(hint) = words::noisy_hint(noisy, self.noise_by_ear) {
                     ui.label(RichText::new(hint).small().color(ember::QUIET));

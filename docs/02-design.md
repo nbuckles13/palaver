@@ -1134,6 +1134,10 @@ What there is so far, in three layers:
   system first, faint, good; and whether it has much noise of its own) by its sound
   alone; the check runs one, and so does the sound thread during a meeting, where a
   microphone found noisy has its noise turned down harder from then on.
+  It judges by loudness, with two guards against sound that is nobody's voice: the
+  first half second after a device opens is let go by, and only sound that lasts
+  (160 ms in a row above the floor) counts as speech, which the click of a key does
+  not. It does not know a voice from any other lasting sound.
 - `picture::Slot` holds the newest picture of one tile: whoever makes pictures puts
   each in, the window takes the newest when it draws and is woken for it, and one not
   taken in time is dropped. `--pattern` shows a moving pattern as this machine's own
