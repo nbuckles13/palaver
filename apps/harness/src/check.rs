@@ -22,6 +22,13 @@ const ENOUGH: usize = 50;
 /// Speech is judged by the level of the twelfth loudest frame: about the loudest quarter
 /// second, which one click or knock does not reach.
 const LOUDEST_FEW: usize = 12;
+/// Only sound that lasts counts as speech: this many frames in a row above the floor,
+/// 160 ms. A syllable lasts that long and a phrase far longer; the click of a key is
+/// over in a frame or two, however many keys are struck.
+const LASTING: usize = 8;
+/// How many frames are let go by when a microphone is first heard: half a second.
+/// A device may open with a burst of sound that is nobody's voice.
+const OPENING: usize = 25;
 /// Below this nothing has been said yet. On the scale of [`palaver_media::level`], 67 is
 /// -60 dB: the room, not a voice.
 pub const SPEECH_FLOOR: u8 = 67;
@@ -90,6 +97,8 @@ pub struct Ear {
     /// The level of each frame, or `None` for one that was exactly silent.
     heard: VecDeque<Option<u8>>,
     silent: usize,
+    /// How many frames have been let go by since the microphone was first heard.
+    let_by: usize,
     /// Set once sound and exact silence have been heard together, and kept through
     /// silence: a gated microphone gives nothing at all while nobody speaks.
     gated: bool,
@@ -98,6 +107,10 @@ pub struct Ear {
 impl Ear {
     /// Hear one frame, as the device gave it.
     pub fn hear(&mut self, frame: &[f32]) {
+        if self.let_by < OPENING {
+            self.let_by = self.let_by.saturating_add(1);
+            return;
+        }
         // Dead silence is the sign looked for: under half a step of 16 bits (-96 dB), as
         // it was measured. A gate leaves that; a microphone open to a room never does.
         // Not exact noughts: what a gate leaves may be dither, or a filter's tail.
@@ -128,13 +141,33 @@ impl Ear {
         if self.silent == self.heard.len() {
             return Finding::NoSignal;
         }
-        let mut levels: Vec<u8> = self.heard.iter().flatten().copied().collect();
+        let mut levels = self.lasting();
         levels.sort_unstable_by(|a, b| b.cmp(a));
         match levels.get(LOUDEST_FEW.saturating_sub(1)).copied() {
             Some(level) if level >= FAINT_BELOW => Finding::Good,
-            Some(level) if level >= SPEECH_FLOOR => Finding::Faint,
-            _ => Finding::NothingSaid,
+            Some(_) => Finding::Faint,
+            None => Finding::NothingSaid,
         }
+    }
+
+    /// The levels of the frames that may be speech: those above the floor that stand
+    /// in a row of [`LASTING`] or more such.
+    fn lasting(&self) -> Vec<u8> {
+        let mut lasting = Vec::new();
+        let mut row = Vec::new();
+        // One more turn than there are frames, to close a row that runs to the end.
+        for heard in self.heard.iter().copied().chain([None]) {
+            match heard {
+                Some(level) if level >= SPEECH_FLOOR => row.push(level),
+                _ => {
+                    if row.len() >= LASTING {
+                        lasting.append(&mut row);
+                    }
+                    row.clear();
+                }
+            }
+        }
+        lasting
     }
 }
 
@@ -274,8 +307,13 @@ mod tests {
     }
 
     /// An ear that has heard each of `stretches`: so many frames at an amplitude.
+    /// Before them the device opened with half a second of loud sound, as some do,
+    /// which must count for nothing in any of what follows.
     fn heard(stretches: &[(usize, f32)]) -> Ear {
         let mut ear = Ear::default();
+        for _ in 0..OPENING {
+            ear.hear(&frame(VOICE));
+        }
         for (frames, amplitude) in stretches {
             for _ in 0..*frames {
                 ear.hear(&frame(*amplitude));
@@ -293,6 +331,37 @@ mod tests {
     fn it_says_nothing_until_it_has_heard_a_second() {
         assert_eq!(heard(&[(49, VOICE)]).finding(), Finding::TooSoon);
         assert_eq!(heard(&[(50, VOICE)]).finding(), Finding::Good);
+    }
+
+    #[test]
+    fn what_a_device_opens_with_is_not_judged() {
+        // A burst as the microphone opens, and then the room: nobody has spoken.
+        let mut ear = Ear::default();
+        for _ in 0..20 {
+            ear.hear(&frame(VOICE));
+        }
+        for _ in 0..60 {
+            ear.hear(&frame(ROOM));
+        }
+        assert_eq!(ear.finding(), Finding::NothingSaid);
+    }
+
+    #[test]
+    fn keys_struck_are_not_a_voice_however_many() {
+        // Five seconds of typing, eight keys a second: each a frame or two of sound
+        // as loud as a voice, and the room between.
+        let typing: Vec<(usize, f32)> = (0..40).flat_map(|_| [(2, VOICE), (4, ROOM)]).collect();
+        assert_eq!(heard(&typing).finding(), Finding::NothingSaid);
+        let softly: Vec<(usize, f32)> = (0..40).flat_map(|_| [(2, FAINT), (4, ROOM)]).collect();
+        assert_eq!(heard(&softly).finding(), Finding::NothingSaid);
+        // Words, with breaths between, are: each lasts.
+        let speaking: Vec<(usize, f32)> = (0..8).flat_map(|_| [(15, VOICE), (10, ROOM)]).collect();
+        assert_eq!(heard(&speaking).finding(), Finding::Good);
+        // And a voice is still found among the keys.
+        let both: Vec<(usize, f32)> = (0..10)
+            .flat_map(|_| [(2, VOICE), (4, ROOM), (12, FAINT), (4, ROOM)])
+            .collect();
+        assert_eq!(heard(&both).finding(), Finding::Faint);
     }
 
     #[test]
