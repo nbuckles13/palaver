@@ -128,24 +128,24 @@ pub fn microphone_steps(finding: Finding, system: System, device: &str) -> Optio
     }
 }
 
-/// Where in the system's settings a microphone found wanting can be put right, where
-/// the system has an address for it. `None` for a microphone with nothing wrong, and on
-/// systems with no one place for it.
+/// Where in the system's settings a microphone is put right, where there is an address.
+///
+/// Whatever is found, so that the way in stays where it is while the finding comes
+/// and goes with each word. `None` on systems with no one place for it.
 #[must_use]
 pub const fn settings_for(finding: Finding, system: System) -> Option<SettingsLink> {
     match (finding, system) {
-        (Finding::NoSignal | Finding::Processed | Finding::Faint, System::Windows) => {
-            Some(SettingsLink {
-                label: "Open the sound settings",
-                address: "ms-settings:sound",
-            })
-        }
-        // The Mac's Voice Isolation is in its menu bar, which has no address.
-        (Finding::NoSignal | Finding::Faint, System::Mac) => Some(SettingsLink {
+        (_, System::Windows) => Some(SettingsLink {
+            label: "Open the sound settings",
+            address: "ms-settings:sound",
+        }),
+        // The Mac's Voice Isolation is in its menu bar, which has no address, and the
+        // sound settings are not where it is put right.
+        (Finding::Processed, System::Mac) | (_, System::Other) => None,
+        (_, System::Mac) => Some(SettingsLink {
             label: "Open the sound settings",
             address: "x-apple.systempreferences:com.apple.preference.sound?input",
         }),
-        _ => None,
     }
 }
 
@@ -980,9 +980,11 @@ mod tests {
                 .is_some_and(|link| link.address.starts_with("x-apple.systempreferences:"))
         );
         assert_eq!(settings_for(Finding::Processed, System::Mac), None);
-        // Nothing wrong, nothing to open.
+        // Whatever is found: the way in does not come and go with each word.
         for finding in [Finding::TooSoon, Finding::NothingSaid, Finding::Good] {
-            assert_eq!(settings_for(finding, System::Windows), None);
+            assert!(settings_for(finding, System::Windows).is_some());
+            assert!(settings_for(finding, System::Mac).is_some());
+            assert_eq!(settings_for(finding, System::Other), None);
         }
     }
 

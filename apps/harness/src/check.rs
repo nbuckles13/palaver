@@ -188,6 +188,33 @@ impl Ear {
     }
 }
 
+/// How long a finding that says something of a voice stays on the screen at the least.
+/// A quiet voice is faint at one word and nothing at the next; nobody can read, or
+/// act on, what changes that often.
+pub const HELD_FOR: Duration = Duration::from_secs(4);
+
+/// The finding to show: the newest, but not changed oftener than can be read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    shown: Finding,
+    since: Duration,
+}
+
+impl Held {
+    /// What to show at `now`, the ear having just found `finding`. Waiting for a
+    /// voice gives way at once, to whatever is found; anything else stays
+    /// [`HELD_FOR`] before it gives way.
+    pub fn show(&mut self, finding: Finding, now: Duration) -> Finding {
+        let waiting = matches!(self.shown, Finding::TooSoon | Finding::NothingSaid);
+        let held = now.saturating_sub(self.since) < HELD_FOR;
+        if finding != self.shown && (waiting || !held) {
+            self.shown = finding;
+            self.since = now;
+        }
+        self.shown
+    }
+}
+
 /// What the check has found so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Found {
@@ -434,6 +461,27 @@ mod tests {
         assert!(!heard(&[(200, loud_floor)]).noisy());
         assert!(!heard(&[(100, 0.0), (150, loud_floor)]).noisy());
         assert!(!heard(&[(250, 0.0)]).noisy());
+    }
+
+    #[test]
+    fn what_is_shown_does_not_change_oftener_than_can_be_read() {
+        let at = Duration::from_secs;
+        let mut held = Held::default();
+        assert_eq!(held.show(Finding::TooSoon, at(0)), Finding::TooSoon);
+        // Waiting for a voice gives way at once.
+        assert_eq!(held.show(Finding::NothingSaid, at(1)), Finding::NothingSaid);
+        assert_eq!(held.show(Finding::Faint, at(2)), Finding::Faint);
+        // What is said of a voice stays, through a word that was not heard and one
+        // that was heard well.
+        assert_eq!(held.show(Finding::NothingSaid, at(3)), Finding::Faint);
+        assert_eq!(held.show(Finding::Good, at(5)), Finding::Faint);
+        // Its time up, it gives way to what is found then.
+        assert_eq!(held.show(Finding::Good, at(6)), Finding::Good);
+        assert_eq!(held.show(Finding::NothingSaid, at(9)), Finding::Good);
+        assert_eq!(
+            held.show(Finding::NothingSaid, at(10)),
+            Finding::NothingSaid
+        );
     }
 
     #[test]

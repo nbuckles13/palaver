@@ -4,7 +4,7 @@
 //! one) and inside (the people round the fire, the way to bring someone in, the sound).
 //! The look is "Ember": warm dark, one ember colour for what matters.
 
-use crate::check::{Finding, Found, MicCheck};
+use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
 use crate::lab::Bench;
 use crate::pages::{self, Pages};
@@ -278,6 +278,8 @@ pub struct Window {
     noise_by_ear: bool,
     /// The meter falls slowly from its last peak, so that it can be read.
     meter: f32,
+    /// What the start screen says of the microphone, held long enough to be read.
+    held: Held,
     copied: Option<&'static str>,
     shot: Option<Shot>,
     /// This machine's own picture, if it has one, and what makes it.
@@ -429,6 +431,7 @@ impl Window {
             ask_outside: true,
             noise_by_ear: setup.tuning.noise.is_none(),
             meter: 0.0,
+            held: Held::default(),
             copied: None,
             own: None,
             // Hidden until asked for; shown in a picture, which is taken to look at it.
@@ -563,6 +566,8 @@ impl Window {
                         check.noisy(),
                     )
                 });
+        let now = Duration::from_secs_f64(ui.input(|input| input.time).max(0.0));
+        let finding = self.held.show(finding, now);
         match found {
             Found::Opening => {
                 ui.label(RichText::new("opening…").color(ember::QUIET));
