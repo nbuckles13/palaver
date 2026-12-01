@@ -948,13 +948,13 @@ impl Window {
         });
         ui.separator();
 
+        // Either takes what the window has, less what stands under it: more where
+        // the buttons do not fit in one row, or the last of them would be cut off.
+        let room = ui.available_height() - 200.0 - buttons_wrap_room(ui.available_width());
         match self.layout {
-            // Either takes what the window has, less what stands under it.
-            Layout::Circle => {
-                self.round_the_fire(ui, view, (ui.available_height() - 200.0).max(260.0));
-            }
-            Layout::Grid => self.grid(ui, view, (ui.available_height() - 200.0).max(160.0)),
-            Layout::Map => self.map(ui, view, (ui.available_height() - 200.0).max(260.0)),
+            Layout::Circle => self.round_the_fire(ui, view, room.max(260.0)),
+            Layout::Grid => self.grid(ui, view, room.max(160.0)),
+            Layout::Map => self.map(ui, view, room.max(260.0)),
         }
         if self.self_view == SelfView::Shown && self.camera_is_off() {
             ui.label(
@@ -1426,6 +1426,20 @@ const WIDTH: f32 = 900.0;
 const DETAILS_WIDTH: f32 = 460.0;
 /// The least width in which the meeting's buttons stand in one row.
 const BUTTONS_WIDTH: f32 = 620.0;
+/// How much higher the meeting's buttons stand than one row of them, in a window
+/// `width` wide: they wrap to two rows under [`BUTTONS_WIDTH`], and to three where
+/// there is hardly room for two of them side by side.
+fn buttons_wrap_room(width: f32) -> f32 {
+    const ROW: f32 = 34.0;
+    if width >= BUTTONS_WIDTH {
+        0.0
+    } else if width >= BUTTONS_WIDTH / 2.0 {
+        ROW
+    } else {
+        ROW * 2.0
+    }
+}
+
 /// The least width the window is given.
 const MIN_WIDTH: f32 = 420.0;
 
