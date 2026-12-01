@@ -67,7 +67,7 @@ impl Default for Lab {
             key_every: Duration::from_secs(10),
             key_gap: 15,
             encoder: Prefer::Hardware,
-            steady: false,
+            steady: true,
         }
     }
 }

@@ -232,8 +232,8 @@ impl Feed {
             // keeps the pace exactly, give or take, loses none.
             let least = Duration::from_secs(1) / PER_SECOND * 3 / 4;
             let mut put_at: Option<Instant> = None;
-            // Cameras come free to slow down in a dim room, and one left held by an
-            // earlier run stays so: it is told once, and at each change after.
+            // Whether it may slow down in a dim room is told once, however an earlier
+            // run or another program left it, and at each change after.
             let mut held = None;
             while !stopping.load(Ordering::Relaxed) {
                 let steady = bench.get().steady;

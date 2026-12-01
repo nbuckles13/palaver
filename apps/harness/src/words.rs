@@ -549,9 +549,10 @@ pub mod lab_hint {
          place. This is the fewest frames between two made for the asking, so that many \
          askers cost one.";
     pub const STEADY: &str = "Most cameras slow down in a dim room, to as few as 15 \
-         pictures a second, for a brighter picture. With this on, your camera is asked \
-         to keep 30 a second whatever the light, and may show you darker or grainier. \
-         Some cameras have no such setting; Details, Video says the rate you send.";
+         pictures a second, for a brighter picture. With this on, as it is to begin with, \
+         your camera is asked to keep 30 a second whatever the light, and may show you \
+         darker or grainier; off, the camera does as it likes. Some cameras have no \
+         such setting; Details, Video says the rate you send.";
 }
 
 /// Where the camera's sizes are coded: `hardware` of `all` on the graphics hardware.
