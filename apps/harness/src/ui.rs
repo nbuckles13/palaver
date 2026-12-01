@@ -103,6 +103,8 @@ struct Tile {
     shown: Option<(u32, u32, Duration)>,
     /// When the picture on the screen came, by the window's clock, in seconds.
     came: f64,
+    /// Whether a picture was taken down for want of another after it.
+    lapsed: bool,
 }
 
 /// How long a picture stays on the screen with none after it. Whoever sends pictures
@@ -119,6 +121,7 @@ impl Tile {
             rgba: Vec::new(),
             shown: None,
             came: 0.0,
+            lapsed: false,
         }
     }
 
@@ -132,6 +135,7 @@ impl Tile {
                     // The last picture is taken down, until another comes.
                     self.texture = None;
                     self.shown = None;
+                    self.lapsed = true;
                 } else {
                     // Nothing else may draw the window again before then.
                     context.request_repaint_after(Duration::from_secs_f64(left));
@@ -141,6 +145,7 @@ impl Tile {
         };
         self.seen = seen;
         self.came = now;
+        self.lapsed = false;
         let began = Instant::now();
         picture.to_rgba(&mut self.rgba);
         let size = picture.size();
@@ -157,8 +162,8 @@ impl Tile {
     }
 
     /// Draw the picture within `room` under the name `name`, or a place kept for it if
-    /// there is none yet.
-    fn draw_within(&mut self, ui: &mut Ui, name: &str, room: Vec2) -> Rect {
+    /// there is none yet; with `initials` on it if there was one and no more came.
+    fn draw_within(&mut self, ui: &mut Ui, name: &str, initials: &str, room: Vec2) -> Rect {
         self.refresh(ui.ctx());
         if let (Some(texture), Some((width, height, _))) = (&self.texture, self.shown) {
             let wide = words::tile_width(width, height, room.y).min(room.x);
@@ -169,7 +174,7 @@ impl Tile {
             )
             .rect
         } else {
-            empty_tile(ui, room, None)
+            empty_tile(ui, room, self.lapsed.then_some(initials))
         }
     }
 
@@ -1135,7 +1140,9 @@ impl Window {
             let drawn = match wall {
                 Some(wall) => {
                     let name = words::far_name(&person.name);
-                    self.tile_of(wall, &person.id).draw_within(ui, &name, room)
+                    let initials = words::initials(&person.name);
+                    self.tile_of(wall, &person.id)
+                        .draw_within(ui, &name, &initials, room)
                 }
                 None => empty_tile(ui, room, Some(&words::initials(&person.name))),
             };
