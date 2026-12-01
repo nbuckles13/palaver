@@ -567,9 +567,10 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   grid (to begin with) has a tile for everyone else, as large as the window allows, one
   to five to a row: a picture, or initials on a disc for someone whose camera is off,
   with an edge round whoever is speaking. This machine's own picture is not a tile.
-  A picture with none after it for three seconds is taken down until another comes:
-  nobody is left as a stopped face when they have gone or their pictures no longer
-  arrive. (Someone stays on the roster after the creator leaves, until succession.)
+  A picture with none after it for three seconds gives way to the initials until
+  another comes: nobody is left as a stopped face when they have gone or their
+  pictures no longer arrive. (Someone stays on the roster after the creator leaves,
+  until succession.)
   The circle has everyone as a disc on a ring, this machine's own at the bottom, each
   with the middle of their picture in it (or their initials), and in the middle the
   floor: the pictures of up to three who have spoken lately, by the same rule as the
