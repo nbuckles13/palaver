@@ -931,15 +931,7 @@ impl Window {
             if ui.button(label).clicked() {
                 self.session.order(Order::Mute(!view.muted));
             }
-            if let Some(ticket) = &view.ticket {
-                let bring =
-                    egui::Button::new(RichText::new("Bring someone in").color(ember::GROUND))
-                        .fill(ember::EMBER);
-                if ui.add(bring).clicked() {
-                    ui.ctx().copy_text(ticket.clone());
-                    self.copied = Some("The ticket is on the clipboard. Send it to them.");
-                }
-            }
+            // What is this machine's own first, then the meeting's.
             let off = self.camera_is_off();
             if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
                 self.turn_camera(!off);
@@ -951,6 +943,15 @@ impl Window {
                 } else {
                     SelfView::Shown
                 };
+            }
+            if let Some(ticket) = &view.ticket {
+                let bring =
+                    egui::Button::new(RichText::new("Bring someone in").color(ember::GROUND))
+                        .fill(ember::EMBER);
+                if ui.add(bring).clicked() {
+                    ui.ctx().copy_text(ticket.clone());
+                    self.copied = Some("The ticket is on the clipboard. Send it to them.");
+                }
             }
             if ui.button("Leave").clicked() {
                 if self.details != Drawer::Shut {
