@@ -512,13 +512,15 @@ tell their voices or links apart.
 
 ### Turning the camera off
 
-Wanted (2026-11-28): a button to stop sending this machine's picture, as Mute stops
-its voice. To build: the camera's sizes are withdrawn from what the node offers (the
-engine can change its offer while the meeting lasts), so the plan drops the tracks,
-everyone's tile for this person becomes their initials, and nothing is coded; turned
-on again, the sizes are offered again and keep their aliases if the plan still has
-them. The camera itself should be let go while it is off, so that its light goes
-out. Whether to keep the self view while off is to decide.
+Done (2026-11-30) in a meeting: a button stops sending this machine's picture, as
+Mute stops its voice. The camera's sizes are withdrawn from what the node offers, so
+the plan drops the tracks, everyone's tile for this person becomes their initials,
+and nothing is coded; turned on again, the sizes are offered again. The camera itself
+is let go while it is off, so that its light goes out, and opened again (without
+holding the window up) when it is turned on. The self view says the camera is off.
+To do: a camera is still opened when the program starts, before any meeting, because
+what a meeting is offered is the size the camera gave; and the button is only in a
+meeting. Both go with a check of the camera before joining.
 
 Muting someone else (their microphone or camera, by a host) is for much later, with
 the rest of moderation in phase 5: it has to be enforced at the publisher's khef and

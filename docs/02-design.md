@@ -1100,7 +1100,9 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   NV12 or YUY2 whatever the camera's own packing is, which is often JPEG. A camera
   is read on a thread of its own; one quicker than thirty a second has the pictures
   between let go. The application opens the camera when it starts and keeps it until
-  it closes, as it does the microphone: to be changed with "Turning the camera off".
+  it closes, as it does the microphone, unless it is turned off in a meeting: its
+  sizes are then withdrawn from the meeting and the camera is let go, and opened
+  again when it is turned on (see "Turning the camera off" in the plan).
   Most cameras slow down in a dim room for a brighter picture (a Brio 101 gave 15 to
   20 a second indoors, and 30 with little lost in brightness once asked); the camera
   is asked to keep its pace (the exposure-priority setting), and the Lab has a switch

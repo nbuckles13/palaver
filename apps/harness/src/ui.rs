@@ -8,7 +8,7 @@ use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
 use crate::lab::Bench;
 use crate::pages::{self, Pages};
-use crate::picture::{Coding, Feed, Opened, Slot};
+use crate::picture::{CameraFound, Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
 use crate::show::{Screen, Wall};
 use crate::words;
@@ -21,6 +21,7 @@ use palaver_proto::ParticipantId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// The colours of the Ember look.
@@ -161,6 +162,14 @@ impl Tile {
         self.shown = Some((size.width(), size.height(), began.elapsed()));
     }
 
+    /// Take the picture down, and show none that came before now.
+    fn clear(&mut self) {
+        self.seen = self.slot.count();
+        self.texture = None;
+        self.shown = None;
+        self.lapsed = false;
+    }
+
     /// Draw the picture within `room` under the name `name`, or a place kept for it if
     /// there is none yet; with `initials` on it if there was one and no more came.
     fn draw_within(&mut self, ui: &mut Ui, name: &str, initials: &str, room: Vec2) -> Rect {
@@ -214,6 +223,15 @@ impl Tile {
             );
         }
     }
+}
+
+/// What makes this machine's own pictures: kept so that it can be started again
+/// after the camera was turned off.
+enum Source {
+    Camera,
+    Pattern(Size),
+    /// A pattern that is also shown as sent: at this rate, into this slot, at this cost.
+    Coded(Size, u32, Arc<Slot>, Arc<Coding>),
 }
 
 /// A place kept for a picture there is none of: empty, or with `initials` on a disc
@@ -313,8 +331,15 @@ pub struct Window {
     /// This machine's own picture, if it has one, and what makes it.
     own: Option<Tile>,
     feed: Option<Feed>,
+    source: Option<Source>,
     /// What a real camera is, or why there is none; `None` where none was looked for.
-    camera: Option<Result<Opened, String>>,
+    camera: Option<CameraFound>,
+    /// Whether the camera is turned off; the session offers nothing of it while it is.
+    camera_off: Arc<AtomicBool>,
+    /// A camera turned on again, until it has opened or has not.
+    opening: Option<Receiver<CameraFound>>,
+    /// Why the camera would not be turned on again, if it would not.
+    camera_trouble: Option<String>,
     /// The same picture after encoding and decoding, and what that costs.
     sent: Option<(Tile, Arc<Coding>)>,
     /// Whether this machine's own picture is drawn: only when asked for.
@@ -413,10 +438,11 @@ impl Window {
         };
         let redraw = context.clone();
         screen.wall.on_new(move || redraw.request_repaint());
-        let wall = Arc::clone(&screen.wall);
+        let (wall, off) = (Arc::clone(&screen.wall), Arc::clone(&screen.off));
         let session = Session::start(Arc::clone(&bench), Some(screen));
         let mut window = Self::over(session, Some(MicCheck::start()), setup);
         window.watch_wall(wall);
+        window.camera_off = off;
         window.bench = bench;
         window.camera = found;
         if !pattern {
@@ -424,24 +450,100 @@ impl Window {
             if let Some(slot) = camera {
                 waking(&slot);
                 window.feed = filming;
+                window.source = Some(Source::Camera);
                 window.watch(slot);
             }
             return window;
         }
         if let (Some(slot), Some(size)) = (camera, Size::new(PATTERN.0, PATTERN.1)) {
             waking(&slot);
-            window.feed = Some(match coded {
+            window.source = Some(match coded {
                 Some(bitrate) => {
                     let (back, coding) = (Arc::new(Slot::default()), Arc::new(Coding::default()));
                     window.watch_sent(Arc::clone(&back), Arc::clone(&coding));
-                    let settings = Settings::new(size, bitrate);
-                    Feed::coded(Arc::clone(&slot), back, coding, settings, 0)
+                    Source::Coded(size, bitrate, back, coding)
                 }
-                None => Feed::pattern(Arc::clone(&slot), size, 0),
+                None => Source::Pattern(size),
             });
             window.watch(slot);
+            window.turn_camera(false);
         }
         window
+    }
+
+    /// Whether the camera is turned off.
+    #[must_use]
+    pub fn camera_is_off(&self) -> bool {
+        self.camera_off.load(Ordering::Relaxed)
+    }
+
+    /// Turn the camera off: nothing of it is offered to the meeting, its pictures
+    /// are taken down here, and the camera itself is let go, so that its light goes
+    /// out. Or turn it on again, which a real camera takes a moment over.
+    fn turn_camera(&mut self, off: bool) {
+        self.camera_off.store(off, Ordering::Relaxed);
+        self.feed = None;
+        self.opening = None;
+        self.camera_trouble = None;
+        if off {
+            for tile in self
+                .own
+                .iter_mut()
+                .chain(self.sent.iter_mut().map(|sent| &mut sent.0))
+            {
+                tile.clear();
+            }
+            return;
+        }
+        let Some(slot) = self.own.as_ref().map(|own| Arc::clone(&own.slot)) else {
+            return;
+        };
+        self.feed = match &self.source {
+            Some(Source::Camera) => {
+                let (feed, opening) = Feed::camera_opening(slot, Arc::clone(&self.bench));
+                self.opening = Some(opening);
+                Some(feed)
+            }
+            Some(Source::Pattern(size)) => Some(Feed::pattern(slot, *size, 0)),
+            Some(Source::Coded(size, bitrate, back, coding)) => {
+                let settings = Settings::new(*size, *bitrate);
+                let (back, coding) = (Arc::clone(back), Arc::clone(coding));
+                Some(Feed::coded(slot, back, coding, settings, 0))
+            }
+            None => None,
+        };
+    }
+
+    /// See whether a camera turned on again has opened. One that will not, or that
+    /// now gives pictures of another size than the meeting was told, is off again.
+    fn see_camera_open(&mut self, context: &egui::Context) {
+        let Some(opening) = &self.opening else {
+            return;
+        };
+        let found = match opening.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) => {
+                context.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(String::from("the camera did not open")),
+        };
+        let before = self.camera.as_ref().and_then(|found| found.as_ref().ok());
+        let trouble = match found {
+            Ok(opened) if before.is_some_and(|before| before.size != opened.size) => Some(
+                String::from("the camera now gives pictures of another size"),
+            ),
+            Ok(opened) => {
+                self.camera = Some(Ok(opened));
+                None
+            }
+            Err(why) => Some(why),
+        };
+        self.opening = None;
+        if trouble.is_some() {
+            self.turn_camera(true);
+            self.camera_trouble = trouble;
+        }
     }
 
     /// Show what is put into `slot` as this machine's own picture.
@@ -506,7 +608,11 @@ impl Window {
             bench: Arc::new(Bench::tuned(setup.tuning)),
             to_a_page: None,
             feed: None,
+            source: None,
             camera: None,
+            camera_off: Arc::default(),
+            opening: None,
+            camera_trouble: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
             chosen: details::Chosen::on(
@@ -792,7 +898,13 @@ impl Window {
             Layout::Grid => self.grid(ui, view, (ui.available_height() - 200.0).max(160.0)),
             Layout::Map => self.map(ui, view, (ui.available_height() - 200.0).max(260.0)),
         }
-        if self.self_view == SelfView::Shown {
+        if self.self_view == SelfView::Shown && self.camera_is_off() {
+            ui.label(
+                RichText::new("Your camera is off.")
+                    .small()
+                    .color(ember::DIM),
+            );
+        } else if self.self_view == SelfView::Shown {
             ui.horizontal(|ui| {
                 if let Some(own) = &mut self.own {
                     own.draw(ui, "Your picture", OWN_TALL);
@@ -827,6 +939,10 @@ impl Window {
                     ui.ctx().copy_text(ticket.clone());
                     self.copied = Some("The ticket is on the clipboard. Send it to them.");
                 }
+            }
+            let off = self.camera_is_off();
+            if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
+                self.turn_camera(!off);
             }
             let shown = self.self_view == SelfView::Shown;
             if self.own.is_some() && ui.button(words::self_view(shown)).clicked() {
@@ -1362,14 +1478,20 @@ impl Window {
         let frame = egui::Frame::new()
             .fill(ember::GROUND)
             .inner_margin(egui::Margin::symmetric(28, 20));
+        self.see_camera_open(ui.ctx());
         let stopped = self.feed.as_ref().and_then(Feed::trouble);
+        let stopped = stopped.or_else(|| self.camera_trouble.clone());
+        let off = self.camera_is_off();
         let own = Own {
             camera: self.camera.as_ref().map(|found| {
                 let opened = found
                     .as_ref()
                     .map(|opened| (opened.name.as_str(), opened.mode.as_str()))
                     .map_err(String::as_str);
-                words::camera_said(opened, stopped.as_deref())
+                match (opened, &stopped) {
+                    (Ok((name, _)), None) if off => words::camera_off_said(name),
+                    _ => words::camera_said(opened, stopped.as_deref()),
+                }
             }),
             size: self
                 .camera
