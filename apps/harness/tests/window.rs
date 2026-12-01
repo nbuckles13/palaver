@@ -725,7 +725,7 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
         "Minimum voice delay",
         "Speaker buffer",
         "Coded by",
-        "Camera's rate",
+        "Preserve camera frame rate in dim light",
     ] {
         assert!(desk.shows(row), "{row}");
     }
@@ -735,7 +735,7 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     assert_eq!(bench.get(), Lab::default());
     desk.click("360p");
     assert!(!bench.get().sizes[1].on);
-    desk.click("Kept in dim light");
+    desk.click("Preserve camera frame rate in dim light");
     assert!(!bench.get().steady);
     desk.click("Back to the usual");
     assert_eq!(bench.get(), Lab::default());

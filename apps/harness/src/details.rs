@@ -832,8 +832,9 @@ fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
 /// What this machine's camera offers, and how it is coded.
 fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
     lab_part(ui, "Pictures you send", NOW, |ui| {
-        named(ui, "Camera's rate", hint::STEADY);
-        ui.checkbox(&mut lab.steady, RichText::new("Kept in dim light").small());
+        let name = RichText::new("Preserve camera frame rate in dim light").small();
+        ui.checkbox(&mut lab.steady, name)
+            .on_hover_text(hint::STEADY);
         ui.end_row();
         for (place, offered) in lab.sizes.iter_mut().enumerate() {
             let name = words::size_name(camera, place);
