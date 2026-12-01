@@ -1098,8 +1098,9 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   between let go. The application opens the camera when it starts and keeps it until
   it closes, as it does the microphone: to be changed with "Turning the camera off".
   Most cameras slow down in a dim room for a brighter picture (a Brio 101 gave 15 to
-  20 a second indoors); the Lab has a switch that asks the camera to keep its pace
-  (the exposure-priority setting), off to begin with, as the camera comes.
+  20 a second indoors, and 30 with little lost in brightness once asked); the camera
+  is asked to keep its pace (the exposure-priority setting), and the Lab has a switch
+  that leaves it to the camera.
   The other systems' cameras are to come behind the same crate.
 - Simulcast as separate encoder sessions, one track per rendition. Media container: MoQ's
   low-overhead container (LOC).
