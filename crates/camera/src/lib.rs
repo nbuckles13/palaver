@@ -130,6 +130,20 @@ impl Camera {
         self.inner.modes()
     }
 
+    /// Ask the camera to keep the pace of its mode whatever the light, at the cost of
+    /// a darker picture in a dim room. `false` if it has no such setting.
+    #[must_use]
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::missing_const_for_fn,
+            reason = "where there is a camera to ask, this is not a constant"
+        )
+    )]
+    pub fn hold_pace(&self) -> bool {
+        self.inner.hold_pace()
+    }
+
     /// Wait for the next picture. `None` if the camera has ended: it was unplugged,
     /// or taken away.
     ///

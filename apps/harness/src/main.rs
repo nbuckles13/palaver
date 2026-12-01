@@ -24,10 +24,12 @@
 //!                                           tab of the details, and with a layout
 //!                                           (circle, grid, map), the people so laid out;
 //!                                           with a place, the pointer put there first
-//! palaver-harness camera                    try the camera without a window: which
+//! palaver-harness camera [steady]           try the camera without a window: which
 //!                                           there are, how the first gives its
 //!                                           pictures, and three seconds of them
 //!                                           counted. No picture is kept or shown.
+//!                                           With steady, it is first asked to keep
+//!                                           its pace whatever the light.
 //! palaver-harness create [options]          start a meeting; prints a ticket to hand on
 //! palaver-harness join <ticket> [options]   join one
 //!
@@ -313,7 +315,7 @@ async fn stay(participant: &mut Participant, live: &Live, asked: &Asked, names: 
 }
 
 /// Try the camera, saying each thing found: for when the window shows no picture.
-fn try_camera() -> ExitCode {
+fn try_camera(steady: bool) -> ExitCode {
     match palaver_camera::names() {
         Ok(names) if names.is_empty() => println!("cameras: none"),
         Ok(names) => println!("cameras: {}", names.join("; ")),
@@ -334,6 +336,17 @@ fn try_camera() -> ExitCode {
     println!("of {} modes:", camera.modes().len());
     for mode in camera.modes() {
         println!("  {mode}");
+    }
+    if steady {
+        let held = camera.hold_pace();
+        println!(
+            "asked to keep its pace whatever the light: {}",
+            if held {
+                "it took that"
+            } else {
+                "it has no such setting"
+            }
+        );
     }
     let began = std::time::Instant::now();
     let (mut pictures, mut brightness) = (0u16, 0u64);
@@ -442,7 +455,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let first = args.next();
     if first.as_deref() == Some("camera") {
-        return try_camera();
+        return try_camera(args.next().as_deref() == Some("steady"));
     }
     if first
         .as_deref()

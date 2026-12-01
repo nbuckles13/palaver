@@ -10,6 +10,7 @@ use crate::camera::{CameraInfo, Mode, PixelFormat, Want, best_modes, split_nv12,
 use crate::mft::{Started, both, code, failed};
 use crate::{Error, nv12_len};
 use windows::Win32::Foundation::E_ACCESSDENIED;
+use windows::Win32::Media::DirectShow::{CameraControl_Flags_Manual, IAMCameraControl};
 use windows::Win32::Media::MediaFoundation::{
     IMF2DBuffer, IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample,
     IMFSourceReader, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
@@ -32,6 +33,11 @@ const TRIES: usize = 6;
 const MOST_GAPS: u32 = 200;
 
 /// The stream of a camera that its pictures come on, as the reader counts streams.
+/// The camera setting that says whether exposure may slow the pace (1) or not (0):
+/// kernel streaming's `KSPROPERTY_CAMERACONTROL_AUTO_EXPOSURE_PRIORITY`, which the
+/// camera control interface passes through by its number.
+const EXPOSURE_PRIORITY: i32 = 19;
+
 const fn video() -> u32 {
     // The constant is a negative number that stands for "the first video stream";
     // the reader takes it as the same bits without a sign.
@@ -354,6 +360,19 @@ impl Camera {
     #[must_use]
     pub fn modes(&self) -> &[Mode] {
         &self.modes
+    }
+
+    /// Ask the camera to keep the pace of its mode whatever the light. Many cameras
+    /// slow down in a dim room to lengthen their exposure, which gives a brighter
+    /// picture and fewer of them; this asks for the darker picture at the full pace.
+    /// `false` if the camera has no such setting, or will not change it.
+    #[must_use]
+    pub fn hold_pace(&self) -> bool {
+        let Ok(control) = self.source.cast::<IAMCameraControl>() else {
+            return false;
+        };
+        // SAFETY: a call on a live COM object, with plain numbers.
+        unsafe { control.Set(EXPOSURE_PRIORITY, 0, CameraControl_Flags_Manual.0) }.is_ok()
     }
 
     /// Wait for the next picture and put it in the three planes, each made the size
