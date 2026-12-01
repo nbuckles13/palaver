@@ -864,6 +864,64 @@ impl Window {
         });
     }
 
+    /// The meeting's buttons: this machine's own first, then the meeting's.
+    fn buttons(&mut self, ui: &mut Ui, view: &View) {
+        // Leave stands apart at the far end where the row has the room; in a narrow
+        // window the buttons wrap, and it comes last.
+        let apart = ui.available_width() >= BUTTONS_WIDTH;
+        let row = |ui: &mut Ui| {
+            let label = if view.muted { "Unmute" } else { "Mute" };
+            if ui.button(label).clicked() {
+                self.session.order(Order::Mute(!view.muted));
+            }
+            // What is this machine's own first, then the meeting's.
+            let off = self.camera_is_off();
+            if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
+                self.turn_camera(!off);
+            }
+            let shown = self.self_view == SelfView::Shown;
+            if self.own.is_some() && ui.button(words::self_view(shown)).clicked() {
+                self.self_view = if shown {
+                    SelfView::Hidden
+                } else {
+                    SelfView::Shown
+                };
+            }
+            if let Some(ticket) = &view.ticket {
+                let bring =
+                    egui::Button::new(RichText::new("Bring someone in").color(ember::GROUND))
+                        .fill(ember::EMBER);
+                if ui.add(bring).clicked() {
+                    ui.ctx().copy_text(ticket.clone());
+                    self.copied = Some("The ticket is on the clipboard. Send it to them.");
+                }
+            }
+            // Leaving ends the call at a click: it stands apart at the far end, and
+            // is marked by its edge, so that it is not taken for what to do next.
+            let leave = egui::Button::new(RichText::new("Leave").color(ember::EMBER))
+                .stroke(Stroke::new(1.0, ember::EMBER));
+            let far = egui::Layout::right_to_left(egui::Align::Center);
+            let left = if apart {
+                ui.with_layout(far, |ui| ui.add(leave)).inner
+            } else {
+                ui.add(leave)
+            };
+            if left.clicked() {
+                if self.details != Drawer::Shut {
+                    self.toggle_details(ui.ctx());
+                }
+                self.session.order(Order::Leave);
+                self.copied = None;
+                self.check = Some(MicCheck::start());
+            }
+        };
+        if apart {
+            ui.horizontal(row);
+        } else {
+            ui.horizontal_wrapped(row);
+        }
+    }
+
     fn inside(&mut self, ui: &mut Ui, view: &View) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("PALAVER").size(20.0).strong());
@@ -926,42 +984,7 @@ impl Window {
             settings_link(ui, view.sound.microphone, &view.microphone);
         }
 
-        ui.horizontal_wrapped(|ui| {
-            let label = if view.muted { "Unmute" } else { "Mute" };
-            if ui.button(label).clicked() {
-                self.session.order(Order::Mute(!view.muted));
-            }
-            // What is this machine's own first, then the meeting's.
-            let off = self.camera_is_off();
-            if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
-                self.turn_camera(!off);
-            }
-            let shown = self.self_view == SelfView::Shown;
-            if self.own.is_some() && ui.button(words::self_view(shown)).clicked() {
-                self.self_view = if shown {
-                    SelfView::Hidden
-                } else {
-                    SelfView::Shown
-                };
-            }
-            if let Some(ticket) = &view.ticket {
-                let bring =
-                    egui::Button::new(RichText::new("Bring someone in").color(ember::GROUND))
-                        .fill(ember::EMBER);
-                if ui.add(bring).clicked() {
-                    ui.ctx().copy_text(ticket.clone());
-                    self.copied = Some("The ticket is on the clipboard. Send it to them.");
-                }
-            }
-            if ui.button("Leave").clicked() {
-                if self.details != Drawer::Shut {
-                    self.toggle_details(ui.ctx());
-                }
-                self.session.order(Order::Leave);
-                self.copied = None;
-                self.check = Some(MicCheck::start());
-            }
-        });
+        self.buttons(ui, view);
         if let Some(copied) = self.copied {
             ui.label(RichText::new(copied).small().color(ember::GOOD));
         }
@@ -1401,6 +1424,8 @@ impl Window {
 const WIDTH: f32 = 900.0;
 /// How wide the details are, beside the meeting.
 const DETAILS_WIDTH: f32 = 460.0;
+/// The least width in which the meeting's buttons stand in one row.
+const BUTTONS_WIDTH: f32 = 620.0;
 /// The least width the window is given.
 const MIN_WIDTH: f32 = 420.0;
 
