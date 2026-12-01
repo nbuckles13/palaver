@@ -69,9 +69,11 @@ Exit: transport, draft and codec approach chosen; workspace skeleton; CI on Linu
 - Video: capture, encode behind our own interface (openh264 software first, then Media
   Foundation hardware on Windows in this phase), group per stream, subscribe by name, keyframe
   requests, tiles. In this order (agreed 2026-11-22):
-  1. Camera to window on one machine. Begun: the picture type, a moving pattern, and a
-     tile in the window that shows this machine's own picture. Capture is next, behind
-     a crate of our own.
+  1. Camera to window on one machine. Done on Windows: the picture type, a moving
+     pattern, a tile in the window that shows this machine's own picture, and capture
+     behind a crate of our own (`palaver-camera`). To do: the same on macOS and Linux;
+     choosing among several cameras; a camera plugged in or taken away while the
+     program runs; and not having the camera on outside a meeting.
   2. Encode and decode in a loop on one machine, behind our own interface, with the
      pattern as a source for tests. Done in software (openh264); to be tried on the
      Windows machines, and on a camera's pictures, which are harder to code than the

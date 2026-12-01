@@ -1,0 +1,18 @@
+[package]
+name = "palaver-camera"
+description = "The camera: a video device behind the pipeline's pictures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+palaver-media = { workspace = true }
+# Media Foundation, on Windows. The other systems' cameras are to come, each behind
+# what is here.
+palaver-mf = { workspace = true }
+
+[lints]
+workspace = true

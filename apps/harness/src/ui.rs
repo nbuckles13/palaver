@@ -8,7 +8,7 @@ use crate::check::{Finding, Found, MicCheck};
 use crate::details::{self, Own};
 use crate::lab::Bench;
 use crate::pages::{self, Pages};
-use crate::picture::{Coding, Feed, Slot};
+use crate::picture::{Coding, Feed, Opened, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
 use crate::show::{Screen, Wall};
 use crate::words;
@@ -73,6 +73,8 @@ pub struct Setup {
     /// With the pattern: also show it as it would be sent, encoded at this many bits a
     /// second and decoded again.
     pub coded: Option<u32>,
+    /// Leave the camera alone: this machine sends no picture, unless it is the pattern.
+    pub no_camera: bool,
 }
 
 /// How long the window is left to settle before its picture is taken.
@@ -283,6 +285,8 @@ pub struct Window {
     /// This machine's own picture, if it has one, and what makes it.
     own: Option<Tile>,
     feed: Option<Feed>,
+    /// What a real camera is, or why there is none; `None` where none was looked for.
+    camera: Option<Result<Opened, String>>,
     /// The same picture after encoding and decoding, and what that costs.
     sent: Option<(Tile, Arc<Coding>)>,
     /// Whether this machine's own picture is drawn: only when asked for.
@@ -359,11 +363,25 @@ impl Window {
             let context = context.clone();
             slot.on_new(move || context.request_repaint());
         };
-        let camera = pattern.then(|| Arc::new(Slot::default()));
+        // A real camera is looked for unless a pattern stands in, or it is not
+        // wanted; and never for a picture of the window, which is taken by itself.
+        let real = !pattern && !setup.no_camera && setup.shot.is_none();
+        let slot = Arc::new(Slot::default());
+        let (filming, found) = if real {
+            let (feed, found) = Feed::camera(Arc::clone(&slot));
+            (Some(feed), Some(found))
+        } else {
+            (None, None)
+        };
+        let opened = found.as_ref().and_then(|found| found.as_ref().ok());
+        let camera = (pattern || opened.is_some()).then_some(slot);
+        let size = opened.map_or(PATTERN, |opened| {
+            (opened.size.width(), opened.size.height())
+        });
         let bench = Arc::new(Bench::tuned(setup.tuning));
         let screen = Screen {
             bench: Arc::clone(&bench),
-            ..Screen::new(camera.clone(), PATTERN)
+            ..Screen::new(camera.clone(), size)
         };
         let redraw = context.clone();
         screen.wall.on_new(move || redraw.request_repaint());
@@ -372,6 +390,16 @@ impl Window {
         let mut window = Self::over(session, Some(MicCheck::start()), setup);
         window.watch_wall(wall);
         window.bench = bench;
+        window.camera = found;
+        if !pattern {
+            // The camera's pictures, as they come; or nothing, where there is none.
+            if let Some(slot) = camera {
+                waking(&slot);
+                window.feed = filming;
+                window.watch(slot);
+            }
+            return window;
+        }
         if let (Some(slot), Some(size)) = (camera, Size::new(PATTERN.0, PATTERN.1)) {
             waking(&slot);
             window.feed = Some(match coded {
@@ -449,6 +477,7 @@ impl Window {
             bench: Arc::new(Bench::tuned(setup.tuning)),
             to_a_page: None,
             feed: None,
+            camera: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
             chosen: details::Chosen::on(
@@ -1296,7 +1325,20 @@ impl Window {
         let frame = egui::Frame::new()
             .fill(ember::GROUND)
             .inner_margin(egui::Margin::symmetric(28, 20));
+        let stopped = self.feed.as_ref().and_then(Feed::trouble);
         let own = Own {
+            camera: self.camera.as_ref().map(|found| {
+                let opened = found
+                    .as_ref()
+                    .map(|opened| (opened.name.as_str(), opened.mode.as_str()))
+                    .map_err(String::as_str);
+                words::camera_said(opened, stopped.as_deref())
+            }),
+            size: self
+                .camera
+                .as_ref()
+                .and_then(|found| found.as_ref().ok())
+                .map(|opened| (opened.size.width(), opened.size.height())),
             bench: Some(Arc::clone(&self.bench)),
             drawn: self.own.as_ref().and_then(|tile| tile.shown),
             looped: self.sent.as_ref().map(|(_, coding)| {

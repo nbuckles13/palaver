@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 palaver-media = { workspace = true }
+palaver-camera = { workspace = true }
 palaver-net = { workspace = true }
 palaver-proto = { workspace = true }
 palaver-sdk = { workspace = true }
