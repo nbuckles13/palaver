@@ -362,17 +362,18 @@ impl Camera {
         &self.modes
     }
 
-    /// Ask the camera to keep the pace of its mode whatever the light. Many cameras
-    /// slow down in a dim room to lengthen their exposure, which gives a brighter
-    /// picture and fewer of them; this asks for the darker picture at the full pace.
-    /// `false` if the camera has no such setting, or will not change it.
+    /// Say whether the camera is to keep the pace of its mode whatever the light
+    /// (`held`), or may slow down in a dim room to lengthen its exposure, which gives
+    /// a brighter picture and fewer of them, and is how most cameras come. `false` if
+    /// the camera has no such setting, or will not change it.
     #[must_use]
-    pub fn hold_pace(&self) -> bool {
+    pub fn hold_pace(&self, held: bool) -> bool {
         let Ok(control) = self.source.cast::<IAMCameraControl>() else {
             return false;
         };
+        let manual = CameraControl_Flags_Manual.0;
         // SAFETY: a call on a live COM object, with plain numbers.
-        unsafe { control.Set(EXPOSURE_PRIORITY, 0, CameraControl_Flags_Manual.0) }.is_ok()
+        unsafe { control.Set(EXPOSURE_PRIORITY, i32::from(!held), manual) }.is_ok()
     }
 
     /// Wait for the next picture and put it in the three planes, each made the size

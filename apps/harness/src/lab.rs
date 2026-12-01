@@ -45,6 +45,8 @@ pub struct Lab {
     pub key_gap: u32,
     /// Which encoder codes this machine's camera, where there is a choice.
     pub encoder: Prefer,
+    /// Whether this machine's camera is asked to keep its pace whatever the light.
+    pub steady: bool,
 }
 
 impl Default for Lab {
@@ -65,6 +67,7 @@ impl Default for Lab {
             key_every: Duration::from_secs(10),
             key_gap: 15,
             encoder: Prefer::Hardware,
+            steady: false,
         }
     }
 }

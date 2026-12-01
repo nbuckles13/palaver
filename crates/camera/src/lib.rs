@@ -130,8 +130,9 @@ impl Camera {
         self.inner.modes()
     }
 
-    /// Ask the camera to keep the pace of its mode whatever the light, at the cost of
-    /// a darker picture in a dim room. `false` if it has no such setting.
+    /// Say whether the camera is to keep the pace of its mode whatever the light, at
+    /// the cost of a darker picture in a dim room (`held`), or may slow down for a
+    /// brighter one, as most cameras come. `false` if it has no such setting.
     #[must_use]
     #[cfg_attr(
         not(windows),
@@ -140,8 +141,8 @@ impl Camera {
             reason = "where there is a camera to ask, this is not a constant"
         )
     )]
-    pub fn hold_pace(&self) -> bool {
-        self.inner.hold_pace()
+    pub fn hold_pace(&self, held: bool) -> bool {
+        self.inner.hold_pace(held)
     }
 
     /// Wait for the next picture. `None` if the camera has ended: it was unplugged,

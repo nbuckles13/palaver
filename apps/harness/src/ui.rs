@@ -369,8 +369,9 @@ impl Window {
         // wanted; and never for a picture of the window, which is taken by itself.
         let real = !pattern && !setup.no_camera && setup.shot.is_none();
         let slot = Arc::new(Slot::default());
+        let bench = Arc::new(Bench::tuned(setup.tuning));
         let (filming, found) = if real {
-            let (feed, found) = Feed::camera(Arc::clone(&slot));
+            let (feed, found) = Feed::camera(Arc::clone(&slot), Arc::clone(&bench));
             (Some(feed), Some(found))
         } else {
             (None, None)
@@ -380,7 +381,6 @@ impl Window {
         let size = opened.map_or(PATTERN, |opened| {
             (opened.size.width(), opened.size.height())
         });
-        let bench = Arc::new(Bench::tuned(setup.tuning));
         let screen = Screen {
             bench: Arc::clone(&bench),
             ..Screen::new(camera.clone(), size)

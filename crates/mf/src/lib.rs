@@ -225,9 +225,9 @@ impl Camera {
         match self.never {}
     }
 
-    /// Ask it to keep its pace whatever the light.
+    /// Say whether it is to keep its pace whatever the light.
     #[must_use]
-    pub const fn hold_pace(&self) -> bool {
+    pub const fn hold_pace(&self, _held: bool) -> bool {
         match self.never {}
     }
 
