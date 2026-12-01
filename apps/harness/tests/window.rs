@@ -356,12 +356,47 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     assert!(!desk.shows("Coded on the graphics hardware."));
     desk.show(|view| view.details.on_hardware = (3, 3));
     assert!(desk.shows("Coded on the graphics hardware."));
-    // Someone who leaves takes their picture along.
+    // Someone who leaves takes their picture along. (Bo's pictures keep coming.)
+    wall.of(&bo.id)
+        .slot
+        .put(Pattern::new(size, 2).next_picture());
     desk.show(|view| {
         view.people.truncate(2);
         view.pictures.truncate(1);
     });
     assert!(desk.shows("Bo's picture") && !desk.shows("Cy's picture"));
+}
+
+#[test]
+fn a_picture_with_none_after_it_is_taken_down_until_another_comes() {
+    let mut desk = Desk::named("Ana");
+    let wall = Arc::new(Wall::default());
+    desk.harness.state_mut().watch_wall(Arc::clone(&wall));
+    let size = Size::new(64, 36).unwrap();
+    let bo = Pictured {
+        id: ParticipantId::from_key_hash([2; 16]),
+        name: "Bo".into(),
+    };
+    wall.of(&bo.id)
+        .slot
+        .put(Pattern::new(size, 2).next_picture());
+    desk.show(in_a_meeting);
+    desk.show(|view| view.pictures = vec![bo.clone()]);
+    assert!(desk.shows("Bo's picture"));
+    // Nobody is left as a stopped face when they have gone, or their pictures no
+    // longer arrive.
+    for _ in 0..200 {
+        desk.harness.step();
+        if !desk.shows("Bo's picture") {
+            break;
+        }
+    }
+    assert!(!desk.shows("Bo's picture"));
+    wall.of(&bo.id)
+        .slot
+        .put(Pattern::new(size, 2).next_picture());
+    desk.show(|_| {});
+    assert!(desk.shows("Bo's picture"));
 }
 
 #[test]

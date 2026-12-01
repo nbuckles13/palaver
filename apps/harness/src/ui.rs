@@ -101,7 +101,14 @@ struct Tile {
     rgba: Vec<u8>,
     /// The size of the picture on the screen, and how long it took to make ready.
     shown: Option<(u32, u32, Duration)>,
+    /// When the picture on the screen came, by the window's clock, in seconds.
+    came: f64,
 }
+
+/// How long a picture stays on the screen with none after it. Whoever sends pictures
+/// sends many a second, so one this old is of someone who has gone, or whose pictures
+/// no longer arrive: better their name alone than their face stopped.
+const STALE: f64 = 3.0;
 
 impl Tile {
     const fn new(slot: Arc<Slot>) -> Self {
@@ -111,15 +118,29 @@ impl Tile {
             texture: None,
             rgba: Vec::new(),
             shown: None,
+            came: 0.0,
         }
     }
 
     /// Put the newest picture on the screen, if there is a newer one than is there.
     fn refresh(&mut self, context: &egui::Context) {
+        let now = context.input(|input| input.time);
         let Some((seen, picture)) = self.slot.newer_than(self.seen) else {
+            if self.texture.is_some() {
+                let left = STALE - (now - self.came);
+                if left <= 0.0 {
+                    // The last picture is taken down, until another comes.
+                    self.texture = None;
+                    self.shown = None;
+                } else {
+                    // Nothing else may draw the window again before then.
+                    context.request_repaint_after(Duration::from_secs_f64(left));
+                }
+            }
             return;
         };
         self.seen = seen;
+        self.came = now;
         let began = Instant::now();
         picture.to_rgba(&mut self.rgba);
         let size = picture.size();
