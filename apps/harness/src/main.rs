@@ -336,10 +336,18 @@ fn try_camera() -> ExitCode {
         println!("  {mode}");
     }
     let began = std::time::Instant::now();
-    let (mut pictures, mut brightness) = (0u64, 0u64);
-    while began.elapsed() < Duration::from_secs(3) {
+    let (mut pictures, mut brightness) = (0u16, 0u64);
+    // The first picture waits on the camera starting, so the rate is counted from it.
+    let (mut first, mut last, mut longest) = (None, began, Duration::ZERO);
+    while first.is_none_or(|first: std::time::Instant| first.elapsed() < Duration::from_secs(3)) {
         match camera.next_picture() {
             Ok(Some(picture)) => {
+                let now = std::time::Instant::now();
+                if first.is_some() {
+                    longest = longest.max(now - last);
+                }
+                first.get_or_insert(now);
+                last = now;
                 pictures += 1;
                 let luma = picture.luma();
                 let sum: u64 = luma.iter().map(|value| u64::from(*value)).sum();
@@ -355,11 +363,21 @@ fn try_camera() -> ExitCode {
             }
         }
     }
-    // Brightness runs from 16 (black) to 235 (white): a covered lens reads near 16.
+    let first = first.unwrap_or(began);
+    let took = (last - first).as_secs_f32();
     println!(
-        "{pictures} pictures in {:.1} s; the last had a mean brightness of {brightness}",
-        began.elapsed().as_secs_f32()
+        "the first picture came after {:.1} s; then {:.1} a second, the longest wait {} ms",
+        (first - began).as_secs_f32(),
+        if took > 0.0 {
+            f32::from(pictures.saturating_sub(1)) / took
+        } else {
+            0.0
+        },
+        longest.as_millis()
     );
+    // Brightness runs from 16 (black) to 235 (white): a covered lens reads near 16.
+    // A camera in a dim room often slows to lengthen its exposure.
+    println!("the last picture had a mean brightness of {brightness}");
     ExitCode::SUCCESS
 }
 
