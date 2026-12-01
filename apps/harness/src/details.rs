@@ -751,6 +751,11 @@ const FRAME_MS: u32 = 20;
 fn lab_part(ui: &mut Ui, name: &str, when: &str, rows: impl FnOnce(&mut Ui)) {
     heading(ui, name);
     ui.label(dim(when));
+    lab_rows(ui, name, rows);
+}
+
+/// The rows of a part of the Lab: what each is, and beside it what changes it.
+fn lab_rows(ui: &mut Ui, name: &str, rows: impl FnOnce(&mut Ui)) {
     egui::Grid::new(name)
         .num_columns(2)
         .spacing(Vec2::new(10.0, 6.0))
@@ -831,11 +836,13 @@ fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
 
 /// What this machine's camera offers, and how it is coded.
 fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
-    lab_part(ui, "Pictures you send", NOW, |ui| {
-        let name = RichText::new("Preserve camera frame rate in dim light").small();
-        ui.checkbox(&mut lab.steady, name)
-            .on_hover_text(hint::STEADY);
-        ui.end_row();
+    heading(ui, "Pictures you send");
+    ui.label(dim(NOW));
+    // Above the rows, not among them: so long a name would push every slider aside.
+    let name = RichText::new("Preserve camera frame rate in dim light").small();
+    ui.checkbox(&mut lab.steady, name)
+        .on_hover_text(hint::STEADY);
+    lab_rows(ui, "Pictures you send", |ui| {
         for (place, offered) in lab.sizes.iter_mut().enumerate() {
             let name = words::size_name(camera, place);
             ui.checkbox(&mut offered.on, RichText::new(name).small())
