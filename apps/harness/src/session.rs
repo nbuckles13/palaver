@@ -43,6 +43,9 @@ pub enum Order {
         ticket: Option<String>,
         /// Whether a STUN server may be asked for this node's public address.
         ask_outside: bool,
+        /// Whether the microphone is muted from the first: nothing is sent before
+        /// it is unmuted.
+        muted: bool,
     },
     /// Someone sent this ticket back because they could not get in: dial them.
     Reach(String),
@@ -489,6 +492,7 @@ pub async fn run<W: World>(
             name,
             ticket,
             ask_outside,
+            muted,
         } = order
         {
             set(view, |view| {
@@ -501,6 +505,7 @@ pub async fn run<W: World>(
                 name: &name,
                 ticket: ticket.as_deref(),
                 ask_outside,
+                muted,
                 screen: screen.as_ref(),
             };
             let ended = meeting(asked, &mut orders, view, &mut world).await;
@@ -671,10 +676,21 @@ struct Asked<'a> {
     name: &'a str,
     ticket: Option<&'a str>,
     ask_outside: bool,
+    muted: bool,
     screen: Option<&'a Screen>,
 }
 
 impl Asked<'_> {
+    /// The public servers that may be asked for this node's address: none, unless
+    /// that was allowed.
+    fn servers(&self) -> Vec<String> {
+        if self.ask_outside {
+            DEFAULT_STUN_SERVERS.map(String::from).to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// How the node shows itself to the meeting.
     fn options(&self, playout: Channels) -> Options {
         Options {
@@ -740,11 +756,8 @@ async fn meeting<W: World>(
             return Err(failed.why);
         }
     };
-    let names: Vec<String> = if asked.ask_outside {
-        DEFAULT_STUN_SERVERS.map(String::from).to_vec()
-    } else {
-        Vec::new()
-    };
+    live.set_muted(asked.muted);
+    let names = asked.servers();
 
     let mut network = None;
     let mut handing_on = None;
@@ -758,6 +771,7 @@ async fn meeting<W: World>(
     }
     set(view, |view| {
         view.stage = Stage::In;
+        view.muted = asked.muted;
         view.since = Some(Instant::now());
         (view.microphone, view.speaker) = live.devices();
         view.network = network;

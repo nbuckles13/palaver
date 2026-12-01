@@ -225,6 +225,13 @@ impl Tile {
     }
 }
 
+/// Whether the microphone is heard when a meeting is come into, or muted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mic {
+    Heard,
+    Muted,
+}
+
 /// What makes this machine's own pictures: kept so that it can be started again
 /// after the camera was turned off.
 enum Source {
@@ -336,6 +343,8 @@ pub struct Window {
     camera: Option<CameraFound>,
     /// Whether the camera is turned off; the session offers nothing of it while it is.
     camera_off: Arc<AtomicBool>,
+    /// How the next meeting is come into: chosen on the start screen.
+    entering: Mic,
     /// A camera turned on again, until it has opened or has not.
     opening: Option<Receiver<CameraFound>>,
     /// Why the camera would not be turned on again, if it would not.
@@ -611,6 +620,7 @@ impl Window {
             source: None,
             camera: None,
             camera_off: Arc::default(),
+            entering: Mic::Heard,
             opening: None,
             camera_trouble: None,
             sent: None,
@@ -709,13 +719,127 @@ impl Window {
         );
         ui.add_space(18.0);
 
+        // Side by side where there is room: what to do, and how one will be seen
+        // and heard; one under the other in a narrow window.
+        let down = egui::Layout::top_down(egui::Align::Min);
+        if ui.available_width() >= FORM_WIDTH + CHECK_GAP + CHECK_WIDTH {
+            ui.horizontal_top(|ui| {
+                let form = Vec2::new(FORM_WIDTH, 0.0);
+                ui.allocate_ui_with_layout(form, down, |ui| self.entering(ui, view));
+                ui.add_space(CHECK_GAP);
+                let check = Vec2::new(CHECK_WIDTH, 0.0);
+                ui.allocate_ui_with_layout(check, down, |ui| {
+                    self.camera_check(ui);
+                    self.microphone_check(ui);
+                });
+            });
+        } else {
+            self.entering(ui, view);
+            ui.add_space(12.0);
+            self.camera_check(ui);
+            self.microphone_check(ui);
+        }
+    }
+
+    /// The start screen's form: a name, and a meeting to start or to join.
+    fn entering(&mut self, ui: &mut Ui, view: &View) {
         // The field is named by its label, for those who are read the screen.
         let label = ui.label(RichText::new("YOUR NAME").small().color(ember::DIM));
         ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(320.0))
             .labelled_by(label.id);
 
         ui.add_space(8.0);
+        ui.checkbox(
+            &mut self.ask_outside,
+            "Find my public address (for people outside this network; asks a public server)",
+        );
+
+        ui.add_space(8.0);
+        let named = !self.name.trim().is_empty();
+        let starting = view.stage == Stage::Starting;
+        let start = egui::Button::new(RichText::new("Start a meeting").color(ember::GROUND))
+            .fill(ember::EMBER);
+        if ui.add_enabled(named && !starting, start).clicked() {
+            self.start(None);
+        }
+
+        ui.add_space(8.0);
+        ui.label(RichText::new("OR JOIN ONE").small().color(ember::DIM));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.ticket)
+                    .hint_text("paste a ticket: palaver:…")
+                    .desired_width(320.0),
+            );
+            let ready = named && !starting && !self.ticket.trim().is_empty();
+            if ui.add_enabled(ready, egui::Button::new("Join")).clicked() {
+                let ticket = self.ticket.clone();
+                self.start(Some(ticket));
+            }
+        });
+        if !named {
+            ui.label(RichText::new("A name first.").small().color(ember::DIM));
+        }
+        if starting {
+            ui.label(RichText::new("starting…").color(ember::QUIET));
+        }
+        if let Some(error) = &view.error {
+            ui.label(RichText::new(error).color(ember::EMBER));
+        }
+    }
+
+    /// The start screen's camera: this machine's picture as the others will see it,
+    /// or why there is none, and whether to come in with it and with the microphone.
+    fn camera_check(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("CAMERA").small().color(ember::DIM));
+        let room = Vec2::new(CHECK_WIDTH, CHECK_WIDTH * 9.0 / 16.0);
+        let off = self.camera_is_off();
+        match &mut self.own {
+            Some(own) if !off => {
+                own.draw_within(ui, "Your picture", "", room);
+            }
+            Some(_) => {
+                empty_tile(ui, room, None);
+            }
+            None => {}
+        }
+        let opened = self.camera.as_ref().map(|found| {
+            found
+                .as_ref()
+                .map(|opened| opened.name.as_str())
+                .map_err(String::as_str)
+        });
+        let said = words::camera_check_said(
+            self.own.is_some(),
+            off,
+            opened,
+            self.camera_trouble.as_deref(),
+        );
+        ui.label(RichText::new(said).small().color(ember::QUIET));
+        if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
+            self.turn_camera(!off);
+        }
+        ui.add_space(8.0);
+    }
+
+    /// The start screen's microphone: what it is, and whether it hears anything.
+    fn microphone_check(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("MICROPHONE").small().color(ember::DIM));
+        self.microphone_found(ui);
+        let muted = self.entering == Mic::Muted;
+        ui.horizontal(|ui| {
+            if ui.button(if muted { "Unmute" } else { "Mute" }).clicked() {
+                self.entering = if muted { Mic::Heard } else { Mic::Muted };
+            }
+            if muted {
+                let said = "You will join muted.";
+                ui.label(RichText::new(said).small().color(ember::QUIET));
+            }
+        });
+    }
+
+    /// What the microphone is, how loud it hears, and what that says of it.
+    fn microphone_found(&mut self, ui: &mut Ui) {
         let (found, level, finding, noisy) =
             self.check
                 .as_ref()
@@ -759,45 +883,6 @@ impl Window {
             Found::Failed(why) => {
                 ui.label(RichText::new(why).color(ember::EMBER));
             }
-        }
-
-        ui.add_space(8.0);
-        ui.checkbox(
-            &mut self.ask_outside,
-            "Find my public address (for people outside this network; asks a public server)",
-        );
-
-        ui.add_space(8.0);
-        let named = !self.name.trim().is_empty();
-        let starting = view.stage == Stage::Starting;
-        let start = egui::Button::new(RichText::new("Start a meeting").color(ember::GROUND))
-            .fill(ember::EMBER);
-        if ui.add_enabled(named && !starting, start).clicked() {
-            self.start(None);
-        }
-
-        ui.add_space(8.0);
-        ui.label(RichText::new("OR JOIN ONE").small().color(ember::DIM));
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.ticket)
-                    .hint_text("paste a ticket: palaver:…")
-                    .desired_width(320.0),
-            );
-            let ready = named && !starting && !self.ticket.trim().is_empty();
-            if ui.add_enabled(ready, egui::Button::new("Join")).clicked() {
-                let ticket = self.ticket.clone();
-                self.start(Some(ticket));
-            }
-        });
-        if !named {
-            ui.label(RichText::new("A name first.").small().color(ember::DIM));
-        }
-        if starting {
-            ui.label(RichText::new("starting…").color(ember::QUIET));
-        }
-        if let Some(error) = &view.error {
-            ui.label(RichText::new(error).color(ember::EMBER));
         }
     }
 
@@ -861,6 +946,7 @@ impl Window {
             name: self.name.trim().to_owned(),
             ticket,
             ask_outside: self.ask_outside,
+            muted: self.entering == Mic::Muted,
         });
     }
 
@@ -911,6 +997,8 @@ impl Window {
                     self.toggle_details(ui.ctx());
                 }
                 self.session.order(Order::Leave);
+                // Whoever leaves muted comes into the next meeting muted.
+                self.entering = if view.muted { Mic::Muted } else { Mic::Heard };
                 self.copied = None;
                 self.check = Some(MicCheck::start());
             }
@@ -1424,6 +1512,11 @@ impl Window {
 const WIDTH: f32 = 900.0;
 /// How wide the details are, beside the meeting.
 const DETAILS_WIDTH: f32 = 460.0;
+/// How wide the start screen's form is, the check of camera and microphone beside
+/// it, and the room between them.
+const FORM_WIDTH: f32 = 440.0;
+const CHECK_WIDTH: f32 = 340.0;
+const CHECK_GAP: f32 = 32.0;
 /// The least width in which the meeting's buttons stand in one row.
 const BUTTONS_WIDTH: f32 = 620.0;
 /// How much higher the meeting's buttons stand than one row of them, in a window
