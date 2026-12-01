@@ -9,6 +9,7 @@
 //! put each picture through the encoder and the decoder as well, to show what someone
 //! at the far end would see and what that costs.
 
+use crate::lab::Bench;
 use palaver_camera::Camera;
 use palaver_media::picture::{Pattern, Picture, Size};
 use palaver_media::video::{Decode, Encode, Settings, SoftwareDecoder, SoftwareEncoder};
@@ -205,8 +206,9 @@ impl Feed {
     /// opened, or will not: with what it is, or why there is none.
     ///
     /// A camera quicker than [`PER_SECOND`] has the pictures between let go, so that
-    /// no more are coded than the meeting was told of.
-    pub fn camera(slot: Arc<Slot>) -> (Self, Result<Opened, String>) {
+    /// no more are coded than the meeting was told of. Whether the camera keeps its
+    /// pace in a dim room is as `bench` says, whenever that changes.
+    pub fn camera(slot: Arc<Slot>, bench: Arc<Bench>) -> (Self, Result<Opened, String>) {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let trouble = Arc::new(Mutex::new(None));
@@ -230,7 +232,15 @@ impl Feed {
             // keeps the pace exactly, give or take, loses none.
             let least = Duration::from_secs(1) / PER_SECOND * 3 / 4;
             let mut put_at: Option<Instant> = None;
+            // Cameras come free to slow down in a dim room, and one left held by an
+            // earlier run stays so: it is told once, and at each change after.
+            let mut held = None;
             while !stopping.load(Ordering::Relaxed) {
+                let steady = bench.get().steady;
+                if held != Some(steady) {
+                    held = Some(steady);
+                    let _ = camera.hold_pace(steady);
+                }
                 let ended = match camera.next_picture() {
                     Ok(Some(picture)) => {
                         let now = Instant::now();

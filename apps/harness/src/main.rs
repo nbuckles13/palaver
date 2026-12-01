@@ -338,7 +338,7 @@ fn try_camera(steady: bool) -> ExitCode {
         println!("  {mode}");
     }
     if steady {
-        let held = camera.hold_pace();
+        let held = camera.hold_pace(true);
         println!(
             "asked to keep its pace whatever the light: {}",
             if held {

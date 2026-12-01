@@ -832,6 +832,9 @@ fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
 /// What this machine's camera offers, and how it is coded.
 fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
     lab_part(ui, "Pictures you send", NOW, |ui| {
+        named(ui, "Camera's rate", hint::STEADY);
+        ui.checkbox(&mut lab.steady, RichText::new("Kept in dim light").small());
+        ui.end_row();
         for (place, offered) in lab.sizes.iter_mut().enumerate() {
             let name = words::size_name(camera, place);
             ui.checkbox(&mut offered.on, RichText::new(name).small())
