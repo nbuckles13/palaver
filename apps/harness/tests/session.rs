@@ -143,11 +143,16 @@ impl Seat {
     }
 
     fn start(&self, name: &str, ticket: Option<String>) {
+        self.start_muted(name, ticket, false);
+    }
+
+    fn start_muted(&self, name: &str, ticket: Option<String>, muted: bool) {
         self.orders
             .send(Order::Start {
                 name: name.into(),
                 ticket,
                 ask_outside: false,
+                muted,
             })
             .unwrap();
     }
@@ -249,6 +254,18 @@ async fn what_cannot_be_started_is_said_and_the_window_is_back_outside() {
         (view.stage, view.error.as_deref()),
         (Stage::Out, Some("Sound: no sound device"))
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_meeting_entered_muted_is_muted_from_the_first() {
+    let network = MemoryNetwork::new();
+    let seat = Seat::at(&network);
+    seat.start_muted("Ana", None, true);
+    seat.until(5, "in", |view| view.stage == Stage::In).await;
+    assert!(seat.view().muted);
+    assert!(seat.switches.muted.load(Ordering::Relaxed));
+    seat.orders.send(Order::Leave).unwrap();
+    seat.until(5, "out", |view| view.stage == Stage::Out).await;
 }
 
 #[tokio::test(start_paused = true)]

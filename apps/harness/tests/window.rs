@@ -115,6 +115,7 @@ fn starting_a_meeting_asks_the_session_for_one_under_the_name() {
         name,
         ticket,
         ask_outside,
+        muted: false,
     }) = desk.order()
     else {
         panic!("no order to start");
@@ -253,6 +254,35 @@ fn this_machines_own_picture_is_shown_in_a_meeting_only_when_asked_for() {
     desk.click("System");
     assert!(desk.shows("a moving pattern, 64 × 36"));
     assert!(desk.shows("Drawing your picture"));
+}
+
+#[test]
+fn the_start_screen_shows_the_camera_and_says_how_a_meeting_is_come_into() {
+    // No camera: it says so, and there is no button for one.
+    let mut desk = Desk::named("Ana");
+    assert!(desk.shows("No camera."));
+    assert!(!desk.shows(words::camera_button(false)));
+
+    // With one, its picture is there before any meeting.
+    let slot = Arc::new(Slot::default());
+    desk.harness.state_mut().watch(Arc::clone(&slot));
+    let size = Size::new(64, 36).unwrap();
+    slot.put(Pattern::new(size, 1).next_picture());
+    desk.show(|_| {});
+    assert!(desk.shows("Your picture"));
+    // Turned off here, it is off in the meeting that is started.
+    desk.click(words::camera_button(false));
+    assert!(!desk.shows("Your picture"));
+    assert!(desk.shows("Your camera is off. You will join without a picture."));
+    assert!(desk.harness.state().camera_is_off());
+    // And muted here, the meeting is asked for muted.
+    desk.click("Mute");
+    assert!(desk.shows("You will join muted."));
+    desk.click("Start a meeting");
+    assert!(matches!(
+        desk.order(),
+        Some(Order::Start { muted: true, .. })
+    ));
 }
 
 #[test]

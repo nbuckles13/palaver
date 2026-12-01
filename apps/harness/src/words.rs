@@ -509,6 +509,27 @@ pub fn camera_off_said(name: &str) -> String {
     format!("{name} · turned off")
 }
 
+/// What the start screen says under this machine's picture.
+///
+/// Which camera it is, that it is off, or why there is none. `pictured` is whether
+/// anything makes pictures here, and `opened` the camera's name, or why it would not
+/// open, where one was looked for.
+#[must_use]
+pub fn camera_check_said(
+    pictured: bool,
+    off: bool,
+    opened: Option<Result<&str, &str>>,
+    trouble: Option<&str>,
+) -> String {
+    match (pictured, opened, trouble) {
+        (_, _, Some(why)) | (false, Some(Err(why)), _) => format!("No camera: {why}."),
+        (false, _, _) => String::from("No camera."),
+        (true, _, _) if off => String::from("Your camera is off. You will join without a picture."),
+        (true, Some(Ok(name)), _) => name.to_owned(),
+        (true, _, _) => String::from("A moving pattern, in place of a camera."),
+    }
+}
+
 /// What the button says that turns this machine's camera off, or on again.
 #[must_use]
 pub const fn camera_button(off: bool) -> &'static str {
@@ -1354,6 +1375,29 @@ mod tests {
         assert_eq!(
             camera_said(Err("no camera was found"), None),
             "none: no camera was found"
+        );
+    }
+
+    #[test]
+    fn the_start_screen_says_which_camera_or_why_there_is_none() {
+        let said = camera_check_said;
+        assert_eq!(said(false, false, None, None), "No camera.");
+        assert_eq!(
+            said(false, false, Some(Err("no camera was found")), None),
+            "No camera: no camera was found."
+        );
+        assert_eq!(said(true, false, Some(Ok("Webcam")), None), "Webcam");
+        assert_eq!(
+            said(true, true, Some(Ok("Webcam")), None),
+            "Your camera is off. You will join without a picture."
+        );
+        assert_eq!(
+            said(true, true, Some(Ok("Webcam")), Some("it is in use")),
+            "No camera: it is in use."
+        );
+        assert_eq!(
+            said(true, false, None, None),
+            "A moving pattern, in place of a camera."
         );
     }
 

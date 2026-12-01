@@ -518,9 +518,26 @@ the plan drops the tracks, everyone's tile for this person becomes their initial
 and nothing is coded; turned on again, the sizes are offered again. The camera itself
 is let go while it is off, so that its light goes out, and opened again (without
 holding the window up) when it is turned on. The self view says the camera is off.
-To do: a camera is still opened when the program starts, before any meeting, because
-what a meeting is offered is the size the camera gave; and the button is only in a
-meeting. Both go with a check of the camera before joining.
+The start screen (2026-12-01) shows the camera beside the form, as the others will
+see it, with the same button, and a Mute that the meeting is come into with: so
+the camera is on when the program starts only where its picture is shown, and can
+be turned off before any meeting.
+
+### Choosing devices, and remembering them
+
+Agreed 2026-12-01, to build in this order, each by itself:
+1. A chooser for the camera, on the start screen and in a meeting. A camera whose
+   pictures are another size needs what is offered to change with it.
+2. Choosers for the microphone and the speaker, with "the system's own" as a choice
+   that follows the system, and a sound to try the speaker by. The sound crate opens
+   only the system's own today.
+3. A settings file, so that the name, the devices and whether one comes in muted or
+   without a picture are kept from one run to the next. In the place each system
+   keeps such things for a user on one machine: `%LOCALAPPDATA%\Palaver` on Windows,
+   `~/Library/Application Support/Palaver` on macOS, `$XDG_CONFIG_HOME/palaver` (or
+   `~/.config/palaver`) on Linux.
+In a meeting the choosers stand in the details' System tab, each kind folded shut
+under a heading that says what is in use.
 
 Muting someone else (their microphone or camera, by a host) is for much later, with
 the rest of moderation in phase 5: it has to be enforced at the publisher's khef and
