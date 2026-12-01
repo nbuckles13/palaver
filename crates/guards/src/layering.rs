@@ -26,6 +26,7 @@ pub const BANNED_FOR_SANS_IO: &[&str] = &[
     "palaver-net",
     "palaver-media",
     "palaver-sound",
+    "palaver-camera",
     "cpal",
     "palaver-sdk",
 ];

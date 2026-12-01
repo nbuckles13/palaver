@@ -268,9 +268,11 @@ impl From<palaver_mf::Error> for Error {
         match error {
             palaver_mf::Error::Size => Self::Size,
             palaver_mf::Error::Unsupported | palaver_mf::Error::NoEncoder => Self::Absent,
-            palaver_mf::Error::TimedOut | palaver_mf::Error::Failed(_) => {
-                Self::Codec(error.to_string())
-            }
+            // The last two are a camera's, and no encoder gives them.
+            palaver_mf::Error::TimedOut
+            | palaver_mf::Error::Failed(_)
+            | palaver_mf::Error::NoCamera
+            | palaver_mf::Error::Denied => Self::Codec(error.to_string()),
         }
     }
 }

@@ -5,6 +5,7 @@
 //! palaver-harness window [--name <name>] [--ticket-file <path>]
 //!                        [--floor <frames>] [--margin <frames>] [--lead <ms>]
 //!                        [--noise <strength>] [--pattern] [--coded <kbit/s>]
+//!                        [--no-camera]
 //!                                           the window, with the name filled in, and a
 //!                                           file that carries the ticket: written when
 //!                                           a meeting is started, read into the join
@@ -12,7 +13,8 @@
 //!                                           --pattern shows a moving pattern as this
 //!                                           machine's own picture, in place of a camera;
 //!                                           --coded shows it also as it would be sent,
-//!                                           encoded at that rate and decoded again
+//!                                           encoded at that rate and decoded again;
+//!                                           --no-camera leaves the camera alone
 //! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout [across,down]]]]]]
 //!                                           a picture of the window, taken by itself:
 //!                                           of the first screen, or with a name, of a
@@ -22,6 +24,10 @@
 //!                                           tab of the details, and with a layout
 //!                                           (circle, grid, map), the people so laid out;
 //!                                           with a place, the pointer put there first
+//! palaver-harness camera                    try the camera without a window: which
+//!                                           there are, how the first gives its
+//!                                           pictures, and three seconds of them
+//!                                           counted. No picture is kept or shown.
 //! palaver-harness create [options]          start a meeting; prints a ticket to hand on
 //! palaver-harness join <ticket> [options]   join one
 //!
@@ -306,6 +312,57 @@ async fn stay(participant: &mut Participant, live: &Live, asked: &Asked, names: 
     }
 }
 
+/// Try the camera, saying each thing found: for when the window shows no picture.
+fn try_camera() -> ExitCode {
+    match palaver_camera::names() {
+        Ok(names) if names.is_empty() => println!("cameras: none"),
+        Ok(names) => println!("cameras: {}", names.join("; ")),
+        Err(error) => println!("cameras could not be listed: {error}"),
+    }
+    let (wide, high) = palaver_harness::picture::WANTED;
+    let per_second = palaver_harness::picture::PER_SECOND;
+    println!("asking the first for {wide} × {high} at {per_second} a second");
+    let mut camera = match palaver_camera::Camera::open(wide, high, per_second) {
+        Ok(camera) => camera,
+        Err(error) => {
+            println!("it did not open: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("opened: {}", camera.name());
+    println!("giving: {}", camera.mode());
+    println!("of {} modes:", camera.modes().len());
+    for mode in camera.modes() {
+        println!("  {mode}");
+    }
+    let began = std::time::Instant::now();
+    let (mut pictures, mut brightness) = (0u64, 0u64);
+    while began.elapsed() < Duration::from_secs(3) {
+        match camera.next_picture() {
+            Ok(Some(picture)) => {
+                pictures += 1;
+                let luma = picture.luma();
+                let sum: u64 = luma.iter().map(|value| u64::from(*value)).sum();
+                brightness = sum / (luma.len() as u64).max(1);
+            }
+            Ok(None) => {
+                println!("the camera ended after {pictures} pictures");
+                return ExitCode::FAILURE;
+            }
+            Err(error) => {
+                println!("reading failed after {pictures} pictures: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    // Brightness runs from 16 (black) to 235 (white): a covered lens reads near 16.
+    println!(
+        "{pictures} pictures in {:.1} s; the last had a mean brightness of {brightness}",
+        began.elapsed().as_secs_f32()
+    );
+    ExitCode::SUCCESS
+}
+
 /// What the window is opened with: nothing, `shot <file.png> [name]`, or
 /// `window [--name <name>] [--ticket-file <path>]`.
 fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result<Setup, String> {
@@ -350,6 +407,7 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             }
             "--ticket-file" => setup.ticket_file = Some(value("a path")?),
             "--pattern" => setup.pattern = true,
+            "--no-camera" => setup.no_camera = true,
             "--coded" => {
                 let text = value("a rate in kbit/s")?;
                 let kbits: u32 = text.parse().map_err(|_| format!("not a number: {text}"))?;
@@ -365,6 +423,9 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let first = args.next();
+    if first.as_deref() == Some("camera") {
+        return try_camera();
+    }
     if first
         .as_deref()
         .is_none_or(|first| matches!(first, "shot" | "window"))

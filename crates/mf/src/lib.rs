@@ -24,9 +24,14 @@
 
 use core::fmt;
 
+pub mod camera;
+#[cfg(windows)]
+mod capture;
 #[cfg(windows)]
 mod mft;
 
+#[cfg(windows)]
+pub use capture::{Camera, cameras};
 #[cfg(windows)]
 pub use mft::H264Encoder;
 
@@ -55,6 +60,10 @@ pub enum Error {
     Unsupported,
     /// No encoder of the kind asked for is installed.
     NoEncoder,
+    /// There is no camera, or not the one asked for.
+    NoCamera,
+    /// The system does not let this program use the camera.
+    Denied,
     /// The picture's planes are not the size the encoder was made for.
     Size,
     /// The encoder did not ask for the next picture in time.
@@ -68,6 +77,8 @@ impl fmt::Display for Error {
         match self {
             Self::Unsupported => f.write_str("this system has no Media Foundation"),
             Self::NoEncoder => f.write_str("no such encoder is installed"),
+            Self::NoCamera => f.write_str("no camera was found"),
+            Self::Denied => f.write_str("the system does not let this program use the camera"),
             Self::Size => f.write_str("a picture of another size than the encoder was made for"),
             Self::TimedOut => f.write_str("the encoder did not ask for the next picture"),
             Self::Failed(why) => f.write_str(why),
@@ -167,6 +178,68 @@ impl H264Encoder {
     }
 }
 
+/// The cameras there are on a system without Media Foundation: none that can be asked
+/// for here.
+///
+/// # Errors
+///
+/// Always [`Error::Unsupported`].
+#[cfg(not(windows))]
+pub const fn cameras() -> Result<Vec<camera::CameraInfo>, Error> {
+    Err(Error::Unsupported)
+}
+
+/// The camera there is on a system without Media Foundation: none.
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub struct Camera {
+    never: core::convert::Infallible,
+}
+
+#[cfg(not(windows))]
+impl Camera {
+    /// There is none to open.
+    ///
+    /// # Errors
+    ///
+    /// Always [`Error::Unsupported`].
+    pub const fn open(_place: usize, _want: camera::Want) -> Result<Self, Error> {
+        Err(Error::Unsupported)
+    }
+
+    /// What the system calls it.
+    #[must_use]
+    pub const fn name(&self) -> &str {
+        match self.never {}
+    }
+
+    /// How it gives its pictures.
+    #[must_use]
+    pub const fn mode(&self) -> camera::Mode {
+        match self.never {}
+    }
+
+    /// Every way it could.
+    #[must_use]
+    pub const fn modes(&self) -> &[camera::Mode] {
+        match self.never {}
+    }
+
+    /// Wait for the next picture.
+    ///
+    /// # Errors
+    ///
+    /// Never: there is no such camera.
+    pub const fn read(
+        &mut self,
+        _luma: &mut Vec<u8>,
+        _blue: &mut Vec<u8>,
+        _red: &mut Vec<u8>,
+    ) -> Result<bool, Error> {
+        match self.never {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +285,12 @@ mod tests {
             software_too: true,
         };
         assert_eq!(H264Encoder::new(config).err(), Some(Error::Unsupported));
+        assert_eq!(cameras(), Err(Error::Unsupported));
+        let want = camera::Want {
+            width: 1280,
+            height: 720,
+            per_second: 30,
+        };
+        assert_eq!(Camera::open(0, want).err(), Some(Error::Unsupported));
     }
 }

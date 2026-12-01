@@ -44,27 +44,27 @@ const A_FRAME: Duration = Duration::from_millis(60);
 /// How long to rest between two looks for an event.
 const REST: Duration = Duration::from_micros(300);
 
-fn failed(what: &str, error: &windows::core::Error) -> Error {
+pub fn failed(what: &str, error: &windows::core::Error) -> Error {
     Error::Failed(format!("{what}: {error}"))
 }
 
 /// A constant of Media Foundation's as the unsigned number an attribute takes.
-fn code(value: i32) -> u32 {
+pub fn code(value: i32) -> u32 {
     u32::try_from(value).unwrap_or_default()
 }
 
 /// Two numbers in one, the higher first: how Media Foundation writes a size and a rate.
-fn both(high: u32, low: u32) -> u64 {
+pub fn both(high: u32, low: u32) -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
 /// COM and Media Foundation, started for this thread and stopped when dropped.
-struct Started {
+pub struct Started {
     media_foundation: bool,
 }
 
 impl Started {
-    fn new() -> Result<Self, Error> {
+    pub fn new() -> Result<Self, Error> {
         // SAFETY: called with no reserved pointer, as documented; a thread that has
         // already been initialised answers with a success code.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }

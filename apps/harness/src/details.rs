@@ -92,6 +92,11 @@ pub struct Own {
     pub drawn: Option<(u32, u32, Duration)>,
     /// What coding it in a loop on this machine costs, where that is being tried.
     pub looped: Option<String>,
+    /// What a real camera is, or why there is none; `None` where no camera was
+    /// looked for (a pattern stands in, or nothing does).
+    pub camera: Option<String>,
+    /// How large the camera's pictures are, where there is a camera or a pattern.
+    pub size: Option<(u32, u32)>,
     /// What may be changed, for the Lab tab; `None` leaves the tab with nothing to
     /// change.
     pub bench: Option<Arc<Bench>>,
@@ -653,10 +658,12 @@ fn legend(ui: &mut Ui) {
 
 fn system(ui: &mut Ui, view: &View, own: &Own) {
     heading(ui, "Devices");
-    let camera = own.drawn.map_or_else(
-        || String::from("none"),
-        |(width, height, _)| format!("a moving pattern, {width} × {height}"),
-    );
+    let camera = own.camera.clone().unwrap_or_else(|| {
+        own.drawn.map_or_else(
+            || String::from("none"),
+            |(width, height, _)| format!("a moving pattern, {width} × {height}"),
+        )
+    });
     // A device's name is as long as its maker liked: it is cut to the room there is,
     // and said whole under the pointer.
     for (what, name) in [
@@ -880,7 +887,8 @@ fn lab(ui: &mut Ui, own: &Own) {
     lab_sent(
         ui,
         &mut lab,
-        own.drawn.map(|(width, height, _)| (width, height)),
+        own.size
+            .or_else(|| own.drawn.map(|(width, height, _)| (width, height))),
     );
     if lab != before {
         bench.set(lab);

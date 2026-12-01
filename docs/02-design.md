@@ -1088,6 +1088,16 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   replace; `moq-video` has camera backends for all three (some 450 to 800 lines each)
   that cannot be depended on, because the crate brings its own network stack, but can
   be copied and owned. Expect to maintain capture ourselves either way.
+  The crate is `palaver-camera` (2026-11-30), with Windows first: Media Foundation's
+  source reader, in `palaver-mf` beside the encoder, modelled on `moq-video`'s. A
+  camera gives its pictures in one of many modes; the best for 1280 × 720 at thirty
+  a second is taken (that size or the nearest below, at a pace that moves, in the
+  packing that costs least), and the system is asked to hand the pictures over as
+  NV12 or YUY2 whatever the camera's own packing is, which is often JPEG. A camera
+  is read on a thread of its own; one quicker than thirty a second has the pictures
+  between let go. The application opens the camera when it starts and keeps it until
+  it closes, as it does the microphone: to be changed with "Turning the camera off".
+  The other systems' cameras are to come behind the same crate.
 - Simulcast as separate encoder sessions, one track per rendition. Media container: MoQ's
   low-overhead container (LOC).
 - **Distribution notes**: unsigned Windows builds are blocked by Smart App Control, so code

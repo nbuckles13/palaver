@@ -9,6 +9,7 @@
 //! put each picture through the encoder and the decoder as well, to show what someone
 //! at the far end would see and what that costs.
 
+use palaver_camera::Camera;
 use palaver_media::picture::{Pattern, Picture, Size};
 use palaver_media::video::{Decode, Encode, Settings, SoftwareDecoder, SoftwareEncoder};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -151,11 +152,30 @@ impl Tally {
     }
 }
 
-/// A moving pattern put into a slot thirty times a second, until dropped.
+/// What makes this machine's own pictures and puts them into a slot, until dropped: a
+/// moving pattern thirty times a second, or a camera as often as it gives one.
 pub struct Feed {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Why it stopped by itself, if it did: a camera may be unplugged.
+    trouble: Arc<Mutex<Option<String>>>,
+    /// Whether its thread waits on a device, and so cannot be waited for in turn.
+    waits_on_a_device: bool,
 }
+
+/// A camera that opened: what it is called, how large its pictures are, and how it
+/// gives them, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub name: String,
+    pub size: Size,
+    pub mode: String,
+}
+
+/// The size asked of a camera: it gives this, or the nearest it has below.
+pub const WANTED: (u32, u32) = (1280, 720);
+/// How long a camera is given to open before the window goes on without it.
+const OPENING: Duration = Duration::from_secs(5);
 
 impl Feed {
     /// Start making `speaker`'s pattern, `size` large, into `slot`.
@@ -176,7 +196,79 @@ impl Feed {
         Self {
             stop,
             thread: Some(thread),
+            trouble: Arc::default(),
+            waits_on_a_device: false,
         }
+    }
+
+    /// Open the system's camera and put its pictures into `slot`. Waits until it has
+    /// opened, or will not: with what it is, or why there is none.
+    ///
+    /// A camera quicker than [`PER_SECOND`] has the pictures between let go, so that
+    /// no more are coded than the meeting was told of.
+    pub fn camera(slot: Arc<Slot>) -> (Self, Result<Opened, String>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let trouble = Arc::new(Mutex::new(None));
+        let troubled = Arc::clone(&trouble);
+        let (opening, opened) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            // A camera is read on the thread that opened it.
+            let mut camera = match Camera::open(WANTED.0, WANTED.1, PER_SECOND) {
+                Ok(camera) => camera,
+                Err(error) => {
+                    let _ = opening.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            let _ = opening.send(Ok(Opened {
+                name: camera.name().to_owned(),
+                size: camera.size(),
+                mode: camera.mode().to_string(),
+            }));
+            // A little under the time between two pictures, so that a camera that
+            // keeps the pace exactly, give or take, loses none.
+            let least = Duration::from_secs(1) / PER_SECOND * 3 / 4;
+            let mut put_at: Option<Instant> = None;
+            while !stopping.load(Ordering::Relaxed) {
+                let ended = match camera.next_picture() {
+                    Ok(Some(picture)) => {
+                        let now = Instant::now();
+                        if put_at.is_none_or(|at| now.duration_since(at) >= least) {
+                            put_at = Some(now);
+                            slot.put(picture);
+                        }
+                        continue;
+                    }
+                    Ok(None) => String::from("the camera was taken away"),
+                    Err(error) => error.to_string(),
+                };
+                if let Ok(mut trouble) = troubled.lock() {
+                    *trouble = Some(ended);
+                }
+                return;
+            }
+        });
+        let found = opened
+            .recv_timeout(OPENING)
+            .unwrap_or_else(|_| Err(String::from("the camera did not open in time")));
+        if found.is_err() {
+            // Whatever the thread is still doing, it is to stop when it can.
+            stop.store(true, Ordering::Relaxed);
+        }
+        let feed = Self {
+            stop,
+            thread: Some(thread),
+            trouble,
+            waits_on_a_device: true,
+        };
+        (feed, found)
+    }
+
+    /// Why it stopped by itself, if it did.
+    #[must_use]
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble.lock().ok()?.clone()
     }
 }
 
@@ -259,6 +351,8 @@ impl Feed {
         Self {
             stop,
             thread: Some(thread),
+            trouble: Arc::default(),
+            waits_on_a_device: false,
         }
     }
 }
@@ -268,6 +362,12 @@ impl Drop for Feed {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
+            // A pattern's thread is woken and ends at once. A camera's is waiting on
+            // the camera, which may never give another picture: it is left to end
+            // when it can, and the camera is let go there.
+            if self.waits_on_a_device && !thread.is_finished() {
+                return;
+            }
             let _ = thread.join();
         }
     }

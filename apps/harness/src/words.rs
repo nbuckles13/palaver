@@ -492,6 +492,17 @@ pub const fn usual_kbit(camera: Option<(u32, u32)>, place: usize) -> u32 {
     }
 }
 
+/// What the details say this machine's camera is: its name and how it gives its
+/// pictures, with why it stopped if it has; or why there is none.
+#[must_use]
+pub fn camera_said(opened: Result<(&str, &str), &str>, stopped: Option<&str>) -> String {
+    match (opened, stopped) {
+        (Ok((name, mode)), None) => format!("{name} · {mode}"),
+        (Ok((name, _)), Some(why)) => format!("{name} · stopped: {why}"),
+        (Err(why), _) => format!("none: {why}"),
+    }
+}
+
 /// What the Lab calls each choice of encoder.
 #[must_use]
 pub const fn encoder_name(prefer: Prefer) -> &'static str {
@@ -1306,6 +1317,23 @@ mod tests {
              Now – · most 0 · top of the chart is 50 ms"
         );
         assert!(spark_said(("Rate", "kbit/s"), &past, 500, Some((298, 0))).contains(", now"));
+    }
+
+    #[test]
+    fn a_camera_is_said_by_its_name_and_its_mode_or_by_why_there_is_none() {
+        let opened = Ok(("Webcam", "1280 × 720 at 30 a second, MJPG"));
+        assert_eq!(
+            camera_said(opened, None),
+            "Webcam · 1280 × 720 at 30 a second, MJPG"
+        );
+        assert_eq!(
+            camera_said(opened, Some("the camera was taken away")),
+            "Webcam · stopped: the camera was taken away"
+        );
+        assert_eq!(
+            camera_said(Err("no camera was found"), None),
+            "none: no camera was found"
+        );
     }
 
     #[test]
