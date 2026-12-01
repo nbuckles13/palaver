@@ -256,6 +256,30 @@ fn this_machines_own_picture_is_shown_in_a_meeting_only_when_asked_for() {
 }
 
 #[test]
+fn the_camera_is_turned_off_and_on_again_by_its_button() {
+    let mut desk = Desk::named("Ana");
+    let slot = Arc::new(Slot::default());
+    desk.harness.state_mut().watch(Arc::clone(&slot));
+    desk.show(in_a_meeting);
+    let size = Size::new(64, 36).unwrap();
+    slot.put(Pattern::new(size, 1).next_picture());
+    desk.click(words::self_view(false));
+    assert!(desk.shows("Your picture"));
+    // Off: the picture is taken down at once, and the window says why there is none.
+    assert!(!desk.harness.state().camera_is_off());
+    desk.click(words::camera_button(false));
+    assert!(desk.harness.state().camera_is_off());
+    assert!(!desk.shows("Your picture") && desk.shows("Your camera is off."));
+    // On again: the next picture is shown.
+    desk.click(words::camera_button(true));
+    assert!(!desk.harness.state().camera_is_off());
+    assert!(!desk.shows("Your picture") && !desk.shows("Your camera is off."));
+    slot.put(Pattern::new(size, 1).next_picture());
+    desk.show(|_| {});
+    assert!(desk.shows("Your picture"));
+}
+
+#[test]
 fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() {
     let mut desk = Desk::named("Ana");
     let (own, wall) = (Arc::new(Slot::default()), Arc::new(Wall::default()));

@@ -503,6 +503,22 @@ pub fn camera_said(opened: Result<(&str, &str), &str>, stopped: Option<&str>) ->
     }
 }
 
+/// What is said of a camera that is turned off.
+#[must_use]
+pub fn camera_off_said(name: &str) -> String {
+    format!("{name} · turned off")
+}
+
+/// What the button says that turns this machine's camera off, or on again.
+#[must_use]
+pub const fn camera_button(off: bool) -> &'static str {
+    if off {
+        "Turn camera on"
+    } else {
+        "Turn camera off"
+    }
+}
+
 /// What the Lab calls each choice of encoder.
 #[must_use]
 pub const fn encoder_name(prefer: Prefer) -> &'static str {

@@ -341,6 +341,8 @@ pub struct Screen {
     /// Where the pictures of the others are put.
     pub wall: Arc<Wall>,
     pub meter: Arc<Meter>,
+    /// Whether the camera is turned off: nothing of it is offered while it is.
+    pub off: Arc<AtomicBool>,
 }
 
 impl Screen {
@@ -354,14 +356,19 @@ impl Screen {
             bench: Arc::new(Bench::default()),
             wall: Arc::new(Wall::default()),
             meter: Arc::new(Meter::default()),
+            off: Arc::default(),
         }
     }
 }
 
 impl Screen {
-    /// The sizes of its camera this machine offers the meeting now.
+    /// The sizes of its camera this machine offers the meeting now: none while the
+    /// camera is turned off.
     #[must_use]
     pub fn offers(&self) -> Vec<Offer> {
+        if self.off.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
         self.bench
             .get()
             .offers(self.size.0, self.size.1, PER_SECOND)

@@ -14,6 +14,7 @@ use palaver_camera::Camera;
 use palaver_media::picture::{Pattern, Picture, Size};
 use palaver_media::video::{Decode, Encode, Settings, SoftwareDecoder, SoftwareEncoder};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -173,6 +174,9 @@ pub struct Opened {
     pub mode: String,
 }
 
+/// What came of opening a camera: what it is, or why there is none.
+pub type CameraFound = Result<Opened, String>;
+
 /// The size asked of a camera: it gives this, or the nearest it has below.
 pub const WANTED: (u32, u32) = (1280, 720);
 /// How long a camera is given to open before the window goes on without it.
@@ -209,6 +213,21 @@ impl Feed {
     /// no more are coded than the meeting was told of. Whether the camera keeps its
     /// pace in a dim room is as `bench` says, whenever that changes.
     pub fn camera(slot: Arc<Slot>, bench: Arc<Bench>) -> (Self, Result<Opened, String>) {
+        let (feed, opened) = Self::camera_opening(slot, bench);
+        let found = opened
+            .recv_timeout(OPENING)
+            .unwrap_or_else(|_| Err(String::from("the camera did not open in time")));
+        if found.is_err() {
+            // Whatever the thread is still doing, it is to stop when it can.
+            feed.stop.store(true, Ordering::Relaxed);
+        }
+        (feed, found)
+    }
+
+    /// As [`Feed::camera`], without waiting: what the camera is, or why there is
+    /// none, is sent once it is known.
+    #[must_use]
+    pub fn camera_opening(slot: Arc<Slot>, bench: Arc<Bench>) -> (Self, Receiver<CameraFound>) {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let trouble = Arc::new(Mutex::new(None));
@@ -259,20 +278,13 @@ impl Feed {
                 return;
             }
         });
-        let found = opened
-            .recv_timeout(OPENING)
-            .unwrap_or_else(|_| Err(String::from("the camera did not open in time")));
-        if found.is_err() {
-            // Whatever the thread is still doing, it is to stop when it can.
-            stop.store(true, Ordering::Relaxed);
-        }
         let feed = Self {
             stop,
             thread: Some(thread),
             trouble,
             waits_on_a_device: true,
         };
-        (feed, found)
+        (feed, opened)
     }
 
     /// Why it stopped by itself, if it did.

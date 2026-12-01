@@ -12,6 +12,7 @@ use palaver_net::memory::MemoryNetwork;
 use palaver_proto::{ParticipantId, Secret};
 use palaver_sdk::{Call, Options, Participant, Status};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::timeout;
@@ -225,6 +226,49 @@ async fn what_the_lab_says_is_followed_while_the_meeting_lasts() {
     }
     assert!(seat.slot.count() >= before + 40, "the picture stopped");
     assert_eq!(across(&seat), Some(320));
+    assert_eq!(ana.screen.meter.failed(), None);
+    assert_eq!(bo.screen.meter.failed(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_camera_turned_off_is_withdrawn_and_comes_back_when_turned_on() {
+    let network = MemoryNetwork::new();
+    let mut ana = machine(&network, "Ana", true);
+    let mut bo = machine(&network, "Bo", false);
+    ana.participant.create_meeting().await;
+    bo.participant
+        .join(vec![ana.participant.address().clone()])
+        .await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    let mut clock = Clock::new();
+    for _ in 0..15 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert!(
+        bo.screen.wall.of(&id(&ana)).slot.count() > 0,
+        "no picture came"
+    );
+
+    // Off: Ana offers nothing, the plan has none of her tracks, and Bo keeps no
+    // seat for her picture.
+    ana.screen.off.store(true, Ordering::Relaxed);
+    assert!(ana.screen.offers().is_empty());
+    ana.participant.offer_cameras(ana.screen.offers()).await;
+    until_tracks(bo.participant.control().status(), 0).await;
+    clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    assert!(bo.screen.wall.get(&id(&ana)).is_none());
+
+    // On again: her pictures come as before.
+    ana.screen.off.store(false, Ordering::Relaxed);
+    ana.participant.offer_cameras(ana.screen.offers()).await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    for _ in 0..15 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert!(
+        bo.screen.wall.of(&id(&ana)).slot.count() > 0,
+        "no picture came back"
+    );
     assert_eq!(ana.screen.meter.failed(), None);
     assert_eq!(bo.screen.meter.failed(), None);
 }
