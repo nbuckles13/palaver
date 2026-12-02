@@ -271,6 +271,15 @@ fn the_start_screen_shows_the_camera_and_says_how_a_meeting_is_come_into() {
     slot.put(Pattern::new(size, 1).next_picture());
     desk.show(|_| {});
     assert!(desk.shows("Your picture"));
+    // With no camera listed (another program may have the only one), there is a
+    // chooser all the same: a pattern can always be chosen.
+    desk.harness.get_by_role(Role::ComboBox).click();
+    desk.harness.step();
+    desk.harness.step();
+    desk.click(words::PATTERN);
+    assert_eq!(desk.harness.state().picked_camera(), Some(words::PATTERN));
+    slot.put(Pattern::new(size, 1).next_picture());
+    desk.show(|_| {});
     // Turned off here, it is off in the meeting that is started.
     desk.click(words::camera_button(false));
     assert!(!desk.shows("Your picture"));

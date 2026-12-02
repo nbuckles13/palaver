@@ -390,6 +390,8 @@ pub struct Window {
 impl Window {
     /// Give `context` the Ember look.
     pub fn dress(context: &egui::Context) {
+        // Dark whatever the system is set to: the colours here are for that alone.
+        context.set_theme(egui::Theme::Dark);
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = ember::GROUND;
         visuals.window_fill = ember::PANEL;
@@ -443,7 +445,9 @@ impl Window {
             (None, None)
         };
         let opened = found.as_ref().and_then(|found| found.as_ref().ok());
-        let camera = (pattern || opened.is_some()).then_some(slot);
+        // A camera that would not open (another program may have it) leaves room for
+        // one chosen later, or for a pattern in its place.
+        let camera = (pattern || real).then_some(slot);
         let size = opened.map_or(PATTERN, |opened| {
             (opened.size.width(), opened.size.height())
         });
@@ -470,9 +474,16 @@ impl Window {
             // The camera's pictures, as they come; or nothing, where there is none.
             if let Some(slot) = camera {
                 waking(&slot);
-                window.feed = filming;
                 window.source = Some(Source::Camera);
                 window.watch(slot);
+                match &window.camera {
+                    Some(Err(why)) => {
+                        let why = why.clone();
+                        window.turn_camera(true);
+                        window.camera_trouble = Some(why);
+                    }
+                    _ => window.feed = filming,
+                }
             }
             return window;
         }
@@ -881,7 +892,7 @@ impl Window {
         // What makes the pictures is said by the chooser, where there is one: the
         // line under the picture is then for what the chooser does not say.
         let plain = self.own.is_some() && !off && self.camera_trouble.is_none();
-        let choosing = !self.cameras.is_empty();
+        let choosing = self.own.is_some() || !self.cameras.is_empty();
         if !plain {
             ui.label(RichText::new(said).small().color(ember::QUIET));
         } else if !choosing {
