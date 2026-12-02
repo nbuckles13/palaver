@@ -334,8 +334,9 @@ pub struct Screen {
     /// Where this machine's own pictures are put, if it makes any: they are sent to
     /// whoever watches.
     pub camera: Option<Arc<Slot>>,
-    /// How large the camera's pictures are, across and down.
-    pub size: (u32, u32),
+    /// How large the camera's pictures are: see [`Screen::size`]. Shared, because
+    /// another camera may be chosen while a meeting lasts.
+    pub size: Arc<AtomicU64>,
     /// What may be changed while the program runs.
     pub bench: Arc<Bench>,
     /// Where the pictures of the others are put.
@@ -352,7 +353,7 @@ impl Screen {
     pub fn new(camera: Option<Arc<Slot>>, size: (u32, u32)) -> Self {
         Self {
             camera,
-            size,
+            size: Arc::new(AtomicU64::new(both(size))),
             bench: Arc::new(Bench::default()),
             wall: Arc::new(Wall::default()),
             meter: Arc::new(Meter::default()),
@@ -369,10 +370,32 @@ impl Screen {
         if self.off.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        self.bench
-            .get()
-            .offers(self.size.0, self.size.1, PER_SECOND)
+        let size = self.size();
+        self.bench.get().offers(size.0, size.1, PER_SECOND)
     }
+
+    /// How large the camera's pictures are, across and down.
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        let both = self.size.load(Ordering::Relaxed);
+        let across = u32::try_from(both >> 32).unwrap_or(0);
+        let down = u32::try_from(both & u64::from(u32::MAX)).unwrap_or(0);
+        (across, down)
+    }
+
+    /// Another camera gives pictures of this size: what is offered follows.
+    pub fn set_size(&self, size: (u32, u32)) {
+        self.size.store(both(size), Ordering::Relaxed);
+    }
+}
+
+/// What an encoder was made for: its rate, how often it makes a key frame by itself,
+/// which encoder was asked for, and how large its pictures are.
+type MadeFor = (u32, u32, Prefer, Option<(u32, u32)>);
+
+/// A size, across and down, in one number.
+fn both(size: (u32, u32)) -> u64 {
+    (u64::from(size.0) << 32) | u64::from(size.1)
 }
 
 /// Everyone else with a picture, of the video tracks in the plan, each with the sizes
@@ -446,8 +469,12 @@ pub struct Projector {
     seen: u64,
     watching: BTreeMap<ParticipantId, Watched>,
     /// What the encoder of each size of the camera was made for: its rate, how often
-    /// it makes a key frame by itself, and which encoder was asked for.
-    made: BTreeMap<Vec<u8>, (u32, u32, Prefer)>,
+    /// it makes a key frame by itself, which encoder was asked for, and how large
+    /// its pictures are.
+    made: BTreeMap<Vec<u8>, MadeFor>,
+    /// Since when the camera's pictures have not been of the sizes the plan has for
+    /// them: so it is for a moment when another camera is chosen.
+    misfit: Option<Duration>,
 }
 
 impl Projector {
@@ -460,6 +487,7 @@ impl Projector {
             screen,
             watching: BTreeMap::new(),
             made: BTreeMap::new(),
+            misfit: None,
         }
     }
 
@@ -607,8 +635,6 @@ impl Projector {
     pub fn turn(&mut self, at: Duration) {
         self.watch_others(at);
         self.show();
-        let meter = &self.screen.meter;
-
         let Some((seen, picture)) = self
             .screen
             .camera
@@ -625,8 +651,13 @@ impl Projector {
         self.pictures.set_key_gap(lab.key_gap);
         let wanted = |track: &VideoTrack| {
             let bitrate = track.shape.map_or(BITRATE, |shape| shape.bitrate);
-            (bitrate, key_every, lab.encoder)
+            let large = track.shape.map(|shape| (shape.width, shape.height));
+            (bitrate, key_every, lab.encoder, large)
         };
+        if self.waits_for_the_plan(&picture, at) {
+            return;
+        }
+        let meter = &self.screen.meter;
         for track in self.pictures.tracks().iter().filter(|track| track.own) {
             let stale = self.made.get(&track.rendition);
             if stale.is_some_and(|made| *made != wanted(track)) {
@@ -635,7 +666,7 @@ impl Projector {
         }
         let made = &mut self.made;
         let filmed = self.pictures.film_all(&picture, |track, size| {
-            let (bitrate, key_every, prefer) = wanted(track);
+            let (bitrate, key_every, prefer, large) = wanted(track);
             let settings = Settings {
                 key_every: Some(key_every),
                 ..Settings::new(size, bitrate)
@@ -643,7 +674,7 @@ impl Projector {
             let small = size.height() < HARDWARE_FROM;
             let asked = if small { Prefer::Software } else { prefer };
             let codec = CameraEncoder::new(settings, asked)?;
-            made.insert(track.rendition.clone(), (bitrate, key_every, prefer));
+            made.insert(track.rendition.clone(), (bitrate, key_every, prefer, large));
             let count = meter.sent_of(&track.rendition);
             Ok(Timed { codec, count })
         });
@@ -653,6 +684,40 @@ impl Projector {
         }
     }
 }
+
+impl Projector {
+    /// Whether `picture` is to be let go because the plan's sizes of this camera
+    /// are not yet for pictures as large as it: another camera was chosen, and the
+    /// meeting has been told, but its plan has not come. Longer than
+    /// [`MISFIT_FOR`], and the picture is tried all the same, to fail and say why.
+    fn waits_for_the_plan(&mut self, picture: &Picture, at: Duration) -> bool {
+        let full = picture.size();
+        let fits = |track: &VideoTrack| {
+            track.shape.is_none_or(|shape| {
+                shape.width > 0
+                    && full.width().is_multiple_of(shape.width)
+                    && u64::from(full.height()) * u64::from(shape.width)
+                        == u64::from(shape.height) * u64::from(full.width())
+            })
+        };
+        let all_fit = self
+            .pictures
+            .tracks()
+            .iter()
+            .filter(|track| track.own)
+            .all(fits);
+        if all_fit {
+            self.misfit = None;
+            return false;
+        }
+        let since = *self.misfit.get_or_insert(at);
+        at.saturating_sub(since) < MISFIT_FOR
+    }
+}
+
+/// How long the camera's pictures may be of other sizes than the plan has for them
+/// before that is taken for a fault.
+const MISFIT_FOR: Duration = Duration::from_secs(5);
 
 /// A [`Projector`] turning on a thread of its own, until dropped.
 pub struct Show {

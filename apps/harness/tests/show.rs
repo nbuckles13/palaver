@@ -273,6 +273,54 @@ async fn a_camera_turned_off_is_withdrawn_and_comes_back_when_turned_on() {
     assert_eq!(bo.screen.meter.failed(), None);
 }
 
+#[tokio::test(start_paused = true)]
+async fn another_camera_of_another_size_goes_on_being_shown() {
+    let network = MemoryNetwork::new();
+    let mut ana = machine(&network, "Ana", true);
+    let mut bo = machine(&network, "Bo", false);
+    ana.participant.create_meeting().await;
+    bo.participant
+        .join(vec![ana.participant.address().clone()])
+        .await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    let across = |seat: &Seat| seat.slot.newer_than(0).map(|(_, p)| p.size().width());
+    let mut clock = Clock::new();
+    bo.screen.wall.set_tall(360);
+    for _ in 0..15 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(across(&bo.screen.wall.of(&id(&ana))), Some(640));
+
+    // Ana chooses a camera whose pictures are half the size. Its pictures come at
+    // once, before the meeting has a plan for them: they are let go, not a fault.
+    clock.pattern = Pattern::new(Size::new(320, 180).unwrap(), 1);
+    ana.screen.set_size((320, 180));
+    for _ in 0..3 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(ana.screen.meter.failed(), None);
+    // The meeting is told, and Bo is shown the new camera at its own sizes.
+    ana.participant.offer_cameras(ana.screen.offers()).await;
+    let shapes = |status: &Status| {
+        let mut wide: Vec<u32> = status
+            .videos
+            .iter()
+            .filter_map(|track| track.shape.map(|shape| shape.width))
+            .collect();
+        wide.sort_unstable();
+        wide
+    };
+    let mut status = bo.participant.control().status();
+    let told = status.wait_for(|status| shapes(status) == [160, 320]);
+    assert!(timeout(Duration::from_secs(30), told).await.is_ok());
+    for _ in 0..30 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(across(&bo.screen.wall.of(&id(&ana))), Some(320));
+    assert_eq!(ana.screen.meter.failed(), None);
+    assert_eq!(bo.screen.meter.failed(), None);
+}
+
 /// A test of its own, and a short one: coding real pictures takes real time, and
 /// each test has only so much.
 #[tokio::test(start_paused = true)]

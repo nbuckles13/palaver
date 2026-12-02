@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test may stop where it stands")]
 
+use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use palaver_harness::check::Finding;
@@ -252,7 +253,7 @@ fn this_machines_own_picture_is_shown_in_a_meeting_only_when_asked_for() {
     // And the details say how large it is, and what drawing it costs.
     desk.click("Details");
     desk.click("System");
-    assert!(desk.shows("a moving pattern, 64 × 36"));
+    assert!(desk.shows("Camera · a moving pattern, 64 × 36"));
     assert!(desk.shows("Drawing your picture"));
 }
 
@@ -283,6 +284,34 @@ fn the_start_screen_shows_the_camera_and_says_how_a_meeting_is_come_into() {
         desk.order(),
         Some(Order::Start { muted: true, .. })
     ));
+}
+
+#[test]
+fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
+    let mut desk = Desk::named("Ana");
+    // Nothing to choose among where the system has no cameras.
+    assert!(!desk.shows("Webcam"));
+    let cameras = vec![String::from("Webcam"), String::from("Brio 101")];
+    desk.harness.state_mut().set_cameras(cameras);
+    desk.show(|_| {});
+    assert_eq!(desk.harness.state().picked_camera(), None);
+    // On the start screen: the chooser unfolds, and another is taken.
+    desk.harness.get_by_role(Role::ComboBox).click();
+    desk.harness.step();
+    desk.harness.step();
+    desk.click("Brio 101");
+    assert_eq!(desk.harness.state().picked_camera(), Some("Brio 101"));
+    // And in a meeting, folded under the camera in the details' System tab.
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click("System");
+    desk.click("Camera · none");
+    desk.harness.get_by_role(Role::ComboBox).click();
+    desk.harness.step();
+    desk.harness.step();
+    desk.click("Webcam");
+    desk.harness.step();
+    assert_eq!(desk.harness.state().picked_camera(), Some("Webcam"));
 }
 
 #[test]
@@ -717,8 +746,8 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
 
     desk.click("System");
     for cell in [
-        "a microphone",
-        "a speaker",
+        "Microphone · a microphone",
+        "Speaker · a speaker",
         "Sound thread waits",
         "11.0 ms",
         "Network timers late",
@@ -787,7 +816,8 @@ fn long_names_do_not_push_the_details_over_the_meeting() {
     }
     // The devices' names are cut to the room there is.
     desk.click("System");
-    let name = desk.harness.get_all_by_label(long).next().unwrap().rect();
+    let cut = format!("Microphone · {}", words::shortened(long, 40));
+    let name = desk.harness.get_by_label(&cut).rect();
     assert!(
         name.right() <= 800.0,
         "a device's name ends at {}",

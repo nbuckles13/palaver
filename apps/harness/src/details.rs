@@ -71,6 +71,8 @@ pub struct Chosen {
     /// one row of either.
     all_pictures: bool,
     all_links: bool,
+    /// The camera just chosen in the System tab, for the window to take and open.
+    pub camera: Option<String>,
 }
 
 impl Chosen {
@@ -100,6 +102,9 @@ pub struct Own {
     /// What may be changed, for the Lab tab; `None` leaves the tab with nothing to
     /// change.
     pub bench: Option<Arc<Bench>>,
+    /// The cameras there are to choose among, by name, and the one chosen.
+    pub cameras: Vec<String>,
+    pub picked: Option<String>,
 }
 
 fn dim(text: &str) -> RichText {
@@ -272,7 +277,7 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Tab::Audio => audio(ui, view, chosen),
         Tab::Video => video(ui, view, chosen, own),
         Tab::Network => network(ui, view, chosen),
-        Tab::System => system(ui, view, own),
+        Tab::System => system(ui, view, chosen, own),
         Tab::Lab => lab(ui, own),
     }
 }
@@ -656,7 +661,37 @@ fn legend(ui: &mut Ui) {
     });
 }
 
-fn system(ui: &mut Ui, view: &View, own: &Own) {
+/// A chooser among `cameras`, showing `picked`. Returns another that was just chosen.
+pub fn camera_chooser(
+    ui: &mut Ui,
+    salt: &str,
+    cameras: &[String],
+    picked: Option<&str>,
+) -> Option<String> {
+    let mut now = picked.unwrap_or_default().to_owned();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(RichText::new(words::shortened(&now, 36)).small())
+        .show_ui(ui, |ui| {
+            for name in cameras {
+                ui.selectable_value(&mut now, name.clone(), name);
+            }
+        });
+    (Some(now.as_str()) != picked && !now.is_empty()).then_some(now)
+}
+
+/// One kind of device, folded shut under what is in use: unfolded, `inside`.
+fn device(ui: &mut Ui, kind: &str, using: &str, inside: impl FnOnce(&mut Ui)) {
+    // A device's name is as long as its maker liked: it is cut to the room there is,
+    // and said whole inside.
+    let title = format!("{kind} · {}", words::shortened(using, 40));
+    egui::CollapsingHeader::new(RichText::new(title).small().color(ember::QUIET))
+        .id_salt(kind)
+        .show(ui, inside)
+        .header_response
+        .on_hover_text(using);
+}
+
+fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     heading(ui, "Devices");
     let camera = own.camera.clone().unwrap_or_else(|| {
         own.drawn.map_or_else(
@@ -664,19 +699,21 @@ fn system(ui: &mut Ui, view: &View, own: &Own) {
             |(width, height, _)| format!("a moving pattern, {width} × {height}"),
         )
     });
-    // A device's name is as long as its maker liked: it is cut to the room there is,
-    // and said whole under the pointer.
-    for (what, name) in [
+    for (kind, name) in [
         ("Microphone", view.microphone.as_str()),
         ("Speaker", view.speaker.as_str()),
-        ("Camera", camera.as_str()),
     ] {
-        ui.horizontal(|ui| {
-            ui.add_sized([70.0, 14.0], egui::Label::new(dim(what)));
-            ui.add(egui::Label::new(number(name)).truncate())
-                .on_hover_text(name);
+        device(ui, kind, name, |ui| {
+            ui.label(number(name));
         });
     }
+    device(ui, "Camera", &camera, |ui| {
+        ui.label(number(camera.as_str()));
+        if !own.cameras.is_empty() {
+            let picked = own.picked.as_deref();
+            chosen.camera = camera_chooser(ui, "details-camera", &own.cameras, picked);
+        }
+    });
 
     heading(ui, "How this machine is keeping up");
     // The speaker takes sound every 10 ms; a wait of two frames of sound is heard.

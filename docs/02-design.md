@@ -1107,6 +1107,10 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   20 a second indoors, and 30 with little lost in brightness once asked); the camera
   is asked to keep its pace (the exposure-priority setting), and the Lab has a switch
   that leaves it to the camera.
+  Which camera is chosen by name, on the start screen and in the details, also
+  while a meeting lasts: the sizes offered follow the new camera's, and the picture
+  thread lets its pictures go until the plan has those sizes (five seconds of that
+  is taken for a fault).
   The other systems' cameras are to come behind the same crate.
 - Simulcast as separate encoder sessions, one track per rendition. Media container: MoQ's
   low-overhead container (LOC).
