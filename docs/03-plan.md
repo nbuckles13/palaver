@@ -526,8 +526,12 @@ be turned off before any meeting.
 ### Choosing devices, and remembering them
 
 Agreed 2026-12-01, to build in this order, each by itself:
-1. A chooser for the camera, on the start screen and in a meeting. A camera whose
-   pictures are another size needs what is offered to change with it.
+1. A chooser for the camera, on the start screen and in a meeting. Done
+   (2026-12-01): cameras are chosen by name (the first of a name, where two have
+   it), and a camera whose pictures are another size has the meeting told, its
+   pictures let go for the moment until the plan has sizes for them. The list is
+   read when the program starts and when a camera opens; one plugged in while the
+   program runs is not yet seen until then.
 2. Choosers for the microphone and the speaker, with "the system's own" as a choice
    that follows the system, and a sound to try the speaker by. The sound crate opens
    only the system's own today.

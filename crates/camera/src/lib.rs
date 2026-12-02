@@ -79,12 +79,34 @@ impl Camera {
     /// system keeps it from this program; [`CameraError::Unsupported`] on a system
     /// whose cameras are not yet read; [`CameraError::Failed`] if it will not start.
     pub fn open(width: u32, height: u32, per_second: u32) -> Result<Self, CameraError> {
+        Self::open_named(None, width, height, per_second)
+    }
+
+    /// As [`Camera::open`], of the camera the system calls `name`: the first of that
+    /// name, where several have it. `None` is the system's first camera.
+    ///
+    /// # Errors
+    ///
+    /// As [`Camera::open`]; [`CameraError::None`] also if no camera has that name.
+    pub fn open_named(
+        name: Option<&str>,
+        width: u32,
+        height: u32,
+        per_second: u32,
+    ) -> Result<Self, CameraError> {
         let want = Want {
             width,
             height,
             per_second,
         };
-        let inner = palaver_mf::Camera::open(0, want)?;
+        let place = match name {
+            Some(name) => names()?
+                .iter()
+                .position(|other| other == name)
+                .ok_or(CameraError::None)?,
+            None => 0,
+        };
+        let inner = palaver_mf::Camera::open(place, want)?;
         let mode = inner.mode();
         let size = Size::new(mode.width, mode.height).ok_or_else(|| {
             CameraError::Failed(format!("a camera whose pictures are {mode} cannot be used"))

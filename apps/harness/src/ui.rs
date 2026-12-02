@@ -349,6 +349,12 @@ pub struct Window {
     opening: Option<Receiver<CameraFound>>,
     /// Why the camera would not be turned on again, if it would not.
     camera_trouble: Option<String>,
+    /// The cameras the system has, by name, and the one chosen: `None` for its first.
+    cameras: Vec<String>,
+    picked: Option<String>,
+    /// What the session was given for its pictures: told when another camera gives
+    /// pictures of another size.
+    screen: Option<Screen>,
     /// The same picture after encoding and decoding, and what that costs.
     sent: Option<(Tile, Arc<Coding>)>,
     /// Whether this machine's own picture is drawn: only when asked for.
@@ -448,10 +454,16 @@ impl Window {
         let redraw = context.clone();
         screen.wall.on_new(move || redraw.request_repaint());
         let (wall, off) = (Arc::clone(&screen.wall), Arc::clone(&screen.off));
-        let session = Session::start(Arc::clone(&bench), Some(screen));
+        let session = Session::start(Arc::clone(&bench), Some(screen.clone()));
         let mut window = Self::over(session, Some(MicCheck::start()), setup);
         window.watch_wall(wall);
         window.camera_off = off;
+        window.screen = Some(screen);
+        if real {
+            window.cameras = palaver_camera::names().unwrap_or_default();
+            let opened = found.as_ref().and_then(|found| found.as_ref().ok());
+            window.picked = opened.map(|opened| opened.name.clone());
+        }
         window.bench = bench;
         window.camera = found;
         if !pattern {
@@ -509,7 +521,8 @@ impl Window {
         };
         self.feed = match &self.source {
             Some(Source::Camera) => {
-                let (feed, opening) = Feed::camera_opening(slot, Arc::clone(&self.bench));
+                let (bench, which) = (Arc::clone(&self.bench), self.picked.clone());
+                let (feed, opening) = Feed::camera_opening(slot, bench, which);
                 self.opening = Some(opening);
                 Some(feed)
             }
@@ -523,8 +536,31 @@ impl Window {
         };
     }
 
-    /// See whether a camera turned on again has opened. One that will not, or that
-    /// now gives pictures of another size than the meeting was told, is off again.
+    /// The cameras there are to choose among. (Set by a test, which has none.)
+    pub fn set_cameras(&mut self, cameras: Vec<String>) {
+        self.cameras = cameras;
+    }
+
+    /// The camera chosen, by name: `None` for the system's first.
+    #[must_use]
+    pub fn picked_camera(&self) -> Option<&str> {
+        self.picked.as_deref()
+    }
+
+    /// Use the camera called `name` from now on: opened at once in place of the one
+    /// in use, or when the camera is next turned on.
+    fn choose_camera(&mut self, name: String) {
+        if self.picked.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        self.picked = Some(name);
+        if !self.camera_is_off() {
+            self.turn_camera(false);
+        }
+    }
+
+    /// See whether a camera turned on again, or chosen, has opened. One that will
+    /// not is off again. One whose pictures are another size has the meeting told.
     fn see_camera_open(&mut self, context: &egui::Context) {
         let Some(opening) = &self.opening else {
             return;
@@ -537,13 +573,15 @@ impl Window {
             }
             Err(TryRecvError::Disconnected) => Err(String::from("the camera did not open")),
         };
-        let before = self.camera.as_ref().and_then(|found| found.as_ref().ok());
         let trouble = match found {
-            Ok(opened) if before.is_some_and(|before| before.size != opened.size) => Some(
-                String::from("the camera now gives pictures of another size"),
-            ),
             Ok(opened) => {
+                if let Some(screen) = &self.screen {
+                    screen.set_size((opened.size.width(), opened.size.height()));
+                }
+                self.picked = Some(opened.name.clone());
                 self.camera = Some(Ok(opened));
+                // Whatever was plugged in or taken away since is seen now.
+                self.cameras = palaver_camera::names().unwrap_or_default();
                 None
             }
             Err(why) => Some(why),
@@ -623,6 +661,9 @@ impl Window {
             entering: Mic::Heard,
             opening: None,
             camera_trouble: None,
+            cameras: Vec::new(),
+            picked: None,
+            screen: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
             chosen: details::Chosen::on(
@@ -816,6 +857,12 @@ impl Window {
             self.camera_trouble.as_deref(),
         );
         ui.label(RichText::new(said).small().color(ember::QUIET));
+        let picked = self.picked.as_deref();
+        if !self.cameras.is_empty()
+            && let Some(name) = details::camera_chooser(ui, "start-camera", &self.cameras, picked)
+        {
+            self.choose_camera(name);
+        }
         if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
             self.turn_camera(!off);
         }
@@ -1632,6 +1679,8 @@ impl Window {
                 .and_then(|found| found.as_ref().ok())
                 .map(|opened| (opened.size.width(), opened.size.height())),
             bench: Some(Arc::clone(&self.bench)),
+            cameras: self.cameras.clone(),
+            picked: self.picked.clone(),
             drawn: self.own.as_ref().and_then(|tile| tile.shown),
             looped: self.sent.as_ref().map(|(_, coding)| {
                 let cost = coding.cost();
@@ -1656,6 +1705,9 @@ impl Window {
                         .id_salt("details")
                         .show(ui, |ui| details::draw(ui, &view, &mut self.chosen, &own));
                 });
+            if let Some(name) = self.chosen.camera.take() {
+                self.choose_camera(name);
+            }
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match view.stage {

@@ -213,7 +213,7 @@ impl Feed {
     /// no more are coded than the meeting was told of. Whether the camera keeps its
     /// pace in a dim room is as `bench` says, whenever that changes.
     pub fn camera(slot: Arc<Slot>, bench: Arc<Bench>) -> (Self, Result<Opened, String>) {
-        let (feed, opened) = Self::camera_opening(slot, bench);
+        let (feed, opened) = Self::camera_opening(slot, bench, None);
         let found = opened
             .recv_timeout(OPENING)
             .unwrap_or_else(|_| Err(String::from("the camera did not open in time")));
@@ -225,9 +225,14 @@ impl Feed {
     }
 
     /// As [`Feed::camera`], without waiting: what the camera is, or why there is
-    /// none, is sent once it is known.
+    /// none, is sent once it is known. The camera is the one called `which`, or the
+    /// system's first.
     #[must_use]
-    pub fn camera_opening(slot: Arc<Slot>, bench: Arc<Bench>) -> (Self, Receiver<CameraFound>) {
+    pub fn camera_opening(
+        slot: Arc<Slot>,
+        bench: Arc<Bench>,
+        which: Option<String>,
+    ) -> (Self, Receiver<CameraFound>) {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let trouble = Arc::new(Mutex::new(None));
@@ -235,7 +240,8 @@ impl Feed {
         let (opening, opened) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             // A camera is read on the thread that opened it.
-            let mut camera = match Camera::open(WANTED.0, WANTED.1, PER_SECOND) {
+            let opened = Camera::open_named(which.as_deref(), WANTED.0, WANTED.1, PER_SECOND);
+            let mut camera = match opened {
                 Ok(camera) => camera,
                 Err(error) => {
                     let _ = opening.send(Err(error.to_string()));
