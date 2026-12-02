@@ -533,10 +533,15 @@ Agreed 2026-12-01, to build in this order, each by itself:
    read when the program starts and when a camera opens; one plugged in while the
    program runs is not yet seen until then. A moving pattern is among the
    choices, and is there to choose where the camera would not open (a second
-   copy of the program on one machine, say). The speaker is named on the start screen with its chooser, next.
-2. Choosers for the microphone and the speaker, with "the system's own" as a choice
-   that follows the system, and a sound to try the speaker by. The sound crate opens
-   only the system's own today.
+   copy of the program on one machine, say).
+2. Choosers for the microphone and the speaker, with "the system's own" as a choice,
+   and a sound to try the speaker by. Done (2026-12-02): both are chosen by name on
+   the start screen and in the details. In a meeting the sound is stopped and
+   started again on what was chosen, with a moment of silence; a device chosen that
+   will not open (unplugged since) gives way to the system's own. "The system's
+   own" is whichever the system has when the sound starts: it does not yet follow
+   the system when its choice changes while sound is running. The lists are read
+   when the program starts.
 3. A settings file, so that the name, the devices and whether one comes in muted or
    without a picture are kept from one run to the next. In the place each system
    keeps such things for a user on one machine: `%LOCALAPPDATA%\Palaver` on Windows,

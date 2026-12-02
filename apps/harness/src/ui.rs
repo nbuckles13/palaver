@@ -7,6 +7,7 @@
 use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
 use crate::lab::Bench;
+use crate::live::Devices;
 use crate::pages::{self, Pages};
 use crate::picture::{CameraFound, Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
@@ -352,6 +353,10 @@ pub struct Window {
     /// The cameras the system has, by name, and the one chosen: `None` for its first.
     cameras: Vec<String>,
     picked: Option<String>,
+    /// The microphones and the speakers there are to choose among, by name. Which
+    /// are chosen is kept on the bench, where the sound is started from.
+    microphones: Vec<String>,
+    speakers: Vec<String>,
     /// What the session was given for its pictures: told when another camera gives
     /// pictures of another size.
     screen: Option<Screen>,
@@ -459,7 +464,12 @@ impl Window {
         screen.wall.on_new(move || redraw.request_repaint());
         let (wall, off) = (Arc::clone(&screen.wall), Arc::clone(&screen.off));
         let session = Session::start(Arc::clone(&bench), Some(screen.clone()));
-        let mut window = Self::over(session, Some(MicCheck::start()), setup);
+        let listed = setup.shot.is_none();
+        let mut window = Self::over(session, Some(MicCheck::start(None)), setup);
+        if listed {
+            window.microphones = palaver_sound::microphones();
+            window.speakers = palaver_sound::speakers();
+        }
         window.watch_wall(wall);
         window.camera_off = off;
         window.screen = Some(screen);
@@ -545,6 +555,50 @@ impl Window {
             }
             None => None,
         };
+    }
+
+    /// The microphones and the speakers there are to choose among. (Set by a test,
+    /// which has none.)
+    pub fn set_sound_devices(&mut self, microphones: Vec<String>, speakers: Vec<String>) {
+        (self.microphones, self.speakers) = (microphones, speakers);
+    }
+
+    /// The microphone and the speaker chosen, by name: `None` for the system's own.
+    #[must_use]
+    pub fn picked_devices(&self) -> Devices {
+        self.bench.devices()
+    }
+
+    /// Use the microphone called `name` from now on, or the system's own: listened
+    /// to at once outside a meeting, and in one the sound is started again on it.
+    fn choose_microphone(&mut self, name: Option<String>, stage: Stage) {
+        let mut devices = self.bench.devices();
+        if devices.microphone == name {
+            return;
+        }
+        devices.microphone.clone_from(&name);
+        self.bench.set_devices(devices);
+        if stage == Stage::In {
+            self.session.order(Order::Devices);
+        } else if self.check.is_some() {
+            // The one listened to is let go before the next is opened.
+            self.check = None;
+            self.check = Some(MicCheck::start(name));
+        }
+    }
+
+    /// Use the speaker called `name` from now on, or the system's own: in a meeting
+    /// the sound is started again on it.
+    fn choose_speaker(&self, name: Option<String>, stage: Stage) {
+        let mut devices = self.bench.devices();
+        if devices.speaker == name {
+            return;
+        }
+        devices.speaker = name;
+        self.bench.set_devices(devices);
+        if stage == Stage::In {
+            self.session.order(Order::Devices);
+        }
     }
 
     /// The cameras there are to choose among. (Set by a test, which has none.)
@@ -696,6 +750,8 @@ impl Window {
             camera_trouble: None,
             cameras: Vec::new(),
             picked: None,
+            microphones: Vec::new(),
+            speakers: Vec::new(),
             screen: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
@@ -922,15 +978,49 @@ impl Window {
     /// The start screen's microphone: what it is, and whether it hears anything.
     fn microphone_check(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("MICROPHONE").small().color(ember::DIM));
-        self.microphone_found(ui);
         let muted = self.entering == Mic::Muted;
         ui.horizontal(|ui| {
+            if !self.microphones.is_empty() {
+                let picked = self.bench.devices().microphone;
+                let (salt, named) = ("start-microphone", &self.microphones);
+                let chosen =
+                    details::sound_chooser(ui, salt, CHOOSER_WIDTH, named, picked.as_deref());
+                if let Some(name) = chosen {
+                    self.choose_microphone(name, Stage::Out);
+                }
+            }
             if ui.button(if muted { "Unmute" } else { "Mute" }).clicked() {
                 self.entering = if muted { Mic::Heard } else { Mic::Muted };
             }
-            if muted {
-                let said = "You will join muted.";
-                ui.label(RichText::new(said).small().color(ember::QUIET));
+        });
+        if muted {
+            let said = "You will join muted.";
+            ui.label(RichText::new(said).small().color(ember::QUIET));
+        }
+        self.microphone_found(ui);
+        self.speaker_check(ui);
+    }
+
+    /// The start screen's speaker: which it is, and a sound to try it by. Nothing
+    /// is drawn where there are none to choose among.
+    fn speaker_check(&self, ui: &mut Ui) {
+        if self.speakers.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.label(RichText::new("SPEAKER").small().color(ember::DIM));
+        ui.horizontal(|ui| {
+            let picked = self.bench.devices().speaker;
+            let (salt, named) = ("start-speaker", &self.speakers);
+            let chosen = details::sound_chooser(ui, salt, CHOOSER_WIDTH, named, picked.as_deref());
+            if let Some(name) = chosen {
+                self.choose_speaker(name, Stage::Out);
+            }
+            let tried = ui
+                .button(words::TRY_SPEAKER)
+                .on_hover_text(words::TRY_SPEAKER_SAID);
+            if tried.clicked() {
+                crate::check::try_speaker(self.bench.devices().speaker);
             }
         });
     }
@@ -1097,7 +1187,7 @@ impl Window {
                 // Whoever leaves muted comes into the next meeting muted.
                 self.entering = if view.muted { Mic::Muted } else { Mic::Heard };
                 self.copied = None;
-                self.check = Some(MicCheck::start());
+                self.check = Some(MicCheck::start(self.bench.devices().microphone));
             }
         };
         if apart {
@@ -1733,6 +1823,9 @@ impl Window {
             bench: Some(Arc::clone(&self.bench)),
             cameras: self.cameras.clone(),
             picked: self.picked_camera().map(str::to_owned),
+            microphones: self.microphones.clone(),
+            speakers: self.speakers.clone(),
+            devices: self.bench.devices(),
             drawn: self.own.as_ref().and_then(|tile| tile.shown),
             looped: self.sent.as_ref().map(|(_, coding)| {
                 let cost = coding.cost();
@@ -1759,6 +1852,15 @@ impl Window {
                 });
             if let Some(name) = self.chosen.camera.take() {
                 self.choose_camera(name);
+            }
+            if let Some(name) = self.chosen.microphone.take() {
+                self.choose_microphone(name, Stage::In);
+            }
+            if let Some(name) = self.chosen.speaker.take() {
+                self.choose_speaker(name, Stage::In);
+            }
+            if std::mem::take(&mut self.chosen.try_speaker) {
+                crate::check::try_speaker(self.bench.devices().speaker);
             }
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {

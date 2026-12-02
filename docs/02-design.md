@@ -1012,8 +1012,10 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
 - **Audio I/O**: `cpal` (WASAPI, ALSA or PulseAudio, CoreAudio), in `palaver-sound`, the
   one crate that touches a sound device. Only the app depends on it: bots and tests build
   without it.
-  - `Microphone` gives frames and `Speaker` takes them: the system's default devices, in
-    the format the system suggests. Devices differ in rate, channels and sample type
+  - `Microphone` gives frames and `Speaker` takes them: the system's default devices,
+    or those chosen by name from the ones it lists, in the format the system suggests.
+    The app changes devices in a meeting by stopping the sound and starting it again
+    on the same call. Devices differ in rate, channels and sample type
     (16-bit at 44.1 kHz is common), so everything is converted to 48 kHz float.
   - The device is asked to work in pieces of 10 ms, and opened with what it prefers if it
     refuses. Left alone, PulseAudio buffered about four seconds of playback (measured

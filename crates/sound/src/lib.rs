@@ -62,7 +62,7 @@ fn start(
 /// Why a device could not be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SoundError {
-    /// The system has no default device of this kind.
+    /// The system has no default device of this kind, or none of the name asked for.
     NoDevice,
     /// The device would not say what format it has.
     NoFormat(String),
@@ -129,16 +129,76 @@ where
 
 fn describe(device: &cpal::Device, config: &cpal::SupportedStreamConfig) -> Device {
     Device {
-        name: device
-            .description()
-            .map(|description| description.to_string())
-            .unwrap_or_default(),
+        name: name_of(device),
         format: Format {
             rate: config.sample_rate(),
             channels: config.channels(),
         },
         sample_type: config.sample_format().to_string(),
     }
+}
+
+/// What the system calls `device`; empty if it will not say.
+fn name_of(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|description| description.to_string())
+        .unwrap_or_default()
+}
+
+/// The names of `devices` that have one, in the system's order, each once.
+fn names(devices: impl Iterator<Item = cpal::Device>) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in devices.map(|device| name_of(&device)) {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The microphones the system has, by name; none if it will not list them.
+#[must_use]
+pub fn microphones() -> Vec<String> {
+    cpal::default_host()
+        .input_devices()
+        .map(names)
+        .unwrap_or_default()
+}
+
+/// The speakers the system has, by name; none if it will not list them.
+#[must_use]
+pub fn speakers() -> Vec<String> {
+    cpal::default_host()
+        .output_devices()
+        .map(names)
+        .unwrap_or_default()
+}
+
+/// The microphone called `name`, the first of that name; or the system's own.
+fn microphone_called(name: Option<&str>) -> Result<cpal::Device, SoundError> {
+    let host = cpal::default_host();
+    let found = match name {
+        None => host.default_input_device(),
+        Some(name) => host
+            .input_devices()
+            .ok()
+            .and_then(|mut devices| devices.find(|device| name_of(device) == name)),
+    };
+    found.ok_or(SoundError::NoDevice)
+}
+
+/// The speaker called `name`, the first of that name; or the system's own.
+fn speaker_called(name: Option<&str>) -> Result<cpal::Device, SoundError> {
+    let host = cpal::default_host();
+    let found = match name {
+        None => host.default_output_device(),
+        Some(name) => host
+            .output_devices()
+            .ok()
+            .and_then(|mut devices| devices.find(|device| name_of(device) == name)),
+    };
+    found.ok_or(SoundError::NoDevice)
 }
 
 /// Counts the errors a stream reports while it runs.
@@ -168,6 +228,17 @@ impl Microphone {
     /// [`SoundError::SampleType`] if its samples are of a type not handled, and
     /// [`SoundError::Stream`] if no stream could be made and started.
     pub fn open(channels: Channels) -> Result<Self, SoundError> {
+        Self::open_named(None, channels)
+    }
+
+    /// As [`Microphone::open`], of the microphone the system calls `name`: the first
+    /// of that name. `None` is the system's default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Microphone::open`]; [`SoundError::NoDevice`] also if there is none of
+    /// that name.
+    pub fn open_named(name: Option<&str>, channels: Channels) -> Result<Self, SoundError> {
         fn build<T>(
             device: &cpal::Device,
             config: cpal::StreamConfig,
@@ -187,9 +258,7 @@ impl Microphone {
             )
         }
 
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or(SoundError::NoDevice)?;
+        let device = microphone_called(name)?;
         let config = device
             .default_input_config()
             .map_err(|error| SoundError::NoFormat(error.to_string()))?;
@@ -263,6 +332,17 @@ impl Speaker {
     /// [`SoundError::SampleType`] if its samples are of a type not handled, and
     /// [`SoundError::Stream`] if no stream could be made and started.
     pub fn open(channels: Channels) -> Result<Self, SoundError> {
+        Self::open_named(None, channels)
+    }
+
+    /// As [`Speaker::open`], of the speaker the system calls `name`: the first of
+    /// that name. `None` is the system's default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Speaker::open`]; [`SoundError::NoDevice`] also if there is none of that
+    /// name.
+    pub fn open_named(name: Option<&str>, channels: Channels) -> Result<Self, SoundError> {
         fn build<T>(
             device: &cpal::Device,
             config: cpal::StreamConfig,
@@ -285,9 +365,7 @@ impl Speaker {
             )
         }
 
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or(SoundError::NoDevice)?;
+        let device = speaker_called(name)?;
         let config = device
             .default_output_config()
             .map_err(|error| SoundError::NoFormat(error.to_string()))?;

@@ -8,7 +8,7 @@
 use palaver_media::Channels;
 use palaver_media::level::audio_level;
 use palaver_media::pcm::to_i16;
-use palaver_sound::Microphone;
+use palaver_sound::{Microphone, Speaker};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -227,7 +227,7 @@ pub enum Found {
     Failed(String),
 }
 
-/// The default microphone, listened to on a thread of its own until dropped.
+/// A microphone, listened to on a thread of its own until dropped.
 pub struct MicCheck {
     stop: Arc<AtomicBool>,
     loudest: Arc<AtomicU8>,
@@ -238,8 +238,9 @@ pub struct MicCheck {
 }
 
 impl MicCheck {
+    /// Listen to the microphone called `name`, or to the system's own.
     #[must_use]
-    pub fn start() -> Self {
+    pub fn start(name: Option<String>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let loudest = Arc::new(AtomicU8::new(0));
         let found = Arc::new(Mutex::new(Found::Opening));
@@ -258,7 +259,7 @@ impl MicCheck {
                     *found = what;
                 }
             };
-            let microphone = match Microphone::open(Channels::Mono) {
+            let microphone = match Microphone::open_named(name.as_deref(), Channels::Mono) {
                 Ok(microphone) => microphone,
                 Err(error) => return say(Found::Failed(error.to_string())),
             };
@@ -310,6 +311,47 @@ impl MicCheck {
             .map(|found| found.clone())
             .unwrap_or_default()
     }
+}
+
+/// How long the sound that tries a speaker lasts, in samples at 48 kHz (0.6 s), and
+/// how its two notes are pitched.
+const TRIED_SAMPLES: usize = 28_800;
+const NOTES: [f32; 2] = [660.0, 880.0];
+
+/// One frame of the sound that tries a speaker: the first note, then the second,
+/// each fading away. `at` is how many samples have gone before, at 48 kHz.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a count of samples within a second, far below where a float loses any"
+)]
+fn tried_frame(frame: &mut [f32], at: usize) {
+    let half = TRIED_SAMPLES / 2;
+    for (step, sample) in frame.iter_mut().enumerate() {
+        let now = at + step;
+        let (note, into) = (NOTES[(now / half).min(1)], now % half);
+        let fade = 1.0 - into as f32 / half as f32;
+        let turn = core::f32::consts::TAU * note * now as f32 / 48_000.0;
+        *sample = 0.25 * fade * turn.sin();
+    }
+}
+
+/// Play a short sound on the speaker called `name`, or on the system's own, to hear
+/// that it is the right one. It is heard here alone: nothing of it goes to a meeting.
+pub fn try_speaker(name: Option<String>) {
+    std::thread::spawn(move || {
+        let Ok(speaker) = Speaker::open_named(name.as_deref(), Channels::Mono) else {
+            return;
+        };
+        let mut frame = vec![0.0; Channels::Mono.frame_len()];
+        let len = frame.len().max(1);
+        for at in 0..TRIED_SAMPLES / len {
+            tried_frame(&mut frame, at * len);
+            speaker.push(&frame);
+            let _ = speaker.wait_for_room(frame.len(), Duration::from_millis(200));
+        }
+        // Until the last of it has been taken, the speaker is kept.
+        let _ = speaker.wait_for_room(1, Duration::from_secs(1));
+    });
 }
 
 impl Drop for MicCheck {

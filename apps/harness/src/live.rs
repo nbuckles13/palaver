@@ -32,6 +32,14 @@ pub struct Tuning {
     pub noise: Option<NoiseStrength>,
 }
 
+/// Which microphone and speaker to carry sound on, by the system's names for them.
+/// `None` is the system's own: whichever it has as its default when sound starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Devices {
+    pub microphone: Option<String>,
+    pub speaker: Option<String>,
+}
+
 impl Default for Tuning {
     /// No floor and no margin in the jitter buffer, which starts at its two frames and
     /// comes down as far as the network allows; 20 ms waiting for the speaker.
@@ -223,8 +231,8 @@ pub struct Live {
 }
 
 impl Live {
-    /// Open the default speaker and microphone and start carrying `call` on them.
-    /// `call` must send one channel and play `playout`. From `tuning` come how much
+    /// Open the speaker and microphone `devices` names and start carrying `call` on
+    /// them. `call` must send one channel and play `playout`. From `tuning` come how much
     /// sound is kept waiting for the speaker, and whether the strength of the noise
     /// suppression is left to the ear.
     ///
@@ -236,19 +244,23 @@ impl Live {
         cleaning: Option<Settings>,
         playout: Channels,
         tuning: Tuning,
+        devices: Devices,
     ) -> Result<Self, Box<Failed>> {
         let lead_ms = tuning.lead_ms;
         let stop = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
         let muting = Arc::clone(&muted);
         let meter = Arc::new(Meter::default());
-        let (opened, devices) = mpsc::channel();
+        let (opened, found) = mpsc::channel();
         let (stopping, metering) = (Arc::clone(&stop), Arc::clone(&meter));
         let thread = std::thread::spawn(move || {
             // The speaker first: what the microphone gathers while the other opens
             // would be sent late.
-            let both = Speaker::open(playout)
-                .and_then(|speaker| Microphone::open(Channels::Mono).map(|mic| (mic, speaker)));
+            let both =
+                Speaker::open_named(devices.speaker.as_deref(), playout).and_then(|speaker| {
+                    Microphone::open_named(devices.microphone.as_deref(), Channels::Mono)
+                        .map(|mic| (mic, speaker))
+                });
             let (microphone, speaker) = match both {
                 Ok(both) => both,
                 Err(error) => {
@@ -286,7 +298,7 @@ impl Live {
             }
             voice.into_call()
         });
-        match devices.recv() {
+        match found.recv() {
             Ok(Ok((microphone, speaker))) => Ok(Self {
                 stop,
                 muted,
