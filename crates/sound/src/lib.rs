@@ -175,6 +175,20 @@ pub fn speakers() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// What the system calls its default microphone, if it has one with a name.
+#[must_use]
+pub fn default_microphone() -> Option<String> {
+    let device = cpal::default_host().default_input_device()?;
+    Some(name_of(&device)).filter(|name| !name.is_empty())
+}
+
+/// What the system calls its default speaker, if it has one with a name.
+#[must_use]
+pub fn default_speaker() -> Option<String> {
+    let device = cpal::default_host().default_output_device()?;
+    Some(name_of(&device)).filter(|name| !name.is_empty())
+}
+
 /// The microphone called `name`, the first of that name; or the system's own.
 fn microphone_called(name: Option<&str>) -> Result<cpal::Device, SoundError> {
     let host = cpal::default_host();

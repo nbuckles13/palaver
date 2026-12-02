@@ -538,9 +538,10 @@ Agreed 2026-12-01, to build in this order, each by itself:
    and a sound to try the speaker by. Done (2026-12-02): both are chosen by name on
    the start screen and in the details. In a meeting the sound is stopped and
    started again on what was chosen, with a moment of silence; a device chosen that
-   will not open (unplugged since) gives way to the system's own. "The system's
-   own" is whichever the system has when the sound starts: it does not yet follow
-   the system when its choice changes while sound is running. The lists are read
+   will not open (unplugged since) gives way to the system's own. The system's
+   default is marked "(default)" among those listed, with no line of its own:
+   choosing it follows the system, whichever it has when the sound starts. It is
+   not yet followed when the system's choice changes while sound is running. The lists are read
    when the program starts.
 3. A settings file, so that the name, the devices and whether one comes in muted or
    without a picture are kept from one run to the next. In the place each system

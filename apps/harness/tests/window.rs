@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use palaver_harness::check::Finding;
 use palaver_harness::lab::Lab;
+use palaver_harness::live::Listed;
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
     Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
@@ -338,8 +339,15 @@ fn a_microphone_and_a_speaker_are_chosen_on_the_start_screen_or_in_the_details()
     let mut desk = Desk::named("Ana");
     // Nothing to choose among where the system lists none.
     assert!(!desk.shows("SPEAKER") && !desk.shows(words::TRY_SPEAKER));
-    let microphones = vec![String::from("Headset"), String::from("Array")];
-    let speakers = vec![String::from("Loud ones")];
+    // The system says which microphone is its default, and not which speaker.
+    let microphones = Listed {
+        names: vec![String::from("Headset"), String::from("Array")],
+        usual: Some(String::from("Headset")),
+    };
+    let speakers = Listed {
+        names: vec![String::from("Loud ones")],
+        usual: None,
+    };
     desk.harness
         .state_mut()
         .set_sound_devices(microphones, speakers);
@@ -372,7 +380,9 @@ fn a_microphone_and_a_speaker_are_chosen_on_the_start_screen_or_in_the_details()
     desk.harness.get_by_role(Role::ComboBox).click();
     desk.harness.step();
     desk.harness.step();
-    desk.click(words::SYSTEMS_OWN);
+    // The default is one of those listed, marked: choosing it follows the system.
+    assert!(!desk.shows(words::SYSTEMS_OWN));
+    desk.click(&words::default_named("Headset", 60));
     desk.harness.step();
     assert_eq!(desk.harness.state().picked_devices().microphone, None);
     assert!(matches!(desk.order(), Some(Order::Devices)));
