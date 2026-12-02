@@ -541,19 +541,41 @@ impl Window {
         self.cameras = cameras;
     }
 
-    /// The camera chosen, by name: `None` for the system's first.
+    /// What is chosen to make this machine's pictures, by name: a camera, the
+    /// moving pattern, or `None` for the system's first camera.
     #[must_use]
     pub fn picked_camera(&self) -> Option<&str> {
-        self.picked.as_deref()
+        if self.patterned() {
+            Some(words::PATTERN)
+        } else {
+            self.picked.as_deref()
+        }
     }
 
-    /// Use the camera called `name` from now on: opened at once in place of the one
-    /// in use, or when the camera is next turned on.
+    /// Whether a moving pattern stands in for a camera.
+    const fn patterned(&self) -> bool {
+        matches!(self.source, Some(Source::Pattern(_) | Source::Coded(..)))
+    }
+
+    /// Use the camera called `name` from now on, or the moving pattern: started at
+    /// once in place of what is in use, or when the camera is next turned on.
     fn choose_camera(&mut self, name: String) {
-        if self.picked.as_deref() == Some(name.as_str()) {
+        if self.picked_camera() == Some(name.as_str()) {
             return;
         }
-        self.picked = Some(name);
+        if name == words::PATTERN {
+            let Some(size) = Size::new(PATTERN.0, PATTERN.1) else {
+                return;
+            };
+            self.source = Some(Source::Pattern(size));
+            self.camera = None;
+            if let Some(screen) = &self.screen {
+                screen.set_size(PATTERN);
+            }
+        } else {
+            self.picked = Some(name);
+            self.source = Some(Source::Camera);
+        }
         if !self.camera_is_off() {
             self.turn_camera(false);
         }
@@ -856,17 +878,34 @@ impl Window {
             opened,
             self.camera_trouble.as_deref(),
         );
-        ui.label(RichText::new(said).small().color(ember::QUIET));
-        let picked = self.picked.as_deref();
-        if !self.cameras.is_empty()
-            && let Some(name) = details::camera_chooser(ui, "start-camera", &self.cameras, picked)
-        {
-            self.choose_camera(name);
+        // What makes the pictures is said by the chooser, where there is one: the
+        // line under the picture is then for what the chooser does not say.
+        let plain = self.own.is_some() && !off && self.camera_trouble.is_none();
+        let choosing = !self.cameras.is_empty();
+        if !plain {
+            ui.label(RichText::new(said).small().color(ember::QUIET));
+        } else if !choosing {
+            ui.label(RichText::new(said).color(ember::QUIET));
         }
-        if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
-            self.turn_camera(!off);
-        }
-        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if choosing {
+                let picked = self.picked_camera().map(str::to_owned);
+                let chosen = details::camera_chooser(
+                    ui,
+                    "start-camera",
+                    CHOOSER_WIDTH,
+                    &self.cameras,
+                    picked.as_deref(),
+                );
+                if let Some(name) = chosen {
+                    self.choose_camera(name);
+                }
+            }
+            if self.own.is_some() && ui.button(words::camera_button(off)).clicked() {
+                self.turn_camera(!off);
+            }
+        });
+        ui.separator();
     }
 
     /// The start screen's microphone: what it is, and whether it hears anything.
@@ -1564,6 +1603,8 @@ const DETAILS_WIDTH: f32 = 460.0;
 const FORM_WIDTH: f32 = 440.0;
 const CHECK_WIDTH: f32 = 340.0;
 const CHECK_GAP: f32 = 32.0;
+/// How wide the start screen's chooser of cameras is: the camera's button fits beside it.
+const CHOOSER_WIDTH: f32 = 190.0;
 /// The least width in which the meeting's buttons stand in one row.
 const BUTTONS_WIDTH: f32 = 620.0;
 /// How much higher the meeting's buttons stand than one row of them, in a window
@@ -1680,7 +1721,7 @@ impl Window {
                 .map(|opened| (opened.size.width(), opened.size.height())),
             bench: Some(Arc::clone(&self.bench)),
             cameras: self.cameras.clone(),
-            picked: self.picked.clone(),
+            picked: self.picked_camera().map(str::to_owned),
             drawn: self.own.as_ref().and_then(|tile| tile.shown),
             looped: self.sent.as_ref().map(|(_, coding)| {
                 let cost = coding.cost();

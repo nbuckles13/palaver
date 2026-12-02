@@ -312,6 +312,16 @@ fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
     desk.click("Webcam");
     desk.harness.step();
     assert_eq!(desk.harness.state().picked_camera(), Some("Webcam"));
+    // A moving pattern is always there to choose in place of a camera, and a camera
+    // after it.
+    for name in [words::PATTERN, "Brio 101"] {
+        desk.harness.get_by_role(Role::ComboBox).click();
+        desk.harness.step();
+        desk.harness.step();
+        desk.click(name);
+        desk.harness.step();
+        assert_eq!(desk.harness.state().picked_camera(), Some(name));
+    }
 }
 
 #[test]
