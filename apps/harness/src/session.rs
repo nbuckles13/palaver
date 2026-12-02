@@ -13,7 +13,7 @@
 use crate::history::{Filmed, Heard, History, Linked, Past, Shown};
 pub use crate::history::{Flowed, LinkLine, Path, PictureLine, SentLine, VoiceLine};
 use crate::lab::Bench;
-use crate::live::{Live, Reading};
+use crate::live::{Devices, Live, Reading};
 use crate::show::{Meter, Screen, Show, Wall, others};
 use palaver_media::Channels;
 use palaver_net::quic::QuicOptions;
@@ -50,6 +50,8 @@ pub enum Order {
     /// Someone sent this ticket back because they could not get in: dial them.
     Reach(String),
     Mute(bool),
+    /// Another microphone or speaker was chosen: start the sound again on it.
+    Devices,
     Leave,
 }
 
@@ -406,12 +408,26 @@ impl World for Real {
     fn sound(&mut self, call: Call, playout: Channels) -> Result<Live, Box<NoSound>> {
         let tuning = self.bench.get().tuning;
         let cleaning = Some(tuning.cleaning());
-        Live::start(call, cleaning, playout, tuning).map_err(|failed| {
-            Box::new(NoSound {
-                why: format!("Sound: {}", failed.error),
-                call: failed.call,
-            })
-        })
+        let chosen = self.bench.devices();
+        let mut failed = match Live::start(call, cleaning, playout, tuning, chosen.clone()) {
+            Ok(live) => return Ok(live),
+            Err(failed) => failed,
+        };
+        // A device chosen by name may be gone (unplugged since): the system's own
+        // are used in its place, and the choice is forgotten.
+        if chosen != Devices::default()
+            && let Some(call) = failed.call.take()
+        {
+            self.bench.set_devices(Devices::default());
+            failed = match Live::start(call, cleaning, playout, tuning, Devices::default()) {
+                Ok(live) => return Ok(live),
+                Err(failed) => failed,
+            };
+        }
+        Err(Box::new(NoSound {
+            why: format!("Sound: {}", failed.error),
+            call: failed.call,
+        }))
     }
 }
 
@@ -727,6 +743,41 @@ impl Asked<'_> {
     }
 }
 
+/// Start carrying `call` on the microphone and the speaker now chosen, `muted` or
+/// not. Where that fails the call is stopped, and why is said.
+async fn sound_on<W: World>(
+    world: &mut W,
+    call: Call,
+    playout: Channels,
+    muted: bool,
+) -> Result<W::Sound, String> {
+    match world.sound(call, playout) {
+        Ok(live) => {
+            live.set_muted(muted);
+            Ok(live)
+        }
+        Err(failed) => {
+            if let Some(call) = failed.call {
+                call.stop().await;
+            }
+            Err(failed.why)
+        }
+    }
+}
+
+/// Stop `live` and start the sound again on what is now chosen.
+async fn sound_again<W: World>(
+    world: &mut W,
+    live: W::Sound,
+    playout: Channels,
+    muted: bool,
+) -> Result<W::Sound, String> {
+    let Some(call) = live.stop() else {
+        return Err(String::from("The sound stopped."));
+    };
+    sound_on(world, call, playout, muted).await
+}
+
 /// One meeting, from starting the node to leaving. `Err` says why it ended, if it was
 /// not by leaving.
 async fn meeting<W: World>(
@@ -747,16 +798,8 @@ async fn meeting<W: World>(
     let (mut participant, call) = world.node(&secret, asked.options(playout))?;
     // Dropped when the meeting ends, which stops its thread.
     let _show = asked.show(&mut participant);
-    let live = match world.sound(call, playout) {
-        Ok(live) => live,
-        Err(failed) => {
-            if let Some(call) = failed.call {
-                call.stop().await;
-            }
-            return Err(failed.why);
-        }
-    };
-    live.set_muted(asked.muted);
+    let mut muted = asked.muted;
+    let mut live = sound_on(world, call, playout, muted).await?;
     let names = asked.servers();
 
     let mut network = None;
@@ -799,9 +842,22 @@ async fn meeting<W: World>(
                     let said = reach(&participant, &text).await;
                     set(view, |view| view.notice = Some(said));
                 }
-                Some(Order::Mute(muted)) => {
+                Some(Order::Mute(now)) => {
+                    muted = now;
                     live.set_muted(muted);
                     set(view, |view| view.muted = muted);
+                }
+                Some(Order::Devices) => {
+                    // The sound is stopped and started again on what is now chosen:
+                    // the meeting goes on, with a moment of silence.
+                    live = match sound_again(world, live, playout, muted).await {
+                        Ok(live) => live,
+                        Err(why) => {
+                            participant.stop().await;
+                            return Err(why);
+                        }
+                    };
+                    set(view, |view| (view.microphone, view.speaker) = live.devices());
                 }
                 Some(Order::Start { .. }) => {}
                 Some(Order::Leave) | None => break Ok(()),

@@ -64,7 +64,7 @@
 //! it; paste that into the inviter's terminal and it reaches for the joiner.
 
 use palaver_harness::details::Tab;
-use palaver_harness::live::{Live, Tuning};
+use palaver_harness::live::{Devices, Live, Tuning};
 use palaver_harness::ui::{Layout, Setup, Shot};
 use palaver_media::Channels;
 use palaver_media::process::NoiseStrength;
@@ -206,7 +206,7 @@ async fn run(asked: Asked) -> Result<(), String> {
     };
 
     let cleaning = (!asked.raw).then(|| asked.tuning.cleaning());
-    let live = match Live::start(call, cleaning, playout, asked.tuning) {
+    let live = match Live::start(call, cleaning, playout, asked.tuning, Devices::default()) {
         Ok(live) => live,
         Err(failed) => {
             if let Some(call) = failed.call {

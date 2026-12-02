@@ -5,7 +5,7 @@
 //! others take what it says the next time they look, or, for the sound's settings, the
 //! next time a meeting is started. Nothing here is kept from one run to the next.
 
-use crate::live::Tuning;
+use crate::live::{Devices, Tuning};
 use palaver_media::video::Prefer;
 use palaver_sdk::{Offer, Shape};
 use std::sync::Mutex;
@@ -108,18 +108,20 @@ impl Lab {
     }
 }
 
-/// The one copy of the [`Lab`] that everything reads.
+/// The one copy of the [`Lab`] that everything reads, and of which microphone and
+/// speaker are chosen.
 #[derive(Debug, Default)]
-pub struct Bench(Mutex<Lab>);
+pub struct Bench(Mutex<Lab>, Mutex<Devices>);
 
 impl Bench {
     /// A bench that begins with the sound tuned as `tuning` says, and the rest as usual.
     #[must_use]
     pub fn tuned(tuning: Tuning) -> Self {
-        Self(Mutex::new(Lab {
+        let lab = Lab {
             tuning,
             ..Lab::default()
-        }))
+        };
+        Self(Mutex::new(lab), Mutex::default())
     }
 
     /// Everything as it stands.
@@ -131,6 +133,21 @@ impl Bench {
     pub fn set(&self, lab: Lab) {
         if let Ok(mut held) = self.0.lock() {
             *held = lab;
+        }
+    }
+
+    /// The microphone and speaker chosen: sound is started on these.
+    #[must_use]
+    pub fn devices(&self) -> Devices {
+        self.1
+            .lock()
+            .map(|devices| devices.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_devices(&self, devices: Devices) {
+        if let Ok(mut held) = self.1.lock() {
+            *held = devices;
         }
     }
 }

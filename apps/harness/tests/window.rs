@@ -334,6 +334,51 @@ fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
 }
 
 #[test]
+fn a_microphone_and_a_speaker_are_chosen_on_the_start_screen_or_in_the_details() {
+    let mut desk = Desk::named("Ana");
+    // Nothing to choose among where the system lists none.
+    assert!(!desk.shows("SPEAKER") && !desk.shows(words::TRY_SPEAKER));
+    let microphones = vec![String::from("Headset"), String::from("Array")];
+    let speakers = vec![String::from("Loud ones")];
+    desk.harness
+        .state_mut()
+        .set_sound_devices(microphones, speakers);
+    desk.show(|_| {});
+    assert!(desk.shows("SPEAKER") && desk.shows(words::TRY_SPEAKER));
+    assert_eq!(desk.harness.state().picked_devices().microphone, None);
+    // On the start screen: the microphone's chooser first, then the speaker's.
+    for (at, name) in [(0, "Array"), (1, "Loud ones")] {
+        let chooser = desk.harness.get_all_by_role(Role::ComboBox).nth(at);
+        chooser.unwrap().click();
+        desk.harness.step();
+        desk.harness.step();
+        desk.click(name);
+    }
+    let picked = desk.harness.state().picked_devices();
+    assert_eq!(picked.microphone.as_deref(), Some("Array"));
+    assert_eq!(picked.speaker.as_deref(), Some("Loud ones"));
+    // Nothing is asked of a meeting there is none of.
+    assert!(desk.order().is_none());
+
+    // In a meeting, folded under each in the details' System tab: the sound is
+    // asked to start again on what was chosen. The system's own is one choice.
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.microphone = String::from("Array");
+    });
+    desk.click("Details");
+    desk.click("System");
+    desk.click("Microphone · Array");
+    desk.harness.get_by_role(Role::ComboBox).click();
+    desk.harness.step();
+    desk.harness.step();
+    desk.click(words::SYSTEMS_OWN);
+    desk.harness.step();
+    assert_eq!(desk.harness.state().picked_devices().microphone, None);
+    assert!(matches!(desk.order(), Some(Order::Devices)));
+}
+
+#[test]
 fn the_camera_is_turned_off_and_on_again_by_its_button() {
     let mut desk = Desk::named("Ana");
     let slot = Arc::new(Slot::default());

@@ -15,7 +15,7 @@ use palaver_media::Channels;
 use palaver_net::memory::MemoryNetwork;
 use palaver_proto::{SECRET_BYTES, Secret};
 use palaver_sdk::{Call, Options, Participant};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -31,6 +31,8 @@ struct Quiet {
 struct Switches {
     muted: Arc<AtomicBool>,
     broken: Arc<AtomicBool>,
+    /// How many times the sound has been started.
+    starts: Arc<AtomicU32>,
 }
 
 impl Sound for Quiet {
@@ -88,6 +90,7 @@ impl World for Memory {
                 call: Some(call),
             }));
         }
+        self.switches.starts.fetch_add(1, Ordering::Relaxed);
         Ok(Quiet {
             call,
             switches: self.switches.clone(),
@@ -264,6 +267,30 @@ async fn a_meeting_entered_muted_is_muted_from_the_first() {
     seat.until(5, "in", |view| view.stage == Stage::In).await;
     assert!(seat.view().muted);
     assert!(seat.switches.muted.load(Ordering::Relaxed));
+    seat.orders.send(Order::Leave).unwrap();
+    seat.until(5, "out", |view| view.stage == Stage::Out).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_devices_have_the_sound_started_again_and_the_meeting_goes_on() {
+    let network = MemoryNetwork::new();
+    let seat = Seat::at(&network);
+    seat.start_muted("Ana", None, true);
+    seat.until(5, "in", |view| view.stage == Stage::In).await;
+    assert_eq!(seat.switches.starts.load(Ordering::Relaxed), 1);
+    // The sound that is started again is muted as the one before it was.
+    seat.switches.muted.store(false, Ordering::Relaxed);
+    seat.orders.send(Order::Devices).unwrap();
+    let started = |seat: &Seat| seat.switches.starts.load(Ordering::Relaxed) == 2;
+    for _ in 0..50 {
+        if started(&seat) && seat.switches.muted.load(Ordering::Relaxed) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(started(&seat) && seat.switches.muted.load(Ordering::Relaxed));
+    let view = seat.view();
+    assert!(view.stage == Stage::In && view.muted && view.error.is_none());
     seat.orders.send(Order::Leave).unwrap();
     seat.until(5, "out", |view| view.stage == Stage::Out).await;
 }

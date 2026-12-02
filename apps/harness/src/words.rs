@@ -530,6 +530,14 @@ pub fn camera_check_said(
     }
 }
 
+/// What a chooser of microphones or speakers calls whichever the system has as its
+/// default.
+pub const SYSTEMS_OWN: &str = "The system's own";
+
+/// The button that tries the speaker, and what it does.
+pub const TRY_SPEAKER: &str = "Play a test sound";
+pub const TRY_SPEAKER_SAID: &str = "Heard only here, not by the meeting.";
+
 /// What a chooser of cameras calls the moving pattern that can stand in for one.
 pub const PATTERN: &str = "A moving pattern";
 
