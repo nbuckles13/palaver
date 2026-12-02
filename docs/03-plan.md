@@ -532,7 +532,8 @@ Agreed 2026-12-01, to build in this order, each by itself:
    pictures let go for the moment until the plan has sizes for them. The list is
    read when the program starts and when a camera opens; one plugged in while the
    program runs is not yet seen until then. A moving pattern is among the
-   choices. The speaker is named on the start screen with its chooser, next.
+   choices, and is there to choose where the camera would not open (a second
+   copy of the program on one machine, say). The speaker is named on the start screen with its chooser, next.
 2. Choosers for the microphone and the speaker, with "the system's own" as a choice
    that follows the system, and a sound to try the speaker by. The sound crate opens
    only the system's own today.

@@ -682,7 +682,11 @@ pub fn camera_chooser(
     let mut now = picked.unwrap_or_default().to_owned();
     egui::ComboBox::from_id_salt(salt)
         .width(width)
-        .selected_text(RichText::new(words::shortened(&now, 28)).color(ember::TEXT))
+        .selected_text(if now.is_empty() {
+            String::from("Choose…")
+        } else {
+            words::shortened(&now, 28)
+        })
         .show_ui(ui, |ui| {
             for name in cameras.iter().map(String::as_str).chain([words::PATTERN]) {
                 ui.selectable_value(&mut now, name.to_owned(), name);
@@ -721,7 +725,9 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     }
     device(ui, "Camera", &camera, |ui| {
         ui.label(number(camera.as_str()));
-        if !own.cameras.is_empty() {
+        // Wherever a camera was looked for or a pattern stands in, there is a choice:
+        // the pattern, if nothing else.
+        if !own.cameras.is_empty() || own.picked.is_some() || own.camera.is_some() {
             let picked = own.picked.as_deref();
             chosen.camera = camera_chooser(ui, "details-camera", 240.0, &own.cameras, picked);
         }
