@@ -40,6 +40,14 @@ pub struct Devices {
     pub speaker: Option<String>,
 }
 
+/// The microphones or the speakers there are to choose among, by name, and which of
+/// them the system has as its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub names: Vec<String>,
+    pub usual: Option<String>,
+}
+
 impl Default for Tuning {
     /// No floor and no margin in the jitter buffer, which starts at its two frames and
     /// comes down as far as the network allows; 20 ms waiting for the speaker.

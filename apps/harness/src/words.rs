@@ -531,8 +531,15 @@ pub fn camera_check_said(
 }
 
 /// What a chooser of microphones or speakers calls whichever the system has as its
-/// default.
-pub const SYSTEMS_OWN: &str = "The system's own";
+/// default, where it cannot be told which of those listed that is.
+pub const SYSTEMS_OWN: &str = "The system's default";
+
+/// What a chooser calls the device `name` that the system has as its default, with
+/// at most `most` letters of the name.
+#[must_use]
+pub fn default_named(name: &str, most: usize) -> String {
+    format!("{} (default)", shortened(name, most))
+}
 
 /// The button that tries the speaker, and what it does.
 pub const TRY_SPEAKER: &str = "Play a test sound";

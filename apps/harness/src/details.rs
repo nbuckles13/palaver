@@ -7,7 +7,7 @@
 
 use crate::history::{KEPT, LinkLine, PictureLine, SentLine, VoiceLine};
 use crate::lab::{Bench, Lab};
-use crate::live::Devices;
+use crate::live::{Devices, Listed};
 use crate::session::{Map, View};
 use crate::ui::ember;
 use crate::words;
@@ -112,8 +112,8 @@ pub struct Own {
     pub cameras: Vec<String>,
     pub picked: Option<String>,
     /// The microphones and the speakers there are to choose among, and those chosen.
-    pub microphones: Vec<String>,
-    pub speakers: Vec<String>,
+    pub microphones: Listed,
+    pub speakers: Listed,
     pub devices: Devices,
 }
 
@@ -680,23 +680,19 @@ fn legend(ui: &mut Ui) {
     });
 }
 
-/// A chooser among `choices`, `width` wide, showing `picked`. Returns another that
-/// was just chosen.
+/// A chooser among `choices`, `width` wide, with `shown` on it while `picked` is
+/// the one chosen. Returns another that was just chosen.
 fn chooser<'a>(
     ui: &mut Ui,
-    salt: &str,
-    width: f32,
+    (salt, width): (&str, f32),
     choices: impl Iterator<Item = &'a str>,
     picked: Option<&str>,
+    shown: String,
 ) -> Option<String> {
     let mut now = picked.unwrap_or_default().to_owned();
     egui::ComboBox::from_id_salt(salt)
         .width(width)
-        .selected_text(if now.is_empty() {
-            String::from("Choose…")
-        } else {
-            words::shortened(&now, 28)
-        })
+        .selected_text(shown)
         .show_ui(ui, |ui| {
             for name in choices {
                 ui.selectable_value(&mut now, name.to_owned(), name);
@@ -715,23 +711,52 @@ pub fn camera_chooser(
     picked: Option<&str>,
 ) -> Option<String> {
     let choices = cameras.iter().map(String::as_str).chain([words::PATTERN]);
-    chooser(ui, salt, width, choices, picked)
+    let shown = picked.map_or_else(
+        || String::from("Choose…"),
+        |picked| words::shortened(picked, 28),
+    );
+    chooser(ui, (salt, width), choices, picked, shown)
 }
 
-/// A chooser among the microphones or the speakers in `named` and the system's own,
-/// `width` wide, showing `picked` (`None` is the system's own). Returns another
-/// that was just chosen, in the same terms.
+/// A chooser among the microphones or the speakers `listed`, `width` wide.
+///
+/// It shows `picked`: `None` is the system's default, which is marked among them,
+/// and is followed when chosen. Returns another that was just chosen, in the same
+/// terms.
 pub fn sound_chooser(
     ui: &mut Ui,
     salt: &str,
     width: f32,
-    named: &[String],
+    listed: &Listed,
     picked: Option<&str>,
 ) -> Option<Option<String>> {
-    let choices = std::iter::once(words::SYSTEMS_OWN).chain(named.iter().map(String::as_str));
-    let showing = picked.unwrap_or(words::SYSTEMS_OWN);
-    let chosen = chooser(ui, salt, width, choices, Some(showing))?;
-    Some((chosen != words::SYSTEMS_OWN).then_some(chosen))
+    // The default is one of those listed, marked; or a line of its own, where the
+    // system does not say which it is.
+    let usual = listed
+        .usual
+        .as_ref()
+        .filter(|usual| listed.names.contains(usual));
+    let marked = usual.map_or_else(
+        || String::from(words::SYSTEMS_OWN),
+        |usual| words::default_named(usual, 60),
+    );
+    let apart = usual.is_none().then_some(marked.as_str());
+    let choices = apart.into_iter().chain(listed.names.iter().map(|name| {
+        if Some(name) == usual {
+            marked.as_str()
+        } else {
+            name.as_str()
+        }
+    }));
+    let picked = picked.filter(|picked| Some(*picked) != usual.map(String::as_str));
+    let shown = match (picked, usual) {
+        (Some(picked), _) => words::shortened(picked, 28),
+        (None, Some(usual)) => words::default_named(usual, 18),
+        (None, None) => marked.clone(),
+    };
+    let showing = picked.unwrap_or(marked.as_str());
+    let chosen = chooser(ui, (salt, width), choices, Some(showing), shown)?;
+    Some((chosen != marked).then_some(chosen))
 }
 
 /// One kind of device, folded shut under what is in use: unfolded, `inside`.
@@ -756,7 +781,7 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     });
     device(ui, "Microphone", &view.microphone, |ui| {
         ui.label(number(view.microphone.as_str()));
-        if !own.microphones.is_empty() {
+        if !own.microphones.names.is_empty() {
             let picked = own.devices.microphone.as_deref();
             chosen.microphone =
                 sound_chooser(ui, "details-microphone", 240.0, &own.microphones, picked);
@@ -764,7 +789,7 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     });
     device(ui, "Speaker", &view.speaker, |ui| {
         ui.label(number(view.speaker.as_str()));
-        if !own.speakers.is_empty() {
+        if !own.speakers.names.is_empty() {
             let picked = own.devices.speaker.as_deref();
             chosen.speaker = sound_chooser(ui, "details-speaker", 240.0, &own.speakers, picked);
             chosen.try_speaker = ui

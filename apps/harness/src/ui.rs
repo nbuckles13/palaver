@@ -7,7 +7,7 @@
 use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
 use crate::lab::Bench;
-use crate::live::Devices;
+use crate::live::{Devices, Listed};
 use crate::pages::{self, Pages};
 use crate::picture::{CameraFound, Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
@@ -355,8 +355,8 @@ pub struct Window {
     picked: Option<String>,
     /// The microphones and the speakers there are to choose among, by name. Which
     /// are chosen is kept on the bench, where the sound is started from.
-    microphones: Vec<String>,
-    speakers: Vec<String>,
+    microphones: Listed,
+    speakers: Listed,
     /// What the session was given for its pictures: told when another camera gives
     /// pictures of another size.
     screen: Option<Screen>,
@@ -467,8 +467,14 @@ impl Window {
         let listed = setup.shot.is_none();
         let mut window = Self::over(session, Some(MicCheck::start(None)), setup);
         if listed {
-            window.microphones = palaver_sound::microphones();
-            window.speakers = palaver_sound::speakers();
+            window.microphones = Listed {
+                names: palaver_sound::microphones(),
+                usual: palaver_sound::default_microphone(),
+            };
+            window.speakers = Listed {
+                names: palaver_sound::speakers(),
+                usual: palaver_sound::default_speaker(),
+            };
         }
         window.watch_wall(wall);
         window.camera_off = off;
@@ -559,7 +565,7 @@ impl Window {
 
     /// The microphones and the speakers there are to choose among. (Set by a test,
     /// which has none.)
-    pub fn set_sound_devices(&mut self, microphones: Vec<String>, speakers: Vec<String>) {
+    pub fn set_sound_devices(&mut self, microphones: Listed, speakers: Listed) {
         (self.microphones, self.speakers) = (microphones, speakers);
     }
 
@@ -750,8 +756,8 @@ impl Window {
             camera_trouble: None,
             cameras: Vec::new(),
             picked: None,
-            microphones: Vec::new(),
-            speakers: Vec::new(),
+            microphones: Listed::default(),
+            speakers: Listed::default(),
             screen: None,
             sent: None,
             // Closed until asked for; open in a picture, so that the picture shows them.
@@ -980,7 +986,7 @@ impl Window {
         ui.label(RichText::new("MICROPHONE").small().color(ember::DIM));
         let muted = self.entering == Mic::Muted;
         ui.horizontal(|ui| {
-            if !self.microphones.is_empty() {
+            if !self.microphones.names.is_empty() {
                 let picked = self.bench.devices().microphone;
                 let (salt, named) = ("start-microphone", &self.microphones);
                 let chosen =
@@ -1004,7 +1010,7 @@ impl Window {
     /// The start screen's speaker: which it is, and a sound to try it by. Nothing
     /// is drawn where there are none to choose among.
     fn speaker_check(&self, ui: &mut Ui) {
-        if self.speakers.is_empty() {
+        if self.speakers.names.is_empty() {
             return;
         }
         ui.separator();
