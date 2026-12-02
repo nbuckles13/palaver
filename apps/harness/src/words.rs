@@ -530,6 +530,9 @@ pub fn camera_check_said(
     }
 }
 
+/// What a chooser of cameras calls the moving pattern that can stand in for one.
+pub const PATTERN: &str = "A moving pattern";
+
 /// What the button says that turns this machine's camera off, or on again.
 #[must_use]
 pub const fn camera_button(off: bool) -> &'static str {

@@ -1110,7 +1110,10 @@ No libwebrtc. The pipeline is assembled from parts behind our own traits in `med
   Which camera is chosen by name, on the start screen and in the details, also
   while a meeting lasts: the sizes offered follow the new camera's, and the picture
   thread lets its pictures go until the plan has those sizes (five seconds of that
-  is taken for a fault).
+  is taken for a fault). A moving pattern is always among the choices, in place
+  of a camera: the first of what may later be a drawn stand-in for oneself.
+  The cameras are listed on the window's own thread, where COM was started in the
+  other way by the window: Media Foundation is used there as it is found.
   The other systems' cameras are to come behind the same crate.
 - Simulcast as separate encoder sessions, one track per rendition. Media container: MoQ's
   low-overhead container (LOC).

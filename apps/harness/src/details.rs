@@ -119,9 +119,18 @@ fn strong(text: impl Into<String>) -> RichText {
     RichText::new(text).small().monospace().color(ember::TEXT)
 }
 
+/// How large a heading's letters are, and a device's: as large as the numbers under
+/// them, which the smallest letters are not.
+const HEADING: f32 = 12.0;
+
 fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(text).small().strong().color(ember::TEXT));
+    ui.label(
+        RichText::new(text)
+            .size(HEADING)
+            .strong()
+            .color(ember::TEXT),
+    );
 }
 
 /// A table: its headings, then whatever `rows` puts in, a cell at a time.
@@ -661,19 +670,22 @@ fn legend(ui: &mut Ui) {
     });
 }
 
-/// A chooser among `cameras`, showing `picked`. Returns another that was just chosen.
+/// A chooser among `cameras` and a moving pattern in place of one, `width` wide,
+/// showing `picked`. Returns another that was just chosen.
 pub fn camera_chooser(
     ui: &mut Ui,
     salt: &str,
+    width: f32,
     cameras: &[String],
     picked: Option<&str>,
 ) -> Option<String> {
     let mut now = picked.unwrap_or_default().to_owned();
     egui::ComboBox::from_id_salt(salt)
-        .selected_text(RichText::new(words::shortened(&now, 36)).small())
+        .width(width)
+        .selected_text(RichText::new(words::shortened(&now, 28)).color(ember::TEXT))
         .show_ui(ui, |ui| {
-            for name in cameras {
-                ui.selectable_value(&mut now, name.clone(), name);
+            for name in cameras.iter().map(String::as_str).chain([words::PATTERN]) {
+                ui.selectable_value(&mut now, name.to_owned(), name);
             }
         });
     (Some(now.as_str()) != picked && !now.is_empty()).then_some(now)
@@ -684,7 +696,7 @@ fn device(ui: &mut Ui, kind: &str, using: &str, inside: impl FnOnce(&mut Ui)) {
     // A device's name is as long as its maker liked: it is cut to the room there is,
     // and said whole inside.
     let title = format!("{kind} · {}", words::shortened(using, 40));
-    egui::CollapsingHeader::new(RichText::new(title).small().color(ember::QUIET))
+    egui::CollapsingHeader::new(RichText::new(title).size(HEADING).color(ember::QUIET))
         .id_salt(kind)
         .show(ui, inside)
         .header_response
@@ -711,7 +723,7 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         ui.label(number(camera.as_str()));
         if !own.cameras.is_empty() {
             let picked = own.picked.as_deref();
-            chosen.camera = camera_chooser(ui, "details-camera", &own.cameras, picked);
+            chosen.camera = camera_chooser(ui, "details-camera", 240.0, &own.cameras, picked);
         }
     });
 

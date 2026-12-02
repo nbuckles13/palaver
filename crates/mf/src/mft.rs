@@ -10,7 +10,7 @@ use crate::{Config, Error, nv12_len, weave_nv12};
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::VARIANT_TRUE;
+use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, VARIANT_TRUE};
 use windows::Win32::Media::MediaFoundation::{
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
@@ -60,6 +60,7 @@ pub fn both(high: u32, low: u32) -> u64 {
 
 /// COM and Media Foundation, started for this thread and stopped when dropped.
 pub struct Started {
+    com: bool,
     media_foundation: bool,
 }
 
@@ -67,11 +68,19 @@ impl Started {
     pub fn new() -> Result<Self, Error> {
         // SAFETY: called with no reserved pointer, as documented; a thread that has
         // already been initialised answers with a success code.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
-            .ok()
-            .map_err(|error| failed("CoInitializeEx", &error))?;
+        let begun = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // A thread that something else started COM on in the other way (a window's
+        // own thread is one) has COM all the same: it is used as it is, and not
+        // stopped here, since it was not started here.
+        let com = begun != RPC_E_CHANGED_MODE;
+        if com {
+            begun
+                .ok()
+                .map_err(|error| failed("CoInitializeEx", &error))?;
+        }
         // From here the drop balances what was begun.
         let mut started = Self {
+            com,
             media_foundation: false,
         };
         // SAFETY: a plain call with constants; balanced by `MFShutdown` on drop.
@@ -88,8 +97,10 @@ impl Drop for Started {
             // SAFETY: balances the `MFStartup` that succeeded.
             let _ = unsafe { MFShutdown() };
         }
-        // SAFETY: balances the `CoInitializeEx` that succeeded.
-        unsafe { CoUninitialize() };
+        if self.com {
+            // SAFETY: balances the `CoInitializeEx` that succeeded.
+            unsafe { CoUninitialize() };
+        }
     }
 }
 

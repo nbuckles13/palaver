@@ -478,6 +478,27 @@ impl Drop for Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    /// A window's own thread has COM started in the other way before anything here
+    /// runs. The cameras are listed there all the same.
+    #[test]
+    fn cameras_are_listed_on_a_thread_that_started_com_another_way() {
+        let listed = std::thread::spawn(|| {
+            // SAFETY: called with no reserved pointer, on a thread of this test's own.
+            let begun = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            assert!(begun.is_ok(), "{begun:?}");
+            let listed = cameras();
+            // SAFETY: balances the `CoInitializeEx` that succeeded just above.
+            unsafe { CoUninitialize() };
+            listed
+        })
+        .join();
+        assert!(
+            matches!(listed, Ok(Ok(_) | Err(Error::Denied))),
+            "{listed:?}"
+        );
+    }
 
     /// Whatever cameras this machine has can be listed, and asking for one that is
     /// not there says so. No camera is opened: that would switch one on.
