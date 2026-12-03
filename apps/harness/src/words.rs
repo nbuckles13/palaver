@@ -53,6 +53,9 @@ impl System {
 /// Said under the details' meter of a muted microphone, which moves all the same.
 pub const MUTED_SAID: &str = "You are muted: nobody in the meeting hears this. The bar still shows what the microphone picks up.";
 
+/// Said there of a microphone that is not muted.
+pub const UNMUTED_SAID: &str = "You are not muted: everyone in the meeting hears this.";
+
 /// What to say of the microphone while it is being tried, under its meter. How a
 /// microphone is judged is the same everywhere; where to look to put it right is not.
 #[must_use]
