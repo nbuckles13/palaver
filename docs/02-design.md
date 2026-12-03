@@ -412,7 +412,11 @@ otherwise closed once the planned peerings are up.
     peer has asked and been offered). When both ends of every link of the tree say so,
     the conductor issues the plan with nothing retiring. There is no time limit: a new
     link that never comes up is reported unreachable, the rule wires around it, and the
-    old link is still there to be taken back. Video still follows the tree alone, and is
+    old link is still there to be taken back. A link that is up and still does not carry
+    audio is another matter, and not only for a link being replaced: whoever is behind it
+    would be in the meeting and unheard. The conductor gives a link of the tree five
+    seconds from being up at both ends; one that carries nothing by then is left out of
+    the tree for thirty, as if it could not be made, and the tree is wired round it. Video still follows the tree alone, and is
     cut over at once; its own make-before-break is next.
   - *Hysteresis*: a move must be worth a clear margin and a node or track is not moved again
     for a hold time, so plans do not flap on a round-trip time that wanders.
