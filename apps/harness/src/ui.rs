@@ -328,6 +328,8 @@ struct Keeping {
     path: Option<std::path::PathBuf>,
     kept: Kept,
     camera: bool,
+    /// Whether the name is being typed: it is kept when the field is left.
+    typing: bool,
 }
 
 /// The window's own state: what has been typed, and what is being listened to.
@@ -594,7 +596,11 @@ impl Window {
             self.entering == Mic::Muted
         };
         let mut keep = Kept {
-            name: self.name.trim().to_owned(),
+            name: if self.keeping.typing {
+                self.keeping.kept.name.clone()
+            } else {
+                self.name.trim().to_owned()
+            },
             microphone: devices
                 .microphone
                 .or_else(|| absent(&self.keeping.kept.microphone, &self.microphones.names)),
@@ -873,6 +879,7 @@ impl Window {
                 path: setup.settings,
                 kept,
                 camera: false,
+                typing: false,
             },
             opening: None,
             camera_trouble: None,
@@ -1003,8 +1010,11 @@ impl Window {
     fn entering(&mut self, ui: &mut Ui, view: &View) {
         // The field is named by its label, for those who are read the screen.
         let label = ui.label(RichText::new("YOUR NAME").small().color(ember::DIM));
-        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(320.0))
+        let field = ui
+            .add(egui::TextEdit::singleline(&mut self.name).desired_width(320.0))
             .labelled_by(label.id);
+        // A name is kept once it has been typed, not at each letter of it.
+        self.keeping.typing = field.has_focus();
 
         ui.add_space(8.0);
         ui.checkbox(
@@ -1929,6 +1939,8 @@ impl Window {
         let view = self.session.view();
         self.leave_ticket(&view);
         self.remember(&view);
+        // Until the field says otherwise, where it is drawn at all.
+        self.keeping.typing = false;
         let frame = egui::Frame::new()
             .fill(ember::GROUND)
             .inner_margin(egui::Margin::symmetric(28, 20));

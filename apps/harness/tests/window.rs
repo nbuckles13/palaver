@@ -1010,8 +1010,22 @@ fn the_name_the_devices_and_how_one_comes_in_are_kept_for_the_next_run() {
         }
     );
     // A name asked for comes before the one kept.
-    let desk = Desk::with(setup(Some("Bo")));
+    let mut desk = Desk::with(setup(Some("Bo")));
     assert!(!desk.shows("You will join muted."));
     assert_eq!(kept().name, "Bo");
+    // A name being typed is kept when the field is left, not at each letter.
+    let field = desk
+        .harness
+        .get_all_by_role(Role::TextInput)
+        .next()
+        .unwrap();
+    field.focus();
+    field.type_text("ris");
+    desk.harness.step();
+    desk.harness.step();
+    assert_eq!(kept().name, "Bo");
+    desk.click("Mute");
+    desk.harness.step();
+    assert_eq!(kept().name, "Boris");
     let _ = std::fs::remove_file(&path);
 }
