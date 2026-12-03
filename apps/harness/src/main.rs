@@ -5,7 +5,7 @@
 //! palaver-harness window [--name <name>] [--ticket-file <path>]
 //!                        [--floor <frames>] [--margin <frames>] [--lead <ms>]
 //!                        [--noise <strength>] [--pattern] [--coded <kbit/s>]
-//!                        [--no-camera]
+//!                        [--no-camera] [--settings <path>] [--no-settings]
 //!                                           the window, with the name filled in, and a
 //!                                           file that carries the ticket: written when
 //!                                           a meeting is started, read into the join
@@ -15,6 +15,14 @@
 //!                                           --coded shows it also as it would be sent,
 //!                                           encoded at that rate and decoded again;
 //!                                           --no-camera leaves the camera alone
+//!                                           The name, the devices chosen and whether
+//!                                           one comes in muted or with the camera off
+//!                                           are kept from one run to the next, in the
+//!                                           place the system keeps such things for a
+//!                                           user; --settings keeps them in that file
+//!                                           in its place (a second copy of the program
+//!                                           on one machine can then keep its own), and
+//!                                           --no-settings keeps and reads nothing
 //! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout [across,down]]]]]]
 //!                                           a picture of the window, taken by itself:
 //!                                           of the first screen, or with a name, of a
@@ -65,6 +73,7 @@
 
 use palaver_harness::details::Tab;
 use palaver_harness::live::{Devices, Live, Tuning};
+use palaver_harness::settings;
 use palaver_harness::ui::{Layout, Setup, Shot};
 use palaver_media::Channels;
 use palaver_media::process::NoiseStrength;
@@ -73,6 +82,7 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::{Secret, Ticket};
 use palaver_sdk::{Options, Participant, entry_points};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -429,6 +439,7 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
         }
         return Ok(setup);
     }
+    let (mut settings, mut remember) = (None::<String>, true);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().ok_or_else(|| format!("{arg} needs {what}"));
         match arg.as_str() {
@@ -439,6 +450,8 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             "--ticket-file" => setup.ticket_file = Some(value("a path")?),
             "--pattern" => setup.pattern = true,
             "--no-camera" => setup.no_camera = true,
+            "--settings" => settings = Some(value("a path")?),
+            "--no-settings" => remember = false,
             "--coded" => {
                 let text = value("a rate in kbit/s")?;
                 let kbits: u32 = text.parse().map_err(|_| format!("not a number: {text}"))?;
@@ -447,6 +460,10 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             }
             other => return Err(format!("unknown option: {other}")),
         }
+    }
+    // The name, the devices and how one comes in are kept from one run to the next.
+    if remember {
+        setup.settings = settings.map(PathBuf::from).or_else(settings::place_here);
     }
     Ok(setup)
 }

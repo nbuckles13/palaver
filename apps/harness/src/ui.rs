@@ -11,6 +11,7 @@ use crate::live::{Devices, Listed};
 use crate::pages::{self, Pages};
 use crate::picture::{CameraFound, Coding, Feed, Slot};
 use crate::session::{Order, Person, Session, Stage, View};
+use crate::settings::Kept;
 use crate::show::{Screen, Wall};
 use crate::words;
 use eframe::egui::{
@@ -77,6 +78,9 @@ pub struct Setup {
     pub coded: Option<u32>,
     /// Leave the camera alone: this machine sends no picture, unless it is the pattern.
     pub no_camera: bool,
+    /// The file that keeps the name, the devices and how one comes in, from one
+    /// run to the next; `None` keeps nothing.
+    pub settings: Option<std::path::PathBuf>,
 }
 
 /// How long the window is left to settle before its picture is taken.
@@ -318,6 +322,14 @@ enum SelfView {
     Shown,
 }
 
+/// What is kept from one run to the next: the file, what it holds, and whether the
+/// camera is among what is kept (not where the command line chose it).
+struct Keeping {
+    path: Option<std::path::PathBuf>,
+    kept: Kept,
+    camera: bool,
+}
+
 /// The window's own state: what has been typed, and what is being listened to.
 pub struct Window {
     session: Session,
@@ -330,6 +342,8 @@ pub struct Window {
     /// Whether the strength of the noise suppression is left to the ear, so that a
     /// noisy microphone will be given more.
     noise_by_ear: bool,
+    /// What is kept from one run to the next, and where.
+    keeping: Keeping,
     /// The meter falls slowly from its last peak, so that it can be read.
     meter: f32,
     /// The details' own meter of the microphone, which moves muted or not: a
@@ -444,9 +458,20 @@ impl Window {
         // A real camera is looked for unless a pattern stands in, or it is not
         // wanted; and never for a picture of the window, which is taken by itself.
         let real = !pattern && !setup.no_camera && setup.shot.is_none();
+        let kept = setup.settings.as_deref().map(Kept::read);
+        let kept = kept.unwrap_or_default();
+        let cameras = if real {
+            palaver_camera::names().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // A camera kept from the last run is opened if it is still there; and none
+        // is opened first that is not wanted: its light would come on for nothing.
+        let wanted = kept.camera.clone().filter(|name| cameras.contains(name));
+        let as_kept = real && (kept.camera_off || kept.pattern || wanted.is_some());
         let slot = Arc::new(Slot::default());
         let bench = Arc::new(Bench::tuned(setup.tuning));
-        let (filming, found) = if real {
+        let (filming, found) = if real && !as_kept {
             let (feed, found) = Feed::camera(Arc::clone(&slot), Arc::clone(&bench));
             (Some(feed), Some(found))
         } else {
@@ -467,26 +492,32 @@ impl Window {
         screen.wall.on_new(move || redraw.request_repaint());
         let (wall, off) = (Arc::clone(&screen.wall), Arc::clone(&screen.off));
         let session = Session::start(Arc::clone(&bench), Some(screen.clone()));
-        let listed = setup.shot.is_none();
-        let mut window = Self::over(session, Some(MicCheck::start(None)), setup);
-        if listed {
-            window.microphones = Listed {
-                names: palaver_sound::microphones(),
-                usual: palaver_sound::default_microphone(),
-            };
-            window.speakers = Listed {
-                names: palaver_sound::speakers(),
-                usual: palaver_sound::default_speaker(),
-            };
-        }
+        let (microphones, speakers) = if setup.shot.is_none() {
+            Self::sound_listed()
+        } else {
+            (Listed::default(), Listed::default())
+        };
+        // The microphone and the speaker kept from the last run, if still there.
+        let still = |name: &Option<String>, listed: &Listed| {
+            name.clone().filter(|name| listed.names.contains(name))
+        };
+        let devices = Devices {
+            microphone: still(&kept.microphone, &microphones),
+            speaker: still(&kept.speaker, &speakers),
+        };
+        bench.set_devices(devices.clone());
+        let check = Some(MicCheck::start(devices.microphone));
+        let mut window = Self::over(session, check, setup);
+        (window.microphones, window.speakers) = (microphones, speakers);
         window.watch_wall(wall);
         window.camera_off = off;
         window.screen = Some(screen);
         if real {
-            window.cameras = palaver_camera::names().unwrap_or_default();
+            window.cameras = cameras;
             let opened = found.as_ref().and_then(|found| found.as_ref().ok());
-            window.picked = opened.map(|opened| opened.name.clone());
+            window.picked = opened.map(|opened| opened.name.clone()).or(wanted);
         }
+        window.keeping.camera = real;
         window.bench = bench;
         window.camera = found;
         if !pattern {
@@ -501,6 +532,7 @@ impl Window {
                         window.turn_camera(true);
                         window.camera_trouble = Some(why);
                     }
+                    _ if as_kept => window.begin_as_kept(&kept),
                     _ => window.feed = filming,
                 }
             }
@@ -520,6 +552,84 @@ impl Window {
             window.turn_camera(false);
         }
         window
+    }
+
+    /// The system's microphones and its speakers, and which of each is its default.
+    fn sound_listed() -> (Listed, Listed) {
+        let microphones = Listed {
+            names: palaver_sound::microphones(),
+            usual: palaver_sound::default_microphone(),
+        };
+        let speakers = Listed {
+            names: palaver_sound::speakers(),
+            usual: palaver_sound::default_speaker(),
+        };
+        (microphones, speakers)
+    }
+
+    /// Begin with the camera as the last run left it: off, or a pattern in its
+    /// place, or the one that was chosen, which is opened without being waited for.
+    fn begin_as_kept(&mut self, kept: &Kept) {
+        if kept.camera_off {
+            self.turn_camera(true);
+        }
+        if kept.pattern {
+            self.choose_camera(String::from(words::PATTERN));
+        } else if !kept.camera_off {
+            self.turn_camera(false);
+        }
+    }
+
+    /// What is to be kept for the next run, as things stand. A device kept before
+    /// that is not there now (unplugged, say) stays kept: it is used again when it
+    /// is back. What the command line said of the camera is not kept.
+    fn to_keep(&self, view: &View) -> Kept {
+        let absent = |kept: &Option<String>, listed: &[String]| {
+            kept.clone().filter(|name| !listed.contains(name))
+        };
+        let devices = self.bench.devices();
+        let muted = if view.stage == Stage::In {
+            view.muted
+        } else {
+            self.entering == Mic::Muted
+        };
+        let mut keep = Kept {
+            name: self.name.trim().to_owned(),
+            microphone: devices
+                .microphone
+                .or_else(|| absent(&self.keeping.kept.microphone, &self.microphones.names)),
+            speaker: devices
+                .speaker
+                .or_else(|| absent(&self.keeping.kept.speaker, &self.speakers.names)),
+            muted,
+            ..self.keeping.kept.clone()
+        };
+        if self.keeping.camera {
+            keep.camera = self
+                .picked
+                .clone()
+                .or_else(|| absent(&self.keeping.kept.camera, &self.cameras));
+            keep.pattern = self.patterned();
+            // A camera that would not open is off, and not because it was wanted so.
+            keep.camera_off = self.camera_is_off() && self.camera_trouble.is_none();
+        }
+        keep
+    }
+
+    /// Keep for the next run whatever has changed since it was last kept.
+    fn remember(&mut self, view: &View) {
+        let Some(path) = &self.keeping.path else {
+            return;
+        };
+        let keep = self.to_keep(view);
+        if keep == self.keeping.kept {
+            return;
+        }
+        if let Err(error) = keep.write(path) {
+            eprintln!("{}: {error}", path.display());
+        }
+        // Tried once for each change, whether or not it could be written.
+        self.keeping.kept = keep;
     }
 
     /// Whether the camera is turned off.
@@ -715,10 +825,13 @@ impl Window {
     /// A window over a session that already exists, listening to the microphone or not.
     #[must_use]
     pub fn over(session: Session, check: Option<MicCheck>, setup: Setup) -> Self {
+        let kept = setup.settings.as_deref().map(Kept::read);
+        let kept = kept.unwrap_or_default();
         Self {
             session,
             check,
-            name: setup.name.unwrap_or_default(),
+            // The name asked for, or else the one kept from the last run.
+            name: setup.name.unwrap_or_else(|| kept.name.clone()),
             // A ticket left in the file is put in the field, to join by.
             ticket: setup
                 .ticket_file
@@ -755,7 +868,12 @@ impl Window {
             source: None,
             camera: None,
             camera_off: Arc::default(),
-            entering: Mic::Heard,
+            entering: if kept.muted { Mic::Muted } else { Mic::Heard },
+            keeping: Keeping {
+                path: setup.settings,
+                kept,
+                camera: false,
+            },
             opening: None,
             camera_trouble: None,
             cameras: Vec::new(),
@@ -1810,6 +1928,7 @@ impl Window {
     pub fn draw(&mut self, ui: &mut Ui) {
         let view = self.session.view();
         self.leave_ticket(&view);
+        self.remember(&view);
         let frame = egui::Frame::new()
             .fill(ember::GROUND)
             .inner_margin(egui::Margin::symmetric(28, 20));

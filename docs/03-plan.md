@@ -550,7 +550,15 @@ Agreed 2026-12-01, to build in this order, each by itself:
    without a picture are kept from one run to the next. In the place each system
    keeps such things for a user on one machine: `%LOCALAPPDATA%\Palaver` on Windows,
    `~/Library/Application Support/Palaver` on macOS, `$XDG_CONFIG_HOME/palaver` (or
-   `~/.config/palaver`) on Linux.
+   `~/.config/palaver`) on Linux. Done (2026-12-02): `settings.txt` there, a few
+   `key = value` lines, written whenever one of them changes. A device kept that
+   is not there at the next run (unplugged, say) is passed over and stays kept,
+   to be used again when it is back. A camera kept is opened without the system's
+   first being opened before it, and none is opened where one came in with it off.
+   What the command line says comes first and, of the camera, is not kept
+   (`--pattern`, `--no-camera`); `--settings <path>` keeps another file, so that
+   two copies of the program on one machine need not share one, and
+   `--no-settings` keeps nothing.
 In a meeting the choosers stand in the details' System tab, each kind folded shut
 under a heading that says what is in use.
 
