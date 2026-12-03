@@ -543,8 +543,8 @@ Agreed 2026-12-01, to build in this order, each by itself:
    choosing it follows the system, whichever it has when the sound starts. It is
    not yet followed when the system's choice changes while sound is running. The lists are read
    when the program starts. In the details the microphone has its meter and what is
-   said of it, as on the start screen; the meter moves while muted, which is said
-   there, so that a microphone can be tried without the meeting hearing it. A
+   said of it, as on the start screen; the meter moves while muted, and whether
+   the meeting hears it is said there either way, so that a microphone can be tried without the meeting hearing it. A
    camera chosen in the details has one's own picture shown, unasked.
 3. A settings file, so that the name, the devices and whether one comes in muted or
    without a picture are kept from one run to the next. In the place each system

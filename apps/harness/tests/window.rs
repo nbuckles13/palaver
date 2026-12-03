@@ -387,14 +387,14 @@ fn a_microphone_and_a_speaker_are_chosen_on_the_start_screen_or_in_the_details()
     desk.click("System");
     desk.click("Microphone · Array");
     // Under the chooser, what the start screen said of the microphone; and that
-    // nobody hears it, where it is muted.
+    // whether the meeting hears it, or it is muted.
     assert!(desk.shows(words::microphone_hint(
         Finding::TooSoon,
         words::System::HERE
     )));
-    assert!(!desk.shows(words::MUTED_SAID));
+    assert!(desk.shows(words::UNMUTED_SAID) && !desk.shows(words::MUTED_SAID));
     desk.show(|view| view.muted = true);
-    assert!(desk.shows(words::MUTED_SAID));
+    assert!(desk.shows(words::MUTED_SAID) && !desk.shows(words::UNMUTED_SAID));
     desk.harness.get_by_role(Role::ComboBox).click();
     desk.harness.step();
     desk.harness.step();

@@ -780,9 +780,12 @@ fn device(ui: &mut Ui, kind: &str, using: &str, inside: impl FnOnce(&mut Ui)) {
 /// and that nobody is sent it, where it is muted.
 fn microphone_heard(ui: &mut Ui, view: &View, own: &Own) {
     crate::ui::meter(ui, own.heard, 240.0);
-    if view.muted {
-        ui.label(RichText::new(words::MUTED_SAID).small().color(ember::EMBER));
-    }
+    let (said, colour) = if view.muted {
+        (words::MUTED_SAID, ember::EMBER)
+    } else {
+        (words::UNMUTED_SAID, ember::QUIET)
+    };
+    ui.label(RichText::new(said).small().color(colour));
     let colour = match own.finding {
         Finding::Good => ember::GOOD,
         finding if words::is_trouble(finding) => ember::EMBER,
