@@ -551,7 +551,8 @@ Agreed 2026-12-01, to build in this order, each by itself:
    keeps such things for a user on one machine: `%LOCALAPPDATA%\Palaver` on Windows,
    `~/Library/Application Support/Palaver` on macOS, `$XDG_CONFIG_HOME/palaver` (or
    `~/.config/palaver`) on Linux. Done (2026-12-02): `settings.txt` there, a few
-   `key = value` lines, written whenever one of them changes. A device kept that
+   `key = value` lines, written whenever one of them changes (a name, when its
+   field is left). A device kept that
    is not there at the next run (unplugged, say) is passed over and stays kept,
    to be used again when it is back. A camera kept is opened without the system's
    first being opened before it, and none is opened where one came in with it off.
