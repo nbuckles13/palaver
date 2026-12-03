@@ -151,6 +151,9 @@ struct Link {
     announced: BTreeSet<u64>,
     /// Selection for this link, while it is part of the audio tree.
     selector: Option<TopN<u64>>,
+    /// Whether audio has been found to be carried both ways: see
+    /// [`Khef::audio_carried`].
+    carried: bool,
 }
 
 /// One node's khef.
@@ -233,6 +236,7 @@ impl<N: Ord + Clone> Khef<N> {
             their_tracks: BTreeMap::new(),
             announced: BTreeSet::new(),
             selector: None,
+            carried: false,
         };
         self.wire_audio(&peer, &mut link);
         self.links.insert(peer.clone(), link);
@@ -403,6 +407,34 @@ impl<N: Ord + Clone> Khef<N> {
             }
             self.pump(&peer, now);
         }
+    }
+
+    /// The neighbours audio is carried to and from, as far as this end can tell: the
+    /// link is of the tree, this khef has asked for the peer's audio and been offered
+    /// every track of the plan, and the peer has asked for audio and been offered them.
+    ///
+    /// Once that has been so it stays so while the link is of the tree and both have
+    /// asked: a track the plan gains later is offered at once over a link that is
+    /// carrying, and is no news of the link.
+    pub fn audio_carried(&mut self) -> BTreeSet<N> {
+        let tracks = &self.audio.tracks;
+        let mut carried = BTreeSet::new();
+        for (peer, link) in &mut self.links {
+            let asked = link.selector.is_some()
+                && link.audio_request.is_some()
+                && link.their_audio_request.is_some();
+            let offered = |link: &Link| {
+                tracks.keys().all(|alias| {
+                    link.announced.contains(alias)
+                        && matches!(link.their_tracks.get(alias), Some(Track::Audio { .. }))
+                })
+            };
+            link.carried = asked && (link.carried || offered(link));
+            if link.carried {
+                carried.insert(peer.clone());
+            }
+        }
+        carried
     }
 
     /// Bring one link into line with the audio plan: ask for the peer's audio and select

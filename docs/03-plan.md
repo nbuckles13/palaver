@@ -121,6 +121,13 @@ joining by link, media crossing more than one khef.
 - Reports with health and link metrics; scored, capacity-aware plans; hysteresis.
 - Hitless rebalancing of a working meeting, for latency and to move load off congested
   links: make-before-break for video routes and for the audio tree (design section 6).
+  Order agreed 2026-12-03: nothing moves a link until moving one loses nothing. First
+  the audio tree (done 2026-12-03: links retiring beside the tree until the new tree is
+  reported carrying; a simulator test replaces a link under two talkers and counts
+  every frame). Then video routes: the old way kept until the new has delivered the
+  start of a group. Then the wiring rule: the tree's middle chosen by the plan and not
+  by who conducts, and a newcomer moved once, alone, to its best place when its links
+  are up. Nobody settled is moved until rebalancing proper.
 - Graceful transit-khef leave/resignation, make-before-break; simulator invariant "zero lost
   objects" and a real-network audio-continuity test.
 - Contingency next-hops and crash recovery with a measured bound; the second audio overlay tree

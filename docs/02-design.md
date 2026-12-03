@@ -403,6 +403,17 @@ otherwise closed once the planned peerings are up.
     routes that is a per-track switch; for the audio overlay the new tree runs alongside the
     old and the old is retired once every node reports the new one applied, which is the same
     machinery as the two standing trees.
+    Built for audio (2026-12-03), ahead of any rule that moves a link: a plan lists, beside
+    the tree, the links *retiring* from it: those of the tree before that the new tree has
+    no more use for and that are still up. A khef forwards audio along the tree and the
+    retiring links alike, and passes each packet on once, so the loop they may close does
+    no harm. Each node says in its report, link by link, whether audio is carried over it
+    both ways (it has asked for the peer's audio and been offered every track, and the
+    peer has asked and been offered). When both ends of every link of the tree say so,
+    the conductor issues the plan with nothing retiring. There is no time limit: a new
+    link that never comes up is reported unreachable, the rule wires around it, and the
+    old link is still there to be taken back. Video still follows the tree alone, and is
+    cut over at once; its own make-before-break is next.
   - *Hysteresis*: a move must be worth a clear margin and a node or track is not moved again
     for a hold time, so plans do not flap on a round-trip time that wanders.
   - *Bounded*: a plan moves a few edges at a time, so a mistake is small and the next

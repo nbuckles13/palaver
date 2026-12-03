@@ -21,7 +21,8 @@ use palaver_proto::{
     AssignedTrack, DecodeError, Edge, Link, MediaTrack, MeetingTag, Member, ParticipantId, Plan,
     PlanStamp, Redacted, Report, Signer, Timestamp, Verifier, WIDE_ALIAS_START,
 };
-use palaver_topology::{Input, ReportedLink, wire};
+pub use palaver_topology::Rule;
+use palaver_topology::{Input, ReportedLink, Wiring, retiring, wire};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -148,6 +149,8 @@ pub struct Node<S, V> {
     lost: BTreeMap<ParticipantId, Timestamp>,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
+    /// How this node wires a meeting when it conducts.
+    rule: Rule,
 }
 
 /// The conductor's own state.
@@ -176,6 +179,15 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             connected: BTreeSet::new(),
             lost: BTreeMap::new(),
             conducting: None,
+            rule: wire,
+        }
+    }
+
+    /// Wire meetings by `rule` when this node conducts, in place of the usual one.
+    pub fn set_rule(&mut self, rule: Rule) {
+        self.rule = rule;
+        if let Some(conducting) = &mut self.conducting {
+            conducting.stale = true;
         }
     }
 
@@ -495,7 +507,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         )];
         let mut links: Vec<ReportedLink> = Vec::new();
         let mut unreachable: Vec<Edge> = Vec::new();
+        // The links each node says carry audio, as (who says so, to whom).
+        let mut carrying: BTreeSet<(ParticipantId, ParticipantId)> = BTreeSet::new();
         let mut see = |from: &ParticipantId, theirs: &[Link], cannot: &[ParticipantId]| {
+            let audio = theirs.iter().filter(|link| link.audio);
+            carrying.extend(audio.map(|link| (from.clone(), link.peer.clone())));
             links.extend(theirs.iter().map(|link| ReportedLink {
                 from: from.clone(),
                 to: link.peer.clone(),
@@ -538,7 +554,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
             None => (Vec::new(), Vec::new()),
         };
-        let wiring = wire(&Input {
+        let wiring = (self.rule)(&Input {
             members: roster.iter().map(|(id, _, _)| id.clone()).collect(),
             root: Some(self.me.clone()),
             links,
@@ -546,6 +562,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             previous_peerings,
             previous_audio_overlay,
         });
+        let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
         Plan {
             stamp: PlanStamp {
                 term,
@@ -553,14 +570,54 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             },
             conductor: self.me.clone(),
             roster: roster.into_iter().map(|(_, member, _)| member).collect(),
-            peerings: wiring.peerings,
+            peerings,
             audio_overlay: wiring.audio_overlay,
+            audio_retiring,
             audio_top_n: AUDIO_TOP_N,
             next_small_alias,
             next_wide_alias,
             // Phase 1 has no succession.
             successors: Vec::new(),
         }
+    }
+
+    /// The peerings of a plan wired as `wiring`, and the links that go on carrying
+    /// audio beside its tree. A link the tree has no more use for carries audio until
+    /// what takes its place does, so that a tree changed under a working meeting loses
+    /// nothing on the way; and it stays a peering for as long.
+    ///
+    /// `listed` and `carrying` are the links each node says it holds, and those it
+    /// says carry audio, as (who says so, to whom): a link counts when both ends say.
+    fn kept_beside(
+        &self,
+        wiring: &Wiring,
+        listed: &BTreeSet<(ParticipantId, ParticipantId)>,
+        carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
+    ) -> (Vec<Edge>, Vec<Edge>) {
+        let both = |set: &BTreeSet<(ParticipantId, ParticipantId)>, edge: &Edge| {
+            set.contains(&(edge.0.clone(), edge.1.clone()))
+                && set.contains(&(edge.1.clone(), edge.0.clone()))
+        };
+        // What carried audio under the plan held: its tree, and what was on its way out.
+        let held = self.plan.iter().flat_map(|held| {
+            let both = held.audio_overlay.iter().chain(&held.audio_retiring);
+            both.cloned()
+        });
+        let held: Vec<Edge> = held.collect();
+        let going = retiring(
+            &wiring.audio_overlay,
+            &held,
+            |edge| both(listed, edge),
+            |edge| both(carrying, edge),
+        );
+        let mut peerings = wiring.peerings.clone();
+        for edge in &going {
+            if !peerings.contains(edge) {
+                peerings.push(edge.clone());
+            }
+        }
+        peerings.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        (peerings, going)
     }
 
     /// Whether the roster of the plan held is exactly the nodes present at `now`.
@@ -759,6 +816,7 @@ mod tests {
             roster,
             peerings: vec![Edge(id_of(1), id_of(2))],
             audio_overlay: vec![Edge(id_of(1), id_of(2))],
+            audio_retiring: vec![],
             audio_top_n: 3,
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,
@@ -801,6 +859,7 @@ mod tests {
                 rtt: Duration::from_millis(3),
                 observed: None,
                 hidden: None,
+                audio: false,
             }],
             addresses: vec![Redacted::new("192.168.1.5:4433".parse().unwrap())],
             ..LocalView::default()
@@ -1011,6 +1070,7 @@ mod tests {
             rtt: Duration::from_millis(2),
             observed: None,
             hidden: None,
+            audio: false,
         }
     }
 
@@ -1569,6 +1629,7 @@ mod tests {
                 .collect(),
             peerings: edges.clone(),
             audio_overlay: edges,
+            audio_retiring: vec![],
             audio_top_n: 3,
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,

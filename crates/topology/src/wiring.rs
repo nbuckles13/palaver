@@ -280,6 +280,38 @@ fn edges(pairs: BTreeSet<Pair>) -> Vec<Edge> {
     pairs.into_iter().map(|(a, b)| Edge(a, b)).collect()
 }
 
+/// A rule that wires a meeting: [`wire`], or another in its place.
+pub type Rule = fn(&Input) -> Wiring;
+
+/// The links that go on carrying audio beside `tree` while it replaces the tree before.
+///
+/// They are those of `held` (the tree in force, and what was already on its way out)
+/// that `tree` has no more use for and that are still `usable`.
+///
+/// None once every link of `tree` is `carried`: what replaces them is in place, and
+/// they can be let go with nothing lost. Until then a voice crosses the old links as
+/// it did, and the new ones as they come up; a khef passes each packet on once.
+/// Sorted, each with the lower id first.
+#[must_use]
+pub fn retiring(
+    tree: &[Edge],
+    held: &[Edge],
+    usable: impl Fn(&Edge) -> bool,
+    carried: impl Fn(&Edge) -> bool,
+) -> Vec<Edge> {
+    if tree.iter().all(&carried) {
+        return Vec::new();
+    }
+    let tree: BTreeSet<Pair> = tree.iter().map(|edge| pair(&edge.0, &edge.1)).collect();
+    let going: BTreeSet<Pair> = held
+        .iter()
+        .filter(|edge| usable(edge))
+        .map(|edge| pair(&edge.0, &edge.1))
+        .filter(|edge| !tree.contains(edge))
+        .collect();
+    edges(going)
+}
+
 /// Compute the peerings and the audio tree.
 #[must_use]
 pub fn wire(input: &Input) -> Wiring {
@@ -725,5 +757,26 @@ mod tests {
         assert_sound(&w, &members);
         let hub = w.peerings.iter().filter(|e| e.0 == id(1)).count();
         assert!(hub <= BUSY_PEERINGS, "node 1 has {hub} peerings");
+    }
+
+    #[test]
+    fn a_link_the_tree_has_no_more_use_for_is_kept_until_the_new_tree_carries() {
+        // Node 4 is moved from under node 1 to under node 2.
+        let held = [edge(1, 2), edge(1, 3), edge(1, 4)];
+        let tree = [edge(1, 2), edge(1, 3), edge(2, 4)];
+        let new = edge(2, 4);
+        let (yes, no) = (|_: &Edge| true, |_: &Edge| false);
+        // Until the new link carries, the old one goes on beside the tree.
+        let not_yet = |e: &Edge| *e != new;
+        assert_eq!(retiring(&tree, &held, yes, not_yet), [edge(1, 4)]);
+        // Once it does, the old one is let go.
+        assert_eq!(retiring(&tree, &held, yes, yes), []);
+        // A link that has gone cannot be kept, whatever the tree still lacks.
+        assert_eq!(retiring(&tree, &held, no, not_yet), []);
+        // What was already on its way out stays so, written either way round.
+        let held = [edge(1, 2), edge(1, 3), edge(2, 4), Edge(id(4), id(1))];
+        assert_eq!(retiring(&tree, &held, yes, not_yet), [edge(1, 4)]);
+        // A tree that is as it was has nothing to let go.
+        assert_eq!(retiring(&tree, &tree, yes, no), []);
     }
 }
