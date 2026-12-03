@@ -4,6 +4,7 @@
 
 use palaver_proto::{Edge, PlanStamp, Timestamp};
 use palaver_sim::meeting::Meeting;
+use palaver_topology::{Input, Wiring, wire};
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -520,4 +521,67 @@ fn when_a_node_in_the_middle_crashes_audio_resumes_once_the_tree_is_rejoined() {
             .count();
         assert_eq!(late, 50, "node {listener}");
     }
+}
+
+/// The usual wiring, but with node 4 hung from node 1 in place of node 0.
+fn four_under_one(input: &Input) -> Wiring {
+    let mut wiring = wire(input);
+    let (from, to) = (edge(0, 4), edge(1, 4));
+    if wiring.audio_overlay.contains(&from) {
+        wiring.audio_overlay.retain(|edge| *edge != from);
+        wiring.audio_overlay.push(to.clone());
+    }
+    if wiring.audio_overlay.contains(&to) && !wiring.peerings.contains(&to) {
+        wiring.peerings.push(to);
+    }
+    wiring
+}
+
+#[test]
+fn a_link_of_the_tree_is_replaced_under_a_working_meeting_and_no_voice_loses_a_frame() {
+    // However the packets happen to fall: links differ in delay from one seed to the next.
+    for seed in [61, 7, 19, 83] {
+        replaced_with_nothing_lost(seed);
+    }
+}
+
+fn replaced_with_nothing_lost(seed: u64) {
+    let mut m = gathered(5, seed);
+    settle(&mut m, 3 * SECOND);
+    let before = m.plan_of(0).unwrap().clone();
+    assert!(before.audio_overlay.contains(&edge(0, 4)));
+    assert!(before.audio_retiring.is_empty());
+
+    // Two talk the whole while: the one who is moved, and one who is not. The tree is
+    // changed under them a little way in.
+    let mut going = false;
+    for frame in 0..150 {
+        if frame == 20 {
+            m.rule(four_under_one);
+        }
+        assert!(m.speak(4, frame, 100) && m.speak(2, frame, 90));
+        m.run_for(Duration::from_millis(20));
+        // On the way, the old link carries audio beside the new tree.
+        let plan = m.plan_of(0).unwrap();
+        going |= plan.audio_retiring == [edge(0, 4)] && plan.audio_overlay.contains(&edge(1, 4));
+    }
+    m.run_for(Duration::from_millis(200));
+    assert!(going, "the old link was never kept beside the new");
+
+    // The tree is the new one, and the old link is out of it.
+    settle(&mut m, SECOND);
+    let after = m.plan_of(0).unwrap();
+    assert!(after.audio_overlay.contains(&edge(1, 4)));
+    assert!(!after.audio_overlay.contains(&edge(0, 4)));
+    assert!(after.audio_retiring.is_empty());
+
+    // Everyone heard every frame of both, once.
+    for listener in 0..5 {
+        for speaker in [2, 4] {
+            if listener != speaker {
+                assert_eq!(heard(&m, listener, speaker), 150, "{listener} of {speaker}");
+            }
+        }
+    }
+    assert_eq!(m.stats().sessions_closed, 0);
 }

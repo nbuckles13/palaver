@@ -136,6 +136,9 @@ pub struct Node<S, V> {
     mic_alias: Option<u64>,
     /// What the khef was last told about audio, so it is told again only on a change.
     audio: AudioPlan<ParticipantId>,
+    /// The neighbours the khef last said audio is carried to and from: told in the
+    /// report, and so told again only on a change.
+    carried: BTreeSet<ParticipantId>,
     /// The same for video, and the tracks it was made from.
     video: VideoPlan<ParticipantId>,
     video_tracks: Vec<VideoTrack>,
@@ -179,6 +182,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             surplus_links: false,
             mic_alias: None,
             audio: AudioPlan::default(),
+            carried: BTreeSet::new(),
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
             watching: BTreeSet::new(),
@@ -246,6 +250,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     }
 
     // --- Starting ---
+
+    /// Wire meetings by `rule` when this node conducts, in place of the usual one.
+    pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
+        self.control.set_rule(rule);
+        self.service(now);
+    }
 
     /// Create a meeting: this node is its conductor.
     pub fn create_meeting(&mut self, now: Timestamp) {
@@ -487,6 +497,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     rtt: info.rtt,
                     observed: info.observed.map(Redacted::new),
                     hidden: info.hidden,
+                    audio: self.carried.contains(peer),
                 })
                 .collect(),
             unreachable: self.unreachable.iter().cloned().collect(),
@@ -504,6 +515,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             while let Some(output) = self.khef.poll_output() {
                 busy = true;
                 self.on_khef_output(output, now);
+            }
+            // That a link has begun to carry audio, or ceased to, is for the report:
+            // the conductor waits for it before letting go of a link it replaces.
+            let carried = self.khef.audio_carried();
+            if carried != self.carried {
+                self.carried = carried;
+                self.refresh_view();
+                busy = true;
             }
             while self.started
                 && let Some(output) = self.control.poll(now)
@@ -690,9 +709,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         me: &ParticipantId,
     ) -> (AudioPlan<ParticipantId>, Option<u64>) {
         let mut audio = AudioPlan {
+            // The tree's, and those on their way out of it, which carry audio until
+            // what replaces them does.
             links: plan
                 .audio_overlay
                 .iter()
+                .chain(&plan.audio_retiring)
                 .filter_map(|edge| {
                     if edge.0 == *me {
                         Some(edge.1.clone())

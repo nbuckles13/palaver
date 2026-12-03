@@ -3,5 +3,6 @@
 mod wiring;
 
 pub use wiring::{
-    BUSY_PEERINGS, Input, MAX_AUDIO_DEGREE, MIN_PEERINGS, ReportedLink, Wiring, wire,
+    BUSY_PEERINGS, Input, MAX_AUDIO_DEGREE, MIN_PEERINGS, ReportedLink, Rule, Wiring, retiring,
+    wire,
 };

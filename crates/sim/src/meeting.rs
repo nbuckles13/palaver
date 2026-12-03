@@ -28,6 +28,7 @@ use palaver_proto::sign::fake::{FakeIdentity, FakeVerifier};
 use palaver_proto::{
     MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Signer, Source, Timestamp, Verifier,
 };
+use palaver_topology::{Rule, wire};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -198,6 +199,8 @@ pub struct Meeting {
     /// How each node watches its links: how often an idle link carries a filler, and how
     /// long a silence means the neighbour is gone.
     pub link_watch: LinkWatchConfig,
+    /// How a node wires the meeting when it conducts.
+    rule: Rule,
 }
 
 fn ordered(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
@@ -232,6 +235,7 @@ impl Meeting {
             dial_time: Duration::from_millis(30),
             dial_timeout: Duration::from_millis(500),
             link_watch: LinkWatchConfig::default(),
+            rule: wire,
         })
     }
 
@@ -305,10 +309,12 @@ impl Meeting {
             addresses: Vec::new(),
         };
         self.by_id.insert(Self::id_of(node), node);
+        let mut made = Node::new(config, Self::identity(node), FakeVerifier);
+        made.set_rule(self.rule, self.world.now());
         self.nodes.insert(
             node,
             Member {
-                node: Node::new(config, Self::identity(node), FakeVerifier),
+                node: made,
                 links: BTreeMap::new(),
                 kinds: BTreeMap::new(),
                 control_streams: BTreeSet::new(),
@@ -319,6 +325,20 @@ impl Meeting {
             },
         );
         true
+    }
+
+    /// Have every node, and those to come, wire the meeting by `rule` when it conducts:
+    /// to try a rule, or to have a working meeting rewired at a moment a test chooses.
+    pub fn rule(&mut self, rule: Rule) {
+        self.rule = rule;
+        let now = self.world.now();
+        let nodes: Vec<NodeId> = self.nodes.keys().copied().collect();
+        for node in nodes {
+            if let Some(member) = self.nodes.get_mut(&node) {
+                member.node.set_rule(rule, now);
+            }
+            self.carry_out(node);
+        }
     }
 
     /// Node `node` creates the meeting now and is its conductor. `false` if the node number
