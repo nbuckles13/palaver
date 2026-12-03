@@ -5,8 +5,10 @@
     reason = "a test may stop where it stands"
 )]
 
+use palaver_proto::Edge;
 use palaver_sim::NodeId;
 use palaver_sim::meeting::Meeting;
+use palaver_topology::{Input, Wiring, wire};
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -160,4 +162,120 @@ fn when_a_node_on_the_way_crashes_the_picture_returns_by_the_new_plan() {
     assert!(m.film(of, 1, &[b"after"], true));
     m.run_for(SECOND);
     assert_eq!(shown(&m, watcher, of).last(), Some(&(1, b"after".to_vec())));
+}
+
+/// A camera that films a frame at a time, and begins a new group when one is asked for.
+struct Camera {
+    node: NodeId,
+    group: u64,
+    keys: u64,
+    filmed: Vec<(u64, Vec<u8>)>,
+}
+
+impl Camera {
+    const fn of(node: NodeId) -> Self {
+        Self {
+            node,
+            group: 0,
+            keys: 0,
+            filmed: Vec::new(),
+        }
+    }
+
+    /// Film the next frame. A key frame that was asked for ends the group with this
+    /// frame, so that the next begins one.
+    fn roll(&mut self, m: &mut Meeting) {
+        let frame = format!("{} {}", self.node, self.filmed.len()).into_bytes();
+        let asked = m.key_frames_asked(self.node);
+        let ends = asked > self.keys;
+        self.keys = asked;
+        assert!(m.film(self.node, self.group, &[&frame], ends));
+        self.filmed.push((self.group, frame));
+        if ends {
+            self.group += 1;
+        }
+    }
+}
+
+fn edge(a: NodeId, b: NodeId) -> Edge {
+    let (a, b) = (Meeting::id_of(a), Meeting::id_of(b));
+    if a < b { Edge(a, b) } else { Edge(b, a) }
+}
+
+/// The usual wiring, but with node 4 hung from node 1 in place of node 0.
+fn four_under_one(input: &Input) -> Wiring {
+    let mut wiring = wire(input);
+    let (from, to) = (edge(0, 4), edge(1, 4));
+    if wiring.audio_overlay.contains(&from) {
+        wiring.audio_overlay.retain(|edge| *edge != from);
+        wiring.audio_overlay.push(to.clone());
+    }
+    if wiring.audio_overlay.contains(&to) && !wiring.peerings.contains(&to) {
+        wiring.peerings.push(to);
+    }
+    wiring
+}
+
+#[test]
+fn the_way_to_a_camera_changes_under_those_watching_and_no_frame_is_lost() {
+    // However the packets happen to fall: links differ in delay from one seed to the next.
+    for seed in [15, 3, 44, 90] {
+        rerouted_with_nothing_lost(seed);
+    }
+}
+
+fn rerouted_with_nothing_lost(seed: u64) {
+    let mut m = gathered(5, seed);
+    assert!(m.plan_of(0).unwrap().audio_overlay.contains(&edge(0, 4)));
+    // The one who is moved watches and is watched; so is one who is not.
+    let watching = [(4, 2), (0, 4), (3, 4), (3, 2)];
+    for (watcher, of) in watching {
+        assert!(m.watch(watcher, of, true));
+    }
+    m.run_for(SECOND);
+    let mut cameras = [Camera::of(2), Camera::of(4)];
+    for tick in 0..150 {
+        if tick == 30 {
+            m.rule(four_under_one);
+        }
+        for camera in &mut cameras {
+            camera.roll(&mut m);
+        }
+        m.run_for(Duration::from_millis(33));
+    }
+    m.run_for(SECOND);
+    settle(&mut m);
+    let after = m.plan_of(0).unwrap();
+    assert!(
+        after.audio_overlay.contains(&edge(1, 4)) && !after.audio_overlay.contains(&edge(0, 4))
+    );
+
+    // Each saw every frame once. (Two groups may reach a watcher a little out of step
+    // while the way changes; within a group the frames are in order.)
+    for (watcher, of) in watching {
+        let camera = cameras.iter().find(|camera| camera.node == of).unwrap();
+        let mut got = shown(&m, watcher, of);
+        let in_order = got.clone();
+        got.sort();
+        let mut filmed = camera.filmed.clone();
+        filmed.sort();
+        assert_eq!(
+            got.len(),
+            filmed.len(),
+            "seed {seed}: {watcher} watching {of}"
+        );
+        assert!(got == filmed, "seed {seed}: {watcher} watching {of}");
+        for group in 0..=camera.group {
+            let of_group = |frames: &[(u64, Vec<u8>)]| -> Vec<Vec<u8>> {
+                let own = frames.iter().filter(|(g, _)| *g == group);
+                own.map(|(_, frame)| frame.clone()).collect()
+            };
+            assert_eq!(
+                of_group(&in_order),
+                of_group(&camera.filmed),
+                "group {group}"
+            );
+        }
+    }
+    assert_eq!(m.stats().sessions_closed, 0);
 }

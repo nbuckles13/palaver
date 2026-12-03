@@ -124,8 +124,9 @@ joining by link, media crossing more than one khef.
   Order agreed 2026-12-03: nothing moves a link until moving one loses nothing. First
   the audio tree (done 2026-12-03: links retiring beside the tree until the new tree is
   reported carrying; a simulator test replaces a link under two talkers and counts
-  every frame). Then video routes: the old way kept until the new has delivered the
-  start of a group. Then the wiring rule: the tree's middle chosen by the plan and not
+  every frame). Then video routes (done 2026-12-03: the old way kept until the new has
+  begun a group, and a group part way taken over where it stands; a simulator test
+  moves a node that watches and is watched, and counts every frame). Then the wiring rule: the tree's middle chosen by the plan and not
   by who conducts, and a newcomer moved once, alone, to its best place when its links
   are up. Nobody settled is moved until rebalancing proper.
 - Graceful transit-khef leave/resignation, make-before-break; simulator invariant "zero lost
