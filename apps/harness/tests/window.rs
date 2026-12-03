@@ -312,7 +312,12 @@ fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
     desk.click("Brio 101");
     assert_eq!(desk.harness.state().picked_camera(), Some("Brio 101"));
     // And in a meeting, folded under the camera in the details' System tab.
+    let slot = Arc::new(Slot::default());
+    desk.harness.state_mut().watch(Arc::clone(&slot));
     desk.show(in_a_meeting);
+    slot.put(Pattern::new(Size::new(64, 36).unwrap(), 1).next_picture());
+    desk.show(|_| {});
+    assert!(!desk.shows("Your picture") && !desk.shows("Your camera is off."));
     desk.click("Details");
     desk.click("System");
     desk.click("Camera · none");
@@ -322,6 +327,9 @@ fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
     desk.click("Webcam");
     desk.harness.step();
     assert_eq!(desk.harness.state().picked_camera(), Some("Webcam"));
+    // What was chosen is to be looked at: one's own picture is shown, unasked.
+    // (No camera opens here, so it is said to be off where the picture would be.)
+    assert!(desk.shows("Your camera is off."));
     // A moving pattern is always there to choose in place of a camera, and a camera
     // after it.
     for name in [words::PATTERN, "Brio 101"] {
@@ -377,6 +385,15 @@ fn a_microphone_and_a_speaker_are_chosen_on_the_start_screen_or_in_the_details()
     desk.click("Details");
     desk.click("System");
     desk.click("Microphone · Array");
+    // Under the chooser, what the start screen said of the microphone; and that
+    // nobody hears it, where it is muted.
+    assert!(desk.shows(words::microphone_hint(
+        Finding::TooSoon,
+        words::System::HERE
+    )));
+    assert!(!desk.shows(words::MUTED_SAID));
+    desk.show(|view| view.muted = true);
+    assert!(desk.shows(words::MUTED_SAID));
     desk.harness.get_by_role(Role::ComboBox).click();
     desk.harness.step();
     desk.harness.step();

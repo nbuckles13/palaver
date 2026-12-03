@@ -332,6 +332,9 @@ pub struct Window {
     noise_by_ear: bool,
     /// The meter falls slowly from its last peak, so that it can be read.
     meter: f32,
+    /// The details' own meter of the microphone, which moves muted or not: a
+    /// microphone can be tried there without the meeting hearing it.
+    heard: f32,
     /// What the start screen says of the microphone, held long enough to be read.
     held: Held,
     copied: Option<&'static str>,
@@ -727,6 +730,7 @@ impl Window {
             ask_outside: true,
             noise_by_ear: setup.tuning.noise.is_none(),
             meter: 0.0,
+            heard: 0.0,
             held: Held::default(),
             copied: None,
             own: None,
@@ -1053,7 +1057,7 @@ impl Window {
             Found::Listening(device) => {
                 ui.label(RichText::new(&device).color(ember::QUIET));
                 let share = self.metered(level);
-                meter(ui, share);
+                meter(ui, share, METER_WIDTH);
                 let colour = match finding {
                     Finding::Good => ember::GOOD,
                     _ if words::is_trouble(finding) => ember::EMBER,
@@ -1258,7 +1262,7 @@ impl Window {
         ui.label(RichText::new(line).small().monospace().color(ember::DIM));
 
         let share = self.metered(if view.muted { 0 } else { view.sound.loudest });
-        meter(ui, share);
+        meter(ui, share, METER_WIDTH);
         if let Some(warning) = words::microphone_warning(view.sound.microphone, words::System::HERE)
         {
             ui.label(RichText::new(warning).small().color(ember::EMBER));
@@ -1728,6 +1732,9 @@ fn buttons_wrap_room(width: f32) -> f32 {
     }
 }
 
+/// How long the level meter is, on the start screen and under a meeting.
+const METER_WIDTH: f32 = 320.0;
+
 /// The least width the window is given.
 const MIN_WIDTH: f32 = 420.0;
 
@@ -1746,7 +1753,7 @@ fn open_settings(link: words::SettingsLink) {
 /// How to put right a microphone found wanting: the steps, with the link into the
 /// system's settings among their words; or where there are no steps to give, the link
 /// alone, where the system has an address for its settings.
-fn settings_link(ui: &mut Ui, finding: Finding, device: &str) {
+pub(crate) fn settings_link(ui: &mut Ui, finding: Finding, device: &str) {
     let here = words::System::HERE;
     if let Some(steps) = words::microphone_steps(finding, here, device) {
         ui.horizontal_wrapped(|ui| {
@@ -1765,8 +1772,8 @@ fn settings_link(ui: &mut Ui, finding: Finding, device: &str) {
 }
 
 /// A level meter: a dark bar with an ember fill.
-fn meter(ui: &mut Ui, share: f32) {
-    let (bar, _) = ui.allocate_exact_size(Vec2::new(320.0, 8.0), Sense::hover());
+pub(crate) fn meter(ui: &mut Ui, share: f32, width: f32) {
+    let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 8.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(bar, CornerRadius::same(2), ember::PANEL);
     let lit = Rect::from_min_size(bar.min, Vec2::new(bar.width() * share, bar.height()));
@@ -1810,7 +1817,16 @@ impl Window {
         let stopped = self.feed.as_ref().and_then(Feed::trouble);
         let stopped = stopped.or_else(|| self.camera_trouble.clone());
         let off = self.camera_is_off();
+        self.heard = words::meter_after(self.heard, view.sound.loudest);
+        let now = Duration::from_secs_f64(ui.input(|input| input.time).max(0.0));
         let own = Own {
+            heard: self.heard,
+            // Held as on the start screen, which a meeting does not share with it.
+            finding: if view.stage == Stage::In {
+                self.held.show(view.sound.microphone, now)
+            } else {
+                Finding::default()
+            },
             camera: self.camera.as_ref().map(|found| {
                 let opened = found
                     .as_ref()
@@ -1858,6 +1874,8 @@ impl Window {
                 });
             if let Some(name) = self.chosen.camera.take() {
                 self.choose_camera(name);
+                // What was chosen is looked at: one's own picture, beside the meeting.
+                self.self_view = SelfView::Shown;
             }
             if let Some(name) = self.chosen.microphone.take() {
                 self.choose_microphone(name, Stage::In);
