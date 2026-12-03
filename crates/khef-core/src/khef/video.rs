@@ -7,6 +7,13 @@
 //! then come back down the same line, each group on a stream of its own, and every khef
 //! passes the bytes on as they arrive, without looking past the stream's header.
 //!
+//! **When the way to a track changes** under someone watching it, nothing is lost. The
+//! khef asks the new neighbour and goes on taking the track from the old one until the
+//! new one has begun a group no older than the newest begun. A group the old way has
+//! already begun is taken over where it stands: every khef passes a group's bytes on
+//! unchanged, so the new stream is the same bytes, and those already passed on are
+//! skipped. Groups the old way still has part way are let finish, and then it is let go.
+//!
 //! Nothing is sent, or even made, that nobody watches: the node with the camera is told
 //! when the first watcher arrives and when the last has gone.
 //!
@@ -77,6 +84,8 @@ impl<N> Default for VideoPlan<N> {
 enum Origin {
     /// A stream of the neighbour the track comes from.
     Stream(StreamId),
+    /// A stream of the neighbour it came from before the way to it changed.
+    Leaving(StreamId),
     /// A group of this node's own, by its number.
     Local(u64),
 }
@@ -86,6 +95,11 @@ struct Open<N> {
     group: u64,
     to: Vec<(N, StreamId)>,
     client: bool,
+    /// How many of the group's bytes have been passed on.
+    sent: usize,
+    /// How many bytes of the stream it is now copied from are still to be let by: those
+    /// already passed on from the stream it was copied from before.
+    skip: usize,
 }
 
 /// A video track somebody wants from this khef.
@@ -96,6 +110,11 @@ pub(super) struct Watched<N> {
     links: BTreeMap<N, StreamId>,
     /// Our own request to the neighbour it comes from.
     upstream: Option<(N, StreamId)>,
+    /// Our request to the neighbour it came from before the way changed, kept until
+    /// the new way delivers; and whether it has: then the old is let go as soon as the
+    /// groups it has part way are done.
+    leaving: Option<(N, StreamId)>,
+    proven: bool,
     /// For a track of this node's own: the client has been told to make it.
     producing: bool,
     open: BTreeMap<Origin, Open<N>>,
@@ -114,11 +133,27 @@ impl<N> Default for Watched<N> {
             client: false,
             links: BTreeMap::new(),
             upstream: None,
+            leaving: None,
+            proven: false,
             producing: false,
             open: BTreeMap::new(),
             largest: None,
             outstanding: None,
             retry: None,
+        }
+    }
+}
+
+impl<N: PartialEq> Watched<N> {
+    /// What a stream of `peer`'s is a copy of, if the track comes from `peer` or did.
+    fn origin(&self, peer: &N, stream: StreamId) -> Option<Origin> {
+        let from = |way: &Option<(N, StreamId)>| way.as_ref().is_some_and(|(up, _)| up == peer);
+        if from(&self.upstream) {
+            Some(Origin::Stream(stream))
+        } else if from(&self.leaving) {
+            Some(Origin::Leaving(stream))
+        } else {
+            None
         }
     }
 }
@@ -141,9 +176,20 @@ impl<N: Ord + Clone> Khef<N> {
             let (was, is) = (old.tracks.get(&alias), self.video.tracks.get(&alias));
             if was != is {
                 let same_track = matches!((was, is), (Some(a), Some(b)) if a.name == b.name);
-                self.cut(alias, now);
-                if !same_track {
-                    self.end(alias, now);
+                // The same track by another neighbour: the old way is kept until the
+                // new one delivers.
+                let moved = same_track
+                    && matches!(
+                        (was.map(|route| &route.from), is.map(|route| &route.from)),
+                        (Some(VideoFrom::Link(_)), Some(VideoFrom::Link(_)))
+                    );
+                if moved {
+                    self.turn(alias, now);
+                } else {
+                    self.cut(alias, now);
+                    if !same_track {
+                        self.end(alias, now);
+                    }
                 }
             }
             self.feed(alias, true, now);
@@ -261,6 +307,7 @@ impl<N: Ord + Clone> Khef<N> {
                     watched.retry = None;
                 }
             }
+            self.left(alias, peer, None, now);
             self.starve(alias, now);
         }
     }
@@ -307,6 +354,10 @@ impl<N: Ord + Clone> Khef<N> {
                     }
                     self.lost(alias, now);
                 }
+                let aliases: Vec<u64> = self.watching.keys().copied().collect();
+                for alias in aliases {
+                    self.left(alias, peer, Some(request), now);
+                }
             }
             Event::Group {
                 stream,
@@ -316,29 +367,31 @@ impl<N: Ord + Clone> Khef<N> {
                 bytes,
                 fin,
             } => {
-                let from_there = self
+                let origin = self
                     .watching
                     .get(&alias)
-                    .and_then(|watched| watched.upstream.as_ref())
-                    .is_some_and(|(up, _)| up == peer);
-                if from_there {
+                    .and_then(|watched| watched.origin(peer, stream));
+                if let Some(origin) = origin {
                     let piece = Piece {
                         group,
                         start,
                         bytes,
                         fin,
                     };
-                    self.carry(alias, Origin::Stream(stream), piece, now);
+                    self.carry(alias, origin, piece, now);
                 }
             }
             Event::GroupReset { stream } => {
-                let origin = Origin::Stream(stream);
-                let alias = self.watching.iter().find_map(|(alias, watched)| {
-                    let from_there = watched.upstream.as_ref().is_some_and(|(up, _)| up == peer);
-                    (from_there && watched.open.contains_key(&origin)).then_some(*alias)
+                let found = self.watching.iter().find_map(|(alias, watched)| {
+                    let origin = watched.origin(peer, stream)?;
+                    watched
+                        .open
+                        .contains_key(&origin)
+                        .then_some((*alias, origin))
                 });
-                if let Some(alias) = alias {
+                if let Some((alias, origin)) = found {
                     self.drop_group(alias, origin, now);
+                    self.let_go(alias, now);
                 }
             }
             _ => {}
@@ -470,7 +523,9 @@ impl<N: Ord + Clone> Khef<N> {
         if watched.producing {
             watched.outstanding = Some(group);
             self.outputs.push_back(Output::KeyFrame { alias });
-        } else if let Some((up, request)) = watched.upstream.clone() {
+        } else if let Some((up, request)) =
+            watched.upstream.clone().or_else(|| watched.leaving.clone())
+        {
             watched.outstanding = Some(group);
             if let Some(link) = self.links.get_mut(&up) {
                 link.session.ask_for_group(request, group);
@@ -484,10 +539,30 @@ impl<N: Ord + Clone> Khef<N> {
         let Some(watched) = self.watching.get_mut(&alias) else {
             return;
         };
-        if piece.start {
-            if watched.largest.is_none_or(|largest| piece.group > largest) {
+        let newest = watched.largest.is_none_or(|largest| piece.group > largest);
+        // While the way is changing a group is passed on once, whichever way brings it.
+        let turning = watched.leaving.is_some();
+        let mut began = piece.start;
+        if piece.start && turning && !newest {
+            began = false;
+            if matches!(origin, Origin::Stream(_)) && watched.largest == Some(piece.group) {
+                // The new way has begun the group the old way began: it is taken over
+                // where it stands, if it is still part way.
+                watched.proven = true;
+                let old = watched.open.iter().find_map(|(from, open)| {
+                    (matches!(from, Origin::Leaving(_)) && open.group == piece.group)
+                        .then_some(*from)
+                });
+                if let Some(mut open) = old.and_then(|old| watched.open.remove(&old)) {
+                    open.skip = open.sent;
+                    watched.open.insert(origin, open);
+                }
+            }
+        } else if piece.start {
+            if newest {
                 watched.largest = Some(piece.group);
                 watched.outstanding = None;
+                watched.proven |= turning && matches!(origin, Origin::Stream(_));
             }
             let mut to = Vec::new();
             for peer in watched.links.keys() {
@@ -501,34 +576,151 @@ impl<N: Ord + Clone> Khef<N> {
                 group: piece.group,
                 to,
                 // The client does not watch its own camera through the khef.
-                client: watched.client && matches!(origin, Origin::Stream(_)),
+                client: watched.client && !matches!(origin, Origin::Local(_)),
+                sent: 0,
+                skip: 0,
             };
             watched.open.insert(origin, open);
         }
         // Whoever began to watch after the group did waits for the next.
-        let Some(open) = watched.open.get(&origin) else {
+        let Some(open) = watched.open.get_mut(&origin) else {
+            self.let_go(alias, now);
             return;
         };
+        let mut bytes = piece.bytes;
+        let let_by = open.skip.min(bytes.len());
+        bytes.drain(..let_by);
+        open.skip = open.skip.saturating_sub(let_by);
+        open.sent = open.sent.saturating_add(bytes.len());
         let (to, client) = (open.to.clone(), open.client);
         if piece.fin {
             watched.open.remove(&origin);
         }
-        for (peer, stream) in &to {
-            if let Some(link) = self.links.get_mut(peer) {
-                link.session.pass(*stream, piece.bytes.clone(), piece.fin);
+        if !bytes.is_empty() || piece.fin || began {
+            for (peer, stream) in &to {
+                if let Some(link) = self.links.get_mut(peer) {
+                    link.session.pass(*stream, bytes.clone(), piece.fin);
+                }
+            }
+            if client {
+                self.outputs.push_back(Output::Video {
+                    alias,
+                    group: piece.group,
+                    start: began,
+                    bytes,
+                    fin: piece.fin,
+                });
+            }
+            for (peer, _) in &to {
+                self.pump(peer, now);
             }
         }
-        if client {
-            self.outputs.push_back(Output::Video {
-                alias,
-                group: piece.group,
-                start: piece.start,
-                bytes: piece.bytes,
-                fin: piece.fin,
-            });
+        self.let_go(alias, now);
+    }
+
+    /// The way to a track that is watched has changed, from one neighbour to another:
+    /// the old way is kept, and the new one is asked by [`Khef::feed`].
+    fn turn(&mut self, alias: u64, now: Timestamp) {
+        let from = self
+            .video
+            .tracks
+            .get(&alias)
+            .map(|route| route.from.clone());
+        let Some(watched) = self.watching.get_mut(&alias) else {
+            return;
+        };
+        watched.outstanding = None;
+        watched.retry = None;
+        watched.proven = false;
+        let mut given_up = None;
+        if watched.leaving.is_some() {
+            // Already changing: what was asked and has not delivered is given up, and
+            // the way that still delivers is kept.
+            given_up = watched.upstream.take();
+        } else {
+            watched.leaving = watched.upstream.take();
+            let open = core::mem::take(&mut watched.open);
+            watched.open = open
+                .into_iter()
+                .map(|(origin, open)| match origin {
+                    Origin::Stream(stream) => (Origin::Leaving(stream), open),
+                    other => (other, open),
+                })
+                .collect();
         }
-        for (peer, _) in &to {
-            self.pump(peer, now);
+        // Back to the neighbour it still comes from: nothing is changing after all.
+        let back = watched
+            .leaving
+            .as_ref()
+            .is_some_and(|(up, _)| from == Some(VideoFrom::Link(up.clone())));
+        if back {
+            watched.upstream = watched.leaving.take();
+            let open = core::mem::take(&mut watched.open);
+            watched.open = open
+                .into_iter()
+                .map(|(origin, open)| match origin {
+                    Origin::Leaving(stream) => (Origin::Stream(stream), open),
+                    other => (other, open),
+                })
+                .collect();
+        }
+        let dropped: Vec<Origin> = if given_up.is_some() && !back {
+            let new = |origin: &&Origin| matches!(origin, Origin::Stream(_));
+            watched.open.keys().filter(new).copied().collect()
+        } else {
+            Vec::new()
+        };
+        if let Some((up, request)) = given_up {
+            if let Some(link) = self.links.get_mut(&up) {
+                link.session.unsubscribe(request);
+            }
+            self.pump(&up, now);
+        }
+        for origin in dropped {
+            self.drop_group(alias, origin, now);
+        }
+    }
+
+    /// Let the old way to a track go, once the new way delivers and the old has no
+    /// group part way.
+    fn let_go(&mut self, alias: u64, now: Timestamp) {
+        let Some(watched) = self.watching.get_mut(&alias) else {
+            return;
+        };
+        let part_way = watched
+            .open
+            .keys()
+            .any(|origin| matches!(origin, Origin::Leaving(_)));
+        if !watched.proven || part_way {
+            return;
+        }
+        watched.proven = false;
+        if let Some((up, request)) = watched.leaving.take() {
+            if let Some(link) = self.links.get_mut(&up) {
+                link.session.unsubscribe(request);
+            }
+            self.pump(&up, now);
+        }
+    }
+
+    /// The old way to a track, by `peer`, is gone: the link, or (with `request`) what
+    /// was asked over it. The groups it had part way are given up.
+    fn left(&mut self, alias: u64, peer: &N, request: Option<StreamId>, now: Timestamp) {
+        let Some(watched) = self.watching.get_mut(&alias) else {
+            return;
+        };
+        let gone = watched.leaving.as_ref().is_some_and(|(up, asked)| {
+            up == peer && request.is_none_or(|request| request == *asked)
+        });
+        if !gone {
+            return;
+        }
+        watched.leaving = None;
+        watched.proven = false;
+        let old = |origin: &&Origin| matches!(origin, Origin::Leaving(_));
+        let open: Vec<Origin> = watched.open.keys().filter(old).copied().collect();
+        for origin in open {
+            self.drop_group(alias, origin, now);
         }
     }
 
@@ -569,9 +761,10 @@ impl<N: Ord + Clone> Khef<N> {
                 wanted: false,
             });
         }
-        let upstream = watched.upstream.take();
+        watched.proven = false;
+        let ways = [watched.upstream.take(), watched.leaving.take()];
         let open: Vec<Origin> = watched.open.keys().copied().collect();
-        if let Some((up, request)) = upstream {
+        for (up, request) in ways.into_iter().flatten() {
             if let Some(link) = self.links.get_mut(&up) {
                 link.session.unsubscribe(request);
             }
@@ -591,7 +784,9 @@ impl<N: Ord + Clone> Khef<N> {
         };
         watched.outstanding = None;
         watched.retry = Some(now.saturating_add(retry_after));
-        let open: Vec<Origin> = watched.open.keys().copied().collect();
+        // What still comes the old way, while the way is changing, goes on coming.
+        let new = |origin: &&Origin| !matches!(origin, Origin::Leaving(_));
+        let open: Vec<Origin> = watched.open.keys().filter(new).copied().collect();
         for origin in open {
             self.drop_group(alias, origin, now);
         }

@@ -416,8 +416,16 @@ otherwise closed once the planned peerings are up.
     audio is another matter, and not only for a link being replaced: whoever is behind it
     would be in the meeting and unheard. The conductor gives a link of the tree five
     seconds from being up at both ends; one that carries nothing by then is left out of
-    the tree for thirty, as if it could not be made, and the tree is wired round it. Video still follows the tree alone, and is
-    cut over at once; its own make-before-break is next.
+    the tree for thirty, as if it could not be made, and the tree is wired round it.
+    Built for video (2026-12-03): the way to a track is still the tree's, and when it
+    changes under someone watching, the khef asks the new neighbour and goes on taking
+    the track from the old one. It lets the old go once the new has begun a group no
+    older than the newest begun, and the old has no group part way. A group both ways
+    bring is passed on once; one the old way began and the new way begins later is taken
+    over where it stands (a group's bytes are passed on unchanged by every khef, so
+    those already passed on are skipped in the new stream). The cost of a change is one
+    key frame for each track that turns. The old neighbour goes on serving because the
+    link stays a peering; nothing in the plan says so yet.
   - *Hysteresis*: a move must be worth a clear margin and a node or track is not moved again
     for a hold time, so plans do not flap on a round-trip time that wanders.
   - *Bounded*: a plan moves a few edges at a time, so a mistake is small and the next
