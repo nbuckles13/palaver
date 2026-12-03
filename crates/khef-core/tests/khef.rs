@@ -1186,11 +1186,23 @@ fn when_the_plan_changes_the_way_the_pictures_come_the_new_way() {
     net.watch(4, 1);
     net.film(1, 0, true, &[b"by two"], true);
     assert_eq!(net.frames(4).len(), 1);
-    let by_two = net.streams_opened[&(2, 4)];
     net.video_tree(&[(1, 3), (3, 4), (1, 2)]);
     assert_eq!(net.produce(1).last(), Some(&(cam(1), true)));
-    net.film(1, 1, true, &[b"by three"], true);
-    assert_eq!(net.frames(4).last(), Some(&(cam(1), 1, &b"by three"[..])));
+    // The old way is kept until the new one delivers: the next group may come by
+    // either, and is shown once.
+    net.film(1, 1, true, &[b"by either"], false);
+    assert_eq!(net.frames(4).len(), 2);
+    assert_eq!(net.frames(4).last(), Some(&(cam(1), 1, &b"by either"[..])));
+    // And what follows in that group, by whichever way has it now, once and in order.
+    net.film(1, 1, false, &[b"and on", b"to its end"], true);
+    assert_eq!(net.frames(4).len(), 4);
+    assert_eq!(net.frames(4)[2], (cam(1), 1, &b"and on"[..]));
+    assert_eq!(net.frames(4)[3], (cam(1), 1, &b"to its end"[..]));
+    // Then the old way is let go.
+    let by_two = net.streams_opened[&(2, 4)];
+    net.film(1, 2, true, &[b"by three"], true);
+    assert_eq!(net.frames(4).len(), 5);
+    assert_eq!(net.frames(4).last(), Some(&(cam(1), 2, &b"by three"[..])));
     assert_eq!(
         net.streams_opened[&(2, 4)],
         by_two,
