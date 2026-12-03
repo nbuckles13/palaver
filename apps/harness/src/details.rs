@@ -1052,6 +1052,15 @@ fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
     ));
 }
 
+/// The Lab by itself, as it stands beside the start screen: there is no meeting yet
+/// for the other tabs to tell of.
+pub fn lab_alone(ui: &mut Ui, own: &Own) {
+    ui.set_max_width(ui.available_width());
+    heading(ui, "Lab");
+    ui.separator();
+    lab(ui, own);
+}
+
 /// The numbers that are otherwise fixed in the code, to be changed while the program
 /// runs. What is changed is kept from one run to the next, and said to be.
 fn lab(ui: &mut Ui, own: &Own) {
@@ -1060,22 +1069,20 @@ fn lab(ui: &mut Ui, own: &Own) {
         return;
     };
     let before = bench.get();
-    let mut lab = before;
-    // At the top, where it is in reach however long the list below grows.
-    ui.horizontal(|ui| {
-        if ui.button("Back to the usual").clicked() {
-            lab = Lab::default();
-        }
-        if before == Lab::default() {
-            ui.label(dim(words::LAB_KEPT));
-        } else {
-            ui.label(
-                RichText::new(words::LAB_CHANGED_SAID)
-                    .small()
-                    .color(ember::EMBER),
-            );
-        }
-    });
+    // At the top, where it is in reach however long the list below grows. What is
+    // said stands under it, where it is folded to the room there is: beside the
+    // button it would be one long line, and push everything else out of sight.
+    let mut lab = if ui.button("Back to the usual").clicked() {
+        Lab::default()
+    } else {
+        before
+    };
+    if before == Lab::default() {
+        ui.label(dim(words::LAB_KEPT));
+    } else {
+        let said = RichText::new(words::LAB_CHANGED_SAID).small();
+        ui.label(said.color(ember::EMBER));
+    }
     lab_sound(ui, &mut lab);
     lab_shown(ui, &mut lab);
     lab_sent(
