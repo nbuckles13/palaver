@@ -6,7 +6,7 @@
 
 use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
-use crate::lab::Bench;
+use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
 use crate::pages::{self, Pages};
 use crate::picture::{CameraFound, Coding, Feed, Slot};
@@ -330,6 +330,9 @@ struct Keeping {
     camera: bool,
     /// Whether the name is being typed: it is kept when the field is left.
     typing: bool,
+    /// Whether the command line tuned the sound: what it said is for this run, and
+    /// the tuning kept before stays kept.
+    tuned: bool,
 }
 
 /// The window's own state: what has been typed, and what is being listened to.
@@ -472,7 +475,7 @@ impl Window {
         let wanted = kept.camera.clone().filter(|name| cameras.contains(name));
         let as_kept = real && (kept.camera_off || kept.pattern || wanted.is_some());
         let slot = Arc::new(Slot::default());
-        let bench = Arc::new(Bench::tuned(setup.tuning));
+        let bench = Arc::new(Bench::of(Self::lab_begun(&setup, &kept).0));
         let (filming, found) = if real && !as_kept {
             let (feed, found) = Feed::camera(Arc::clone(&slot), Arc::clone(&bench));
             (Some(feed), Some(found))
@@ -556,6 +559,15 @@ impl Window {
         window
     }
 
+    /// What the Lab begins as: as the last run left it, but with the sound tuned as
+    /// the command line says where it says anything; and whether it did.
+    fn lab_begun(setup: &Setup, kept: &Kept) -> (Lab, bool) {
+        let asked = setup.tuning != crate::live::Tuning::default();
+        let tuning = if asked { setup.tuning } else { kept.lab.tuning };
+        let lab = Lab { tuning, ..kept.lab };
+        (lab, asked)
+    }
+
     /// The system's microphones and its speakers, and which of each is its default.
     fn sound_listed() -> (Listed, Listed) {
         let microphones = Listed {
@@ -608,8 +620,12 @@ impl Window {
                 .speaker
                 .or_else(|| absent(&self.keeping.kept.speaker, &self.speakers.names)),
             muted,
+            lab: self.bench.get(),
             ..self.keeping.kept.clone()
         };
+        if self.keeping.tuned {
+            keep.lab.tuning = self.keeping.kept.lab.tuning;
+        }
         if self.keeping.camera {
             keep.camera = self
                 .picked
@@ -622,11 +638,16 @@ impl Window {
         keep
     }
 
-    /// Keep for the next run whatever has changed since it was last kept.
-    fn remember(&mut self, view: &View) {
+    /// Keep for the next run whatever has changed since it was last kept; but not
+    /// while something is `held` by the pointer: a slider being dragged is kept
+    /// where it is let go.
+    fn remember(&mut self, view: &View, held: bool) {
         let Some(path) = &self.keeping.path else {
             return;
         };
+        if held {
+            return;
+        }
         let keep = self.to_keep(view);
         if keep == self.keeping.kept {
             return;
@@ -833,6 +854,7 @@ impl Window {
     pub fn over(session: Session, check: Option<MicCheck>, setup: Setup) -> Self {
         let kept = setup.settings.as_deref().map(Kept::read);
         let kept = kept.unwrap_or_default();
+        let (lab, tuned) = Self::lab_begun(&setup, &kept);
         Self {
             session,
             check,
@@ -847,7 +869,7 @@ impl Window {
                 .unwrap_or_default(),
             came_back: String::new(),
             ask_outside: true,
-            noise_by_ear: setup.tuning.noise.is_none(),
+            noise_by_ear: lab.tuning.noise.is_none(),
             meter: 0.0,
             heard: 0.0,
             held: Held::default(),
@@ -868,7 +890,7 @@ impl Window {
                 .unwrap_or_default(),
             pages: Pages::default(),
             floor: Pages::default(),
-            bench: Arc::new(Bench::tuned(setup.tuning)),
+            bench: Arc::new(Bench::of(lab)),
             to_a_page: None,
             feed: None,
             source: None,
@@ -880,6 +902,7 @@ impl Window {
                 kept,
                 camera: false,
                 typing: false,
+                tuned,
             },
             opening: None,
             camera_trouble: None,
@@ -1938,7 +1961,8 @@ impl Window {
     pub fn draw(&mut self, ui: &mut Ui) {
         let view = self.session.view();
         self.leave_ticket(&view);
-        self.remember(&view);
+        let held = ui.input(|input| input.pointer.any_down());
+        self.remember(&view, held);
         // Until the field says otherwise, where it is drawn at all.
         self.keeping.typing = false;
         let frame = egui::Frame::new()

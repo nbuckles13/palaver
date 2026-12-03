@@ -53,6 +53,12 @@ impl System {
 /// Said under the details' meter of a muted microphone, which moves all the same.
 pub const MUTED_SAID: &str = "You are muted: nobody in the meeting hears this. The bar still shows what the microphone picks up.";
 
+/// The Lab's tab while anything in it is not as usual, and what that means.
+pub const LAB_CHANGED: &str = "Lab •";
+pub const LAB_CHANGED_SAID: &str = "Something here is not as usual, and is kept for the next run. \"Back to the usual\" undoes it.";
+/// Said in the Lab while everything is as usual.
+pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";
+
 /// Said there of a microphone that is not muted.
 pub const UNMUTED_SAID: &str = "You are not muted: everyone in the meeting hears this.";
 

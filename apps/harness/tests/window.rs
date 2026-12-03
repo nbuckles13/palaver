@@ -8,7 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use palaver_harness::check::Finding;
 use palaver_harness::lab::Lab;
-use palaver_harness::live::Listed;
+use palaver_harness::live::{Listed, Tuning};
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
     Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
@@ -951,6 +951,52 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     assert!(!bench.get().steady);
     desk.click("Back to the usual");
     assert_eq!(bench.get(), Lab::default());
+}
+
+#[test]
+fn what_the_lab_changes_is_kept_for_the_next_run_and_its_tab_says_so() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kept-lab.txt");
+    let _ = std::fs::remove_file(&path);
+    let setup = |tuning| Setup {
+        name: Some(String::from("Ana")),
+        settings: Some(path.clone()),
+        tuning,
+        ..Setup::default()
+    };
+    let mut desk = Desk::with(setup(Tuning::default()));
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click("Lab");
+    assert!(desk.shows(words::LAB_KEPT) && !desk.shows(words::LAB_CHANGED));
+    desk.click("360p");
+    desk.harness.step();
+    // The tab is marked, and what was changed is in the file.
+    assert!(desk.shows(words::LAB_CHANGED) && !desk.shows(words::LAB_KEPT));
+    assert!(!Kept::read(&path).lab.sizes[1].on);
+
+    // The next run begins with it, and says so on the tab.
+    let mut desk = Desk::with(setup(Tuning::default()));
+    assert!(!desk.harness.state().bench().get().sizes[1].on);
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    assert!(desk.shows(words::LAB_CHANGED));
+
+    // What the command line tunes the sound to is for that run alone.
+    let asked = Tuning {
+        lead_ms: 60,
+        ..Tuning::default()
+    };
+    let mut desk = Desk::with(setup(asked));
+    assert_eq!(desk.harness.state().bench().get().tuning.lead_ms, 60);
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click(words::LAB_CHANGED);
+    desk.click("Back to the usual");
+    desk.harness.step();
+    let kept = Kept::read(&path);
+    assert!(kept.lab.sizes[1].on);
+    assert_eq!(kept.lab, Lab::default());
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]

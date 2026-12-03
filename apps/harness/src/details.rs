@@ -290,8 +290,26 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     // Nothing here may be wider than the room it is given: what is, is cut.
     ui.set_max_width(ui.available_width());
     ui.horizontal(|ui| {
+        // The Lab is marked while anything in it is not as usual: it is kept, and
+        // easily forgotten.
+        let changed = own
+            .bench
+            .as_ref()
+            .is_some_and(|bench| bench.get() != Lab::default());
         for tab in Tab::ALL {
-            if ui.selectable_label(chosen.tab == tab, tab.name()).clicked() {
+            let marked = tab == Tab::Lab && changed;
+            let name = if marked {
+                RichText::new(words::LAB_CHANGED).color(ember::EMBER)
+            } else {
+                RichText::new(tab.name())
+            };
+            let label = ui.selectable_label(chosen.tab == tab, name);
+            let label = if marked {
+                label.on_hover_text(words::LAB_CHANGED_SAID)
+            } else {
+                label
+            };
+            if label.clicked() {
                 chosen.tab = tab;
             }
         }
@@ -1035,7 +1053,7 @@ fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
 }
 
 /// The numbers that are otherwise fixed in the code, to be changed while the program
-/// runs. Nothing is kept from one run to the next.
+/// runs. What is changed is kept from one run to the next, and said to be.
 fn lab(ui: &mut Ui, own: &Own) {
     let Some(bench) = &own.bench else {
         ui.label(dim("Nothing can be changed here."));
@@ -1048,7 +1066,15 @@ fn lab(ui: &mut Ui, own: &Own) {
         if ui.button("Back to the usual").clicked() {
             lab = Lab::default();
         }
-        ui.label(dim("Nothing here is kept when the program closes."));
+        if before == Lab::default() {
+            ui.label(dim(words::LAB_KEPT));
+        } else {
+            ui.label(
+                RichText::new(words::LAB_CHANGED_SAID)
+                    .small()
+                    .color(ember::EMBER),
+            );
+        }
     });
     lab_sound(ui, &mut lab);
     lab_shown(ui, &mut lab);
