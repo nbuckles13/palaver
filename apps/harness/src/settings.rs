@@ -187,7 +187,8 @@ mod tests {
             Some("/home/ana/.config/palaver/settings.txt")
         );
         let said = |name: &str| (name == "XDG_CONFIG_HOME").then(|| String::from("/etc/ana"));
-        let other = place(System::Other, said).map(|path| path.to_string_lossy().into_owned());
+        let other =
+            place(System::Other, said).map(|path| path.to_string_lossy().replace('\\', "/"));
         assert_eq!(other.as_deref(), Some("/etc/ana/palaver/settings.txt"));
         assert_eq!(place(System::Windows, |_| None), None);
     }
