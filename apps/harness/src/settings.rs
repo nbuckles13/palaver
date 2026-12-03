@@ -5,6 +5,7 @@
 //! for one user on one machine. A file that is missing, or cannot be read, or says
 //! something not understood, is no trouble: what it does not say is as usual.
 
+use crate::lab::Lab;
 use crate::words::System;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,8 @@ pub struct Kept {
     /// Whether one comes into a meeting muted, and with the camera off.
     pub muted: bool,
     pub camera_off: bool,
+    /// What the Lab tab changes. Only what differs from the usual is written.
+    pub lab: Lab,
 }
 
 /// A name as a line can hold it: on one line, with nothing around it.
@@ -43,7 +46,12 @@ impl Kept {
             };
             let value = value.trim();
             let named = (!value.is_empty()).then(|| value.to_owned());
-            match key.trim() {
+            let key = key.trim();
+            if let Some(name) = key.strip_prefix("lab ") {
+                kept.lab.hear(name.trim(), value);
+                continue;
+            }
+            match key {
                 "name" => value.clone_into(&mut kept.name),
                 "microphone" => kept.microphone = named,
                 "speaker" => kept.speaker = named,
@@ -62,7 +70,7 @@ impl Kept {
     pub fn written(&self) -> String {
         let named = |name: &Option<String>| name.as_deref().map(on_a_line).unwrap_or_default();
         let yes = |so: bool| if so { "yes" } else { "no" };
-        format!(
+        let mut written = format!(
             "name = {}\nmicrophone = {}\nspeaker = {}\ncamera = {}\npattern = {}\nmuted = {}\ncamera off = {}\n",
             on_a_line(&self.name),
             named(&self.microphone),
@@ -71,7 +79,15 @@ impl Kept {
             yes(self.pattern),
             yes(self.muted),
             yes(self.camera_off),
-        )
+        );
+        // Of the Lab, only what is not as usual: what the usual is may change.
+        let usual = Lab::default().said();
+        let lab = self.lab.said().into_iter().zip(usual);
+        let lab = lab
+            .filter(|(said, usual)| said != usual)
+            .map(|((name, value), _)| format!("lab {name} = {value}\n"));
+        written.extend(lab);
+        written
     }
 
     /// What the file at `path` says; as usual, where there is none to read.
@@ -141,8 +157,10 @@ mod tests {
             pattern: true,
             muted: true,
             camera_off: false,
+            lab: Lab::default(),
         };
         assert_eq!(Kept::parse(&kept.written()), kept);
+        assert!(!kept.written().contains("lab "));
         assert_eq!(Kept::parse(&Kept::default().written()), Kept::default());
     }
 
@@ -191,5 +209,30 @@ mod tests {
             place(System::Other, said).map(|path| path.to_string_lossy().replace('\\', "/"));
         assert_eq!(other.as_deref(), Some("/etc/ana/palaver/settings.txt"));
         assert_eq!(place(System::Windows, |_| None), None);
+    }
+
+    #[test]
+    fn of_the_lab_what_is_not_as_usual_is_kept_and_what_is_out_of_range_is_brought_in() {
+        let mut kept = Kept::default();
+        kept.lab.tuning.noise = Some(palaver_media::process::NoiseStrength::High);
+        kept.lab.tuning.floor_frames = 3;
+        kept.lab.largest = Some(360);
+        kept.lab.steady = false;
+        kept.lab.hold = std::time::Duration::from_millis(1500);
+        kept.lab.encoder = palaver_media::video::Prefer::Software;
+        kept.lab.sizes[1].on = false;
+        kept.lab.sizes[2].kbit = Some(90);
+        let written = kept.written();
+        assert_eq!(written.matches("lab ").count(), 8, "{written}");
+        assert!(written.contains("lab noise = high\n"));
+        assert!(written.contains("lab half = off usual\n"));
+        assert_eq!(Kept::parse(&written), kept);
+        // By hand, a number may be anything: it is brought within what the tab allows,
+        // and what is not a number changes nothing.
+        let read =
+            Kept::parse("lab speaker lead ms = 5\nlab key gap frames = many\nlab quarter = on 9\n");
+        assert_eq!(read.lab.tuning.lead_ms, 10);
+        assert_eq!(read.lab.key_gap, Lab::default().key_gap);
+        assert_eq!(read.lab.sizes[2].kbit, Some(50));
     }
 }

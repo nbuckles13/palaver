@@ -559,7 +559,12 @@ Agreed 2026-12-01, to build in this order, each by itself:
    What the command line says comes first and, of the camera, is not kept
    (`--pattern`, `--no-camera`); `--settings <path>` keeps another file, so that
    two copies of the program on one machine need not share one, and
-   `--no-settings` keeps nothing.
+   `--no-settings` keeps nothing. What the Lab tab changes is kept there too (as
+   `lab <name> = <value>` lines, only for what is not as usual), so that a setting
+   being tried need not be set again at each run. Because it is easily forgotten,
+   the tab is marked ("Lab •") while anything in it is not as usual, and "Back to
+   the usual" undoes it. What the command line tunes the sound to (`--floor`,
+   `--margin`, `--lead`, `--noise`) is for that run alone.
 In a meeting the choosers stand in the details' System tab, each kind folded shut
 under a heading that says what is in use.
 

@@ -3,9 +3,11 @@
 //! A [`Lab`] is all of them as they stand; a [`Bench`] is the one copy the window, the
 //! session and the thread that codes the pictures all read. The window changes it; the
 //! others take what it says the next time they look, or, for the sound's settings, the
-//! next time a meeting is started. Nothing here is kept from one run to the next.
+//! next time a meeting is started. What differs from the usual is kept from one run
+//! to the next, each by its name ([`Lab::said`], [`Lab::hear`]).
 
 use crate::live::{Devices, Tuning};
+use palaver_media::process::NoiseStrength;
 use palaver_media::video::Prefer;
 use palaver_sdk::{Offer, Shape};
 use std::sync::Mutex;
@@ -72,7 +74,119 @@ impl Default for Lab {
     }
 }
 
+/// The camera's sizes by name, as they are kept: whole, halved and quartered.
+const SIZES: [&str; 3] = ["whole", "half", "quarter"];
+
+/// The strengths of the noise removal by name, as they are kept.
+const NOISES: [(&str, Option<NoiseStrength>); 5] = [
+    ("auto", None),
+    ("low", Some(NoiseStrength::Low)),
+    ("moderate", Some(NoiseStrength::Moderate)),
+    ("high", Some(NoiseStrength::High)),
+    ("veryhigh", Some(NoiseStrength::VeryHigh)),
+];
+
+/// A number or "usual", as it is kept.
+fn or_usual(number: Option<u32>) -> String {
+    number.map_or_else(|| String::from("usual"), |number| number.to_string())
+}
+
+/// One size of the camera as it is kept ("on usual", "off 300"), read again.
+fn offered(value: &str) -> Option<Offered> {
+    let (on, kbit) = value.split_once(' ')?;
+    let on = match on {
+        "on" => true,
+        "off" => false,
+        _ => return None,
+    };
+    let kbit = match kbit.trim() {
+        "usual" => None,
+        number => Some(number.parse::<u32>().ok()?.clamp(50, 4000)),
+    };
+    Some(Offered { on, kbit })
+}
+
 impl Lab {
+    /// Each of these by a name, and as words: for keeping from one run to the next,
+    /// and for [`Lab::hear`] to read again.
+    #[must_use]
+    pub fn said(&self) -> Vec<(&'static str, String)> {
+        let millis = |time: Duration| time.as_millis().to_string();
+        let noise = NOISES.iter().find(|(_, noise)| *noise == self.tuning.noise);
+        let encoder = match self.encoder {
+            Prefer::Hardware => "hardware",
+            Prefer::Software => "software",
+        };
+        let mut said = vec![
+            ("noise", noise.map_or("auto", |(name, _)| name).to_owned()),
+            ("voice floor frames", self.tuning.floor_frames.to_string()),
+            ("voice margin frames", self.tuning.margin_frames.to_string()),
+            ("speaker lead ms", self.tuning.lead_ms.to_string()),
+            ("stretch percent", self.stretch.to_string()),
+            ("hold ms", millis(self.hold)),
+            ("largest", or_usual(self.largest)),
+            ("speaks ms", millis(self.speaks_for)),
+            ("floor s", self.floor_for.as_secs().to_string()),
+            ("key every s", self.key_every.as_secs().to_string()),
+            ("key gap frames", self.key_gap.to_string()),
+            ("encoder", encoder.to_owned()),
+            (
+                "steady",
+                String::from(if self.steady { "yes" } else { "no" }),
+            ),
+        ];
+        for (name, size) in SIZES.into_iter().zip(self.sizes) {
+            let on = if size.on { "on" } else { "off" };
+            said.push((name, format!("{on} {}", or_usual(size.kbit))));
+        }
+        said
+    }
+
+    /// Take `value` for the one called `name`, as [`Lab::said`] gives them: within
+    /// what the Lab tab allows. A name not known, or a value not understood, changes
+    /// nothing.
+    pub fn hear(&mut self, name: &str, value: &str) {
+        let within = |least: u32, most: u32| Some(value.parse::<u32>().ok()?.clamp(least, most));
+        let millis = |most: u32| within(0, most).map(|millis| Duration::from_millis(millis.into()));
+        let seconds = |most: u32| within(1, most).map(|secs| Duration::from_secs(secs.into()));
+        let take = |held: &mut u32, heard: Option<u32>| *held = heard.unwrap_or(*held);
+        let wait = |held: &mut Duration, heard: Option<Duration>| *held = heard.unwrap_or(*held);
+        match name {
+            "noise" => {
+                if let Some((_, noise)) = NOISES.iter().find(|(name, _)| *name == value) {
+                    self.tuning.noise = *noise;
+                }
+            }
+            "voice floor frames" => take(&mut self.tuning.floor_frames, within(0, 25)),
+            "voice margin frames" => take(&mut self.tuning.margin_frames, within(0, 25)),
+            "speaker lead ms" => take(&mut self.tuning.lead_ms, within(10, 500)),
+            "stretch percent" => take(&mut self.stretch, within(0, 100)),
+            "hold ms" => wait(&mut self.hold, millis(3000)),
+            "largest" => match value {
+                "usual" => self.largest = None,
+                "720" | "360" | "180" => self.largest = value.parse().ok(),
+                _ => {}
+            },
+            "speaks ms" => wait(&mut self.speaks_for, millis(10_000)),
+            "floor s" => wait(&mut self.floor_for, seconds(120)),
+            "key every s" => wait(&mut self.key_every, seconds(60)),
+            "key gap frames" => take(&mut self.key_gap, within(0, 90)),
+            "encoder" => match value {
+                "hardware" => self.encoder = Prefer::Hardware,
+                "software" => self.encoder = Prefer::Software,
+                _ => {}
+            },
+            "steady" => self.steady = value != "no",
+            size => {
+                let place = SIZES.iter().position(|name| *name == size);
+                let held = place.and_then(|place| self.sizes.get_mut(place));
+                if let (Some(held), Some(heard)) = (held, offered(value)) {
+                    *held = heard;
+                }
+            }
+        }
+    }
+
     /// What a camera whose pictures are `width` by `height`, `per_second` a second,
     /// offers the meeting: each size that is on, at its rate.
     #[must_use]
@@ -117,10 +231,15 @@ impl Bench {
     /// A bench that begins with the sound tuned as `tuning` says, and the rest as usual.
     #[must_use]
     pub fn tuned(tuning: Tuning) -> Self {
-        let lab = Lab {
+        Self::of(Lab {
             tuning,
             ..Lab::default()
-        };
+        })
+    }
+
+    /// A bench that begins with everything as `lab` has it.
+    #[must_use]
+    pub fn of(lab: Lab) -> Self {
         Self(Mutex::new(lab), Mutex::default())
     }
 
