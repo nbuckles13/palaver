@@ -564,7 +564,9 @@ Agreed 2026-12-01, to build in this order, each by itself:
    being tried need not be set again at each run. Because it is easily forgotten,
    the tab is marked ("Lab •") while anything in it is not as usual, and "Back to
    the usual" undoes it. What the command line tunes the sound to (`--floor`,
-   `--margin`, `--lead`, `--noise`) is for that run alone.
+   `--margin`, `--lead`, `--noise`) is for that run alone. The Lab is in reach
+   from the start screen too, by itself beside it: some of it takes hold only
+   when a meeting is started.
 In a meeting the choosers stand in the details' System tab, each kind folded shut
 under a heading that says what is in use.
 

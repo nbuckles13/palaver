@@ -56,6 +56,13 @@ pub const MUTED_SAID: &str = "You are muted: nobody in the meeting hears this. T
 /// The Lab's tab while anything in it is not as usual, and what that means.
 pub const LAB_CHANGED: &str = "Lab •";
 pub const LAB_CHANGED_SAID: &str = "Something here is not as usual, and is kept for the next run. \"Back to the usual\" undoes it.";
+/// The start screen's way into the Lab, marked like the tab; and what it is for.
+#[must_use]
+pub const fn lab_button(changed: bool) -> &'static str {
+    if changed { LAB_CHANGED } else { "Lab" }
+}
+pub const LAB_BUTTON_SAID: &str =
+    "Settings to try things with. Some take hold only when a meeting is started.";
 /// Said in the Lab while everything is as usual.
 pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";
 

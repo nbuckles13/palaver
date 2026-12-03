@@ -974,9 +974,16 @@ fn what_the_lab_changes_is_kept_for_the_next_run_and_its_tab_says_so() {
     assert!(desk.shows(words::LAB_CHANGED) && !desk.shows(words::LAB_KEPT));
     assert!(!Kept::read(&path).lab.sizes[1].on);
 
-    // The next run begins with it, and says so on the tab.
+    // The next run begins with it, and says so on the tab; and on the start screen,
+    // where the Lab is in reach by itself before there is a meeting.
     let mut desk = Desk::with(setup(Tuning::default()));
     assert!(!desk.harness.state().bench().get().sizes[1].on);
+    assert!(!desk.shows("Noise removal"));
+    desk.click(words::lab_button(true));
+    assert!(desk.shows("Noise removal") && desk.shows(words::LAB_CHANGED_SAID));
+    assert!(!desk.shows("Network"));
+    desk.click(words::lab_button(true));
+    assert!(!desk.shows("Noise removal"));
     desk.show(in_a_meeting);
     desk.click("Details");
     assert!(desk.shows(words::LAB_CHANGED));

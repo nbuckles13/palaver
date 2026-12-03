@@ -995,12 +995,31 @@ impl Window {
 
     fn outside(&mut self, ui: &mut Ui, view: &View) {
         ui.add_space(8.0);
-        ui.label(
-            RichText::new("PALAVER")
-                .size(34.0)
-                .strong()
-                .color(ember::TEXT),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("PALAVER")
+                    .size(34.0)
+                    .strong()
+                    .color(ember::TEXT),
+            );
+            // The Lab is in reach before a meeting: some of it takes hold only
+            // when one is started.
+            let far = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(far, |ui| {
+                let changed = self.bench.get() != Lab::default();
+                let name = RichText::new(words::lab_button(changed));
+                let name = if changed {
+                    name.color(ember::EMBER)
+                } else {
+                    name
+                };
+                let lab = ui.button(name).on_hover_text(words::LAB_BUTTON_SAID);
+                if lab.clicked() {
+                    self.chosen.tab = details::Tab::Lab;
+                    self.toggle_details(ui.ctx());
+                }
+            });
+        });
         ui.label(
             RichText::new("No servers. The people in the meeting are the network.")
                 .color(ember::QUIET),
@@ -2012,7 +2031,10 @@ impl Window {
                 )
             }),
         };
-        if self.details != Drawer::Shut && view.stage == Stage::In {
+        // Beside a meeting, all of them; before one, the Lab alone. (Not in a picture
+        // of the start screen, which is of the start screen.)
+        let inside = view.stage == Stage::In;
+        if self.details != Drawer::Shut && (inside || self.shot.is_none()) {
             let beside = egui::Frame::new()
                 .fill(ember::PANEL)
                 .inner_margin(egui::Margin::symmetric(16, 20));
@@ -2025,7 +2047,13 @@ impl Window {
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("details")
-                        .show(ui, |ui| details::draw(ui, &view, &mut self.chosen, &own));
+                        .show(ui, |ui| {
+                            if inside {
+                                details::draw(ui, &view, &mut self.chosen, &own);
+                            } else {
+                                details::lab_alone(ui, &own);
+                            }
+                        });
                 });
             if let Some(name) = self.chosen.camera.take() {
                 self.choose_camera(name);
