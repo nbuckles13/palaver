@@ -534,7 +534,7 @@ Agreed 2026-12-01, to build in this order, each by itself:
    program runs is not yet seen until then. A moving pattern is among the
    choices, and is there to choose where the camera would not open (a second
    copy of the program on one machine, say).
-2. Choosers for the microphone and the speaker, with "the system's own" as a choice,
+2. Choosers for the microphone and the speaker, with the system's default as a choice,
    and a sound to try the speaker by. Done (2026-12-02): both are chosen by name on
    the start screen and in the details. In a meeting the sound is stopped and
    started again on what was chosen, with a moment of silence; a device chosen that
@@ -542,7 +542,10 @@ Agreed 2026-12-01, to build in this order, each by itself:
    default is marked "(default)" among those listed, with no line of its own:
    choosing it follows the system, whichever it has when the sound starts. It is
    not yet followed when the system's choice changes while sound is running. The lists are read
-   when the program starts.
+   when the program starts. In the details the microphone has its meter and what is
+   said of it, as on the start screen; the meter moves while muted, which is said
+   there, so that a microphone can be tried without the meeting hearing it. A
+   camera chosen in the details has one's own picture shown, unasked.
 3. A settings file, so that the name, the devices and whether one comes in muted or
    without a picture are kept from one run to the next. In the place each system
    keeps such things for a user on one machine: `%LOCALAPPDATA%\Palaver` on Windows,

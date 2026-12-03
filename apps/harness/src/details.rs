@@ -5,6 +5,7 @@
 //! something, and under it the lines of whichever row is chosen, over the last two
 //! minutes. Nothing here measures anything: it draws what the session keeps.
 
+use crate::check::Finding;
 use crate::history::{KEPT, LinkLine, PictureLine, SentLine, VoiceLine};
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
@@ -115,6 +116,10 @@ pub struct Own {
     pub microphones: Listed,
     pub speakers: Listed,
     pub devices: Devices,
+    /// How far the microphone's meter stands, from 0 to 1, muted or not; and what
+    /// the last few seconds say of the microphone.
+    pub heard: f32,
+    pub finding: Finding,
 }
 
 fn dim(text: &str) -> RichText {
@@ -771,6 +776,23 @@ fn device(ui: &mut Ui, kind: &str, using: &str, inside: impl FnOnce(&mut Ui)) {
         .on_hover_text(using);
 }
 
+/// How loud the microphone hears and what that says of it, as on the start screen;
+/// and that nobody is sent it, where it is muted.
+fn microphone_heard(ui: &mut Ui, view: &View, own: &Own) {
+    crate::ui::meter(ui, own.heard, 240.0);
+    if view.muted {
+        ui.label(RichText::new(words::MUTED_SAID).small().color(ember::EMBER));
+    }
+    let colour = match own.finding {
+        Finding::Good => ember::GOOD,
+        finding if words::is_trouble(finding) => ember::EMBER,
+        _ => ember::DIM,
+    };
+    let hint = words::microphone_hint(own.finding, words::System::HERE);
+    ui.label(RichText::new(hint).small().color(colour));
+    crate::ui::settings_link(ui, own.finding, &view.microphone);
+}
+
 fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     heading(ui, "Devices");
     let camera = own.camera.clone().unwrap_or_else(|| {
@@ -786,6 +808,7 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             chosen.microphone =
                 sound_chooser(ui, "details-microphone", 240.0, &own.microphones, picked);
         }
+        microphone_heard(ui, view, own);
     });
     device(ui, "Speaker", &view.speaker, |ui| {
         ui.label(number(view.speaker.as_str()));
