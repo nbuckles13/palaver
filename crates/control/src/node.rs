@@ -46,6 +46,15 @@ pub const REPORT_TIMEOUT: Duration = Duration::from_secs(100);
 /// With it, a link which drops and comes straight back, or a node moving from one link to
 /// another, does not cost two plans.
 pub const DROP_HOLD: Duration = Duration::from_millis(500);
+/// How long a link of the audio tree may be up at both ends without carrying audio
+/// before the conductor takes it for one that never will, and wires round it.
+///
+/// Carrying takes a few messages each way once the link is up. A link that cannot be
+/// made at all is another matter: its dial gives up and it is reported unreachable.
+pub const AUDIO_PATIENCE: Duration = Duration::from_secs(5);
+/// How long a link found not to carry audio is left out of the tree before it is
+/// given another chance.
+pub const AUDIO_BAR: Duration = Duration::from_secs(30);
 /// The term of a meeting's first conductor, its creator.
 pub const FIRST_TERM: u32 = 1;
 /// The N of top-N audio selection that a conductor puts in its plans.
@@ -147,6 +156,11 @@ pub struct Node<S, V> {
     connected: BTreeSet<ParticipantId>,
     /// Of those, the ones that no longer are, and since when.
     lost: BTreeMap<ParticipantId, Timestamp>,
+    /// Links of the tree in force that are up at both ends and do not carry audio, and
+    /// since when; and those that went on so too long and are left out of the tree,
+    /// and from when. Each with the lower id first. Kept by the conductor.
+    quiet: BTreeMap<(ParticipantId, ParticipantId), Timestamp>,
+    barred: BTreeMap<(ParticipantId, ParticipantId), Timestamp>,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
     /// How this node wires a meeting when it conducts.
@@ -178,6 +192,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             last_sent: None,
             connected: BTreeSet::new(),
             lost: BTreeMap::new(),
+            quiet: BTreeMap::new(),
+            barred: BTreeMap::new(),
             conducting: None,
             rule: wire,
         }
@@ -434,6 +450,70 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         }
     }
 
+    /// The links every node says it holds, and those it says carry audio, each as (who
+    /// says so, to whom): this node's own, and those in the reports still believed.
+    fn told(&self, now: Timestamp) -> [BTreeSet<(ParticipantId, ParticipantId)>; 2] {
+        let (mut listed, mut carrying) = (BTreeSet::new(), BTreeSet::new());
+        let own = core::iter::once((&self.me, self.view.links.as_slice()));
+        let theirs = self
+            .fresh(now)
+            .map(|(id, report)| (id, report.links.as_slice()));
+        for (from, links) in own.chain(theirs) {
+            for link in links {
+                listed.insert((from.clone(), link.peer.clone()));
+                if link.audio {
+                    carrying.insert((from.clone(), link.peer.clone()));
+                }
+            }
+        }
+        [listed, carrying]
+    }
+
+    /// See which links of the tree in force are up and still not carrying audio, and
+    /// which of them have been so too long. Says whether the tree should be looked at
+    /// again: a link has just been left out of it, or may be tried again.
+    ///
+    /// A link that is up and carries nothing would otherwise leave whoever is behind
+    /// it in the meeting and unheard, with nothing to say so.
+    fn note_audio(&mut self, now: Timestamp) -> bool {
+        let [listed, carrying] = self.told(now);
+        let both = |set: &BTreeSet<(ParticipantId, ParticipantId)>,
+                    pair: &(ParticipantId, ParticipantId)| {
+            set.contains(pair) && set.contains(&(pair.1.clone(), pair.0.clone()))
+        };
+        let tree = self.plan.iter().flat_map(|held| &held.audio_overlay);
+        let silent: BTreeSet<(ParticipantId, ParticipantId)> = tree
+            .map(|edge| {
+                if edge.0 <= edge.1 {
+                    (edge.0.clone(), edge.1.clone())
+                } else {
+                    (edge.1.clone(), edge.0.clone())
+                }
+            })
+            .filter(|pair| both(&listed, pair) && !both(&carrying, pair))
+            .collect();
+        self.quiet.retain(|pair, _| silent.contains(pair));
+        for pair in silent {
+            self.quiet.entry(pair).or_insert(now);
+        }
+        let before = self.barred.len();
+        self.barred
+            .retain(|_, from| now.saturating_since(*from) < AUDIO_BAR);
+        let mut changed = self.barred.len() != before;
+        let long: Vec<(ParticipantId, ParticipantId)> = self
+            .quiet
+            .iter()
+            .filter(|(_, since)| now.saturating_since(**since) >= AUDIO_PATIENCE)
+            .map(|(pair, _)| pair.clone())
+            .collect();
+        for pair in long {
+            self.quiet.remove(&pair);
+            self.barred.insert(pair, now);
+            changed = true;
+        }
+        changed
+    }
+
     /// Give every track on offer in `roster` an alias, and return the next small and the next
     /// wide alias to give.
     ///
@@ -543,6 +623,14 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .map(|link| (link.from.clone(), link.to.clone()))
             .collect();
         links.retain(|link| listed.contains(&(link.to.clone(), link.from.clone())));
+        // A link found not to carry audio is as good as one that cannot be made, for a
+        // while: the tree is wired round it.
+        let barred = |a: &ParticipantId, b: &ParticipantId| {
+            self.barred.contains_key(&(a.clone(), b.clone()))
+                || self.barred.contains_key(&(b.clone(), a.clone()))
+        };
+        links.retain(|link| !barred(&link.from, &link.to));
+        unreachable.extend(self.barred.keys().map(|(a, b)| Edge(a.clone(), b.clone())));
         // A node that has just dropped out of reach is kept as it was until its hold runs
         // out: its neighbours failing to reach it is the same news again, not a reason to
         // wire around it.
@@ -640,8 +728,9 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     fn poll_plan(&mut self, now: Timestamp) -> Option<Output> {
         self.conducting.as_ref()?;
         self.note_reachability(now);
+        let audio = self.note_audio(now);
         let conducting = self.conducting.as_mut()?;
-        let stale = core::mem::replace(&mut conducting.stale, false);
+        let stale = core::mem::replace(&mut conducting.stale, false) || audio;
         let term = conducting.term;
         if !stale && self.roster_is_current(now) {
             return None;
@@ -723,8 +812,19 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .reports
             .values()
             .map(|heard| heard.at.saturating_add(REPORT_TIMEOUT));
+        // And when a link of the tree has been silent too long, or may be tried again.
+        let quiet = self
+            .quiet
+            .values()
+            .map(|since| since.saturating_add(AUDIO_PATIENCE));
+        let barred = self
+            .barred
+            .values()
+            .map(|from| from.saturating_add(AUDIO_BAR));
         holds
             .chain(reports)
+            .chain(quiet)
+            .chain(barred)
             .filter(|expiry| *expiry > now)
             .fold(report, Timestamp::min)
     }
@@ -1070,7 +1170,7 @@ mod tests {
             rtt: Duration::from_millis(2),
             observed: None,
             hidden: None,
-            audio: false,
+            audio: true,
         }
     }
 
@@ -1119,6 +1219,53 @@ mod tests {
         drain(&mut c, at(0));
         assert_eq!(roster_of(c.plan().unwrap()), ids(&[1, 2, 3]));
         [c, j, k]
+    }
+
+    #[test]
+    fn a_link_of_the_tree_that_is_up_and_carries_no_audio_is_wired_round() {
+        // Everyone linked to everyone; the tree is 1-2 and 1-3.
+        let [mut c, mut j, mut k] = three();
+        links(&mut j, &[1, 3]);
+        report(&mut j, &mut c, at(300));
+        // The link from 1 to 3 is up, and neither end finds audio carried over it.
+        let silent = |peer: u8| Link {
+            audio: false,
+            ..direct(peer)
+        };
+        k.set_view(LocalView {
+            links: vec![silent(1), direct(2)],
+            ..k.view().clone()
+        });
+        report(&mut k, &mut c, at(300));
+        c.set_view(LocalView {
+            links: vec![direct(2), silent(3)],
+            ..c.view().clone()
+        });
+        let tree = |c: &Node<FakeIdentity, FakeVerifier>| c.plan().unwrap().audio_overlay.clone();
+        drain(&mut c, at(300));
+        assert_eq!(tree(&c), [edge(1, 2), edge(1, 3)]);
+        // It is given time: carrying takes a few messages once a link is up.
+        let patient = at(300).saturating_add(AUDIO_PATIENCE);
+        assert_eq!(c.next_wake(at(400)), patient);
+        drain(&mut c, at(5_200));
+        assert_eq!(tree(&c), [edge(1, 2), edge(1, 3)]);
+        // Then node 3 is reached another way, and stays in the meeting.
+        drain(&mut c, patient);
+        let other = tree(&c);
+        assert!(
+            other.contains(&edge(2, 3)) && !other.contains(&edge(1, 3)),
+            "{other:?}"
+        );
+        assert_eq!(roster_of(c.plan().unwrap()), ids(&[1, 2, 3]));
+        // When it may be tried again it may be a peering again, and a tree that works
+        // is left as it is.
+        let again = patient.saturating_add(AUDIO_BAR);
+        assert_eq!(
+            c.next_wake(patient.saturating_add(Duration::from_secs(1))),
+            again
+        );
+        drain(&mut c, again);
+        assert_eq!(tree(&c), other);
     }
 
     #[test]
