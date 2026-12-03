@@ -13,6 +13,7 @@ pub mod pages;
 pub mod picture;
 pub mod png;
 pub mod session;
+pub mod settings;
 pub mod show;
 pub mod ui;
 pub mod voice;

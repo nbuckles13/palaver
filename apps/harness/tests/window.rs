@@ -14,6 +14,7 @@ use palaver_harness::session::{
     Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
     Session, Stage, View, VoiceLine,
 };
+use palaver_harness::settings::Kept;
 use palaver_harness::show::Wall;
 use palaver_harness::ui::{Setup, Window};
 use palaver_harness::words;
@@ -950,4 +951,67 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     assert!(!bench.get().steady);
     desk.click("Back to the usual");
     assert_eq!(bench.get(), Lab::default());
+}
+
+#[test]
+fn the_name_the_devices_and_how_one_comes_in_are_kept_for_the_next_run() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kept-settings.txt");
+    let _ = std::fs::remove_file(&path);
+    let kept = || Kept::read(&path);
+    let setup = |name: Option<&str>| Setup {
+        name: name.map(String::from),
+        settings: Some(path.clone()),
+        ..Setup::default()
+    };
+    // With nothing kept, all is as usual; and the name is kept as soon as it is there.
+    let mut desk = Desk::with(setup(Some("Ana")));
+    assert_eq!(kept().name, "Ana");
+    assert!(!kept().muted);
+    desk.click("Mute");
+    assert!(kept().muted);
+    let listed = |names: &[&str]| Listed {
+        names: names.iter().map(|&name| String::from(name)).collect(),
+        usual: None,
+    };
+    let (microphones, speakers) = (listed(&["Headset", "Array"]), listed(&["Loud ones"]));
+    desk.harness
+        .state_mut()
+        .set_sound_devices(microphones, speakers);
+    desk.show(|_| {});
+    desk.harness
+        .get_all_by_role(Role::ComboBox)
+        .next()
+        .unwrap()
+        .click();
+    desk.harness.step();
+    desk.harness.step();
+    desk.click("Array");
+    assert_eq!(kept().microphone.as_deref(), Some("Array"));
+    // What the meeting was left as is how the next is come into.
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.muted = false;
+    });
+    assert!(!kept().muted);
+    desk.show(|view| view.muted = true);
+    assert!(kept().muted);
+
+    // The next run begins with the name and muted. The microphone is not there
+    // this time (none is listed), and stays kept for when it is back.
+    let mut desk = Desk::with(setup(None));
+    assert!(desk.shows("You will join muted."));
+    desk.click("Unmute");
+    assert_eq!(
+        kept(),
+        Kept {
+            name: String::from("Ana"),
+            microphone: Some(String::from("Array")),
+            ..Kept::default()
+        }
+    );
+    // A name asked for comes before the one kept.
+    let desk = Desk::with(setup(Some("Bo")));
+    assert!(!desk.shows("You will join muted."));
+    assert_eq!(kept().name, "Bo");
+    let _ = std::fs::remove_file(&path);
 }
