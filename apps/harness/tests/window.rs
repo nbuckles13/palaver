@@ -328,8 +328,9 @@ fn another_camera_is_chosen_on_the_start_screen_or_in_the_details() {
     desk.harness.step();
     assert_eq!(desk.harness.state().picked_camera(), Some("Webcam"));
     // What was chosen is to be looked at: one's own picture is shown, unasked.
-    // (No camera opens here, so it is said to be off where the picture would be.)
-    assert!(desk.shows("Your camera is off."));
+    // (Where no camera can be opened it is said to be off, where the picture would
+    // be; where one is being opened, as on Windows, the picture stays meanwhile.)
+    assert!(desk.shows("Your picture") || desk.shows("Your camera is off."));
     // A moving pattern is always there to choose in place of a camera, and a camera
     // after it.
     for name in [words::PATTERN, "Brio 101"] {
