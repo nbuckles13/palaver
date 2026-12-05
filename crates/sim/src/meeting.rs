@@ -341,6 +341,20 @@ impl Meeting {
         }
     }
 
+    /// Ask `node`, as conductor, to move someone in the audio tree: who, from whom and
+    /// to whom, or `None` if it does not conduct or has no move to make.
+    pub fn move_someone(&mut self, node: NodeId) -> Option<[NodeId; 3]> {
+        let now = self.world.now();
+        let moved = self.nodes.get_mut(&node)?.node.move_someone(now);
+        self.carry_out(node);
+        let [who, from, to] = moved?;
+        Some([
+            self.node_of(&who)?,
+            self.node_of(&from)?,
+            self.node_of(&to)?,
+        ])
+    }
+
     /// Node `node` creates the meeting now and is its conductor. `false` if the node number
     /// was used before.
     pub fn create(&mut self, node: NodeId) -> bool {

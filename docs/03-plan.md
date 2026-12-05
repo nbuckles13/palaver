@@ -129,8 +129,25 @@ joining by link, media crossing more than one khef.
   moves a node that watches and is watched, and counts every frame). Then the wiring rule: the tree's middle chosen by the plan and not
   by who conducts, and a newcomer moved once, alone, to its best place when its links
   are up. Nobody settled is moved until rebalancing proper.
+  To try a move by hand (2026-12-05): whoever conducts has "Move someone in the wiring"
+  in the Lab, which hangs someone at the edge of the tree from another node; the Map
+  draws the link on its way out in the ember colour until it is let go. Trying it
+  found two faults, both put right with it: a report that differed only in a link
+  having begun to carry audio did not have the conductor look at its plan again, so
+  a link replaced by one that was already up was not let go until something else
+  changed; and while the way to a picture changed, two khefs could each take it from
+  the other, one taking its own pictures come back for the new way delivering.
+  Still to do for video (agreed 2026-12-05): a change of way that is planned needs no
+  key frame. The new neighbour is asked to carry on from the next frame of the group
+  under way (the draft's filter for the next object), which needs a khef to know where
+  one frame ends and the next begins in what it passes on. A key frame is asked for
+  only by a new watcher, or where frames were lost.
 - Graceful transit-khef leave/resignation, make-before-break; simulator invariant "zero lost
-  objects" and a real-network audio-continuity test.
+  objects" and a real-network audio-continuity test. For whoever leaves (agreed
+  2026-12-05): their own sound and picture stop at once, both ways; while their khef
+  is still carrying for others they are shown that it is ("Handing over your
+  connections…"), for three seconds at the most; then the start screen. Someone at
+  the edge of the tree, carrying for nobody, goes at once.
 - Contingency next-hops and crash recovery with a measured bound; the second audio overlay tree
   (no node in the middle of both), so losing any one node leaves audio uninterrupted.
 - Conductor hand-over within the 3 s cap; succession on crash.

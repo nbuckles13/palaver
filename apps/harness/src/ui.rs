@@ -1679,6 +1679,9 @@ impl Window {
             let on_route = route.contains(&(*one, *other)) || route.contains(&(*other, *one));
             let stroke = if on_route {
                 Stroke::new(4.0, ember::EMBER)
+            } else if map.is_retiring(*one, *other) {
+                // Sound still crosses it, beside its tree, until what replaces it does.
+                Stroke::new(1.5, ember::EMBER)
             } else if *sound {
                 Stroke::new(1.5, ember::QUIET)
             } else {
@@ -2066,8 +2069,12 @@ impl Window {
             if let Some(name) = self.chosen.speaker.take() {
                 self.choose_speaker(name, Stage::In);
             }
-            if std::mem::take(&mut self.chosen.try_speaker) {
-                crate::check::try_speaker(self.bench.devices().speaker);
+            match self.chosen.asked.take() {
+                Some(details::Ask::TrySpeaker) => {
+                    crate::check::try_speaker(self.bench.devices().speaker);
+                }
+                Some(details::Ask::MoveSomeone) => self.session.order(Order::Move),
+                None => {}
             }
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {

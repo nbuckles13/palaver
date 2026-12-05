@@ -312,6 +312,42 @@ pub fn retiring(
     edges(going)
 }
 
+/// A move to make in `tree` for the sake of making one: someone at its edge, other than
+/// `root`, taken from the node they hang from and hung from another.
+///
+/// Given as (who, from whom, to whom). The other is one with room for another link of
+/// the tree, that `can` be joined to who is moved. `turn` chooses among the moves
+/// there are, so that asking again with the next number makes another. `None` where
+/// there is none to make: a meeting of two, say.
+#[must_use]
+pub fn a_move(
+    tree: &[Edge],
+    root: &ParticipantId,
+    can: impl Fn(&ParticipantId, &ParticipantId) -> bool,
+    turn: usize,
+) -> Option<(ParticipantId, ParticipantId, ParticipantId)> {
+    let tree: BTreeSet<Pair> = tree.iter().map(|edge| pair(&edge.0, &edge.1)).collect();
+    let degrees = degrees(&tree);
+    let mut moves = Vec::new();
+    for (a, b) in &tree {
+        // Whichever end of the link has no other is at the edge, and hangs from the other.
+        for (who, from) in [(a, b), (b, a)] {
+            if who == root || degree(&degrees, who) != 1 {
+                continue;
+            }
+            let others = degrees.keys().filter(|to| *to != who && *to != from);
+            for to in others {
+                if degree(&degrees, to) < MAX_AUDIO_DEGREE && can(who, to) {
+                    moves.push((who.clone(), from.clone(), to.clone()));
+                }
+            }
+        }
+    }
+    moves.sort();
+    let chosen = turn.checked_rem(moves.len())?;
+    moves.into_iter().nth(chosen)
+}
+
 /// Compute the peerings and the audio tree.
 #[must_use]
 pub fn wire(input: &Input) -> Wiring {
@@ -778,5 +814,36 @@ mod tests {
         assert_eq!(retiring(&tree, &held, yes, not_yet), [edge(1, 4)]);
         // A tree that is as it was has nothing to let go.
         assert_eq!(retiring(&tree, &tree, yes, no), []);
+    }
+
+    #[test]
+    fn a_move_takes_someone_at_the_edge_to_another_with_room() {
+        // 1 in the middle of 2, 3 and 4; 5 hangs from 2.
+        let tree = [edge(1, 2), edge(1, 3), edge(1, 4), edge(2, 5)];
+        let any = |_: &ParticipantId, _: &ParticipantId| true;
+        let mut seen = BTreeSet::new();
+        for turn in 0..20 {
+            let (who, from, to) = a_move(&tree, &id(1), any, turn).unwrap();
+            // Someone at the edge, never the root, to somewhere they were not.
+            assert!([id(3), id(4), id(5)].contains(&who), "{who:?}");
+            let held = |e: &Edge| (e.0 == who && e.1 == from) || (e.0 == from && e.1 == who);
+            assert!(tree.iter().any(held));
+            assert!(to != who && to != from);
+            seen.insert((who, to));
+        }
+        // Each turn makes the next of them, round and round.
+        assert_eq!(seen.len(), 9);
+        // Where they cannot be joined, there is no such move.
+        let only_two = |_: &ParticipantId, to: &ParticipantId| *to == id(2);
+        let (who, _, to) = a_move(&tree, &id(1), only_two, 0).unwrap();
+        assert_eq!((who, to), (id(3), id(2)));
+        // Nor to one that has all the links of the tree it may.
+        let full = [edge(1, 2), edge(1, 3), edge(1, 4), edge(1, 5), edge(5, 6)];
+        for turn in 0..9 {
+            assert!(a_move(&full, &id(1), any, turn).is_some_and(|m| m.2 != id(1)));
+        }
+        // Two have nowhere else to go; nor has anyone when nobody can be joined.
+        assert_eq!(a_move(&[edge(1, 2)], &id(1), any, 0), None);
+        assert_eq!(a_move(&tree, &id(1), |_, _| false, 0), None);
     }
 }

@@ -251,6 +251,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     // --- Starting ---
 
+    /// As conductor: move someone in the audio tree, for the sake of moving one. See
+    /// [`palaver_control::Node::move_someone`].
+    pub fn move_someone(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+        let moved = self.control.move_someone(now);
+        self.service(now);
+        moved
+    }
+
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
         self.control.set_rule(rule);

@@ -52,6 +52,8 @@ pub enum Order {
     Mute(bool),
     /// Another microphone or speaker was chosen: start the sound again on it.
     Devices,
+    /// As conductor: move someone in the meeting's wiring, to see that nothing is lost.
+    Move,
     Leave,
 }
 
@@ -160,6 +162,9 @@ pub struct Map {
     /// The connections the plan asks for, each between two of the places by their
     /// number, and whether sound travels along it.
     pub links: Vec<(usize, usize, bool)>,
+    /// Those of them sound still travels along beside its tree, on their way out of
+    /// it: there only while the wiring is being changed under the meeting.
+    pub retiring: Vec<(usize, usize)>,
 }
 
 impl Map {
@@ -186,7 +191,22 @@ impl Map {
                 Some((place(&link.0)?, place(&link.1)?, sound))
             })
             .collect();
-        Self { places, links }
+        let retiring = status
+            .audio_retiring
+            .iter()
+            .filter_map(|link| Some((place(&link.0)?, place(&link.1)?)))
+            .collect();
+        Self {
+            places,
+            links,
+            retiring,
+        }
+    }
+
+    /// Whether sound still travels between these two beside its tree.
+    #[must_use]
+    pub fn is_retiring(&self, one: usize, other: usize) -> bool {
+        self.retiring.contains(&(one, other)) || self.retiring.contains(&(other, one))
     }
 
     /// The name of whoever conducts, if the plan is known.
@@ -299,6 +319,8 @@ pub struct View {
     pub error: Option<String>,
     /// Something worth saying that is not an error.
     pub notice: Option<String>,
+    /// What came of the last move asked of the wiring, for the Lab to say.
+    pub moved: Option<String>,
     /// The invitation to hand to someone else. It holds the meeting's secret.
     pub ticket: Option<String>,
     /// The ticket to send back to whoever invited this node, when nobody answers it.
@@ -675,6 +697,37 @@ fn secret_for(invitation: Option<&Ticket>) -> Result<Secret<[u8; SECRET_BYTES]>,
     }
 }
 
+/// Do what was asked of the meeting itself, and say in the view what came of it: someone
+/// who could not get in is dialled, or someone is moved in the wiring.
+async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mutex<View>) {
+    match order {
+        Order::Reach(text) => {
+            let said = reach(participant, &text).await;
+            set(view, |view| view.notice = Some(said));
+        }
+        Order::Move => {
+            let said = move_someone(participant).await;
+            set(view, |view| view.moved = Some(said));
+        }
+        _ => {}
+    }
+}
+
+/// As conductor, move someone in the meeting's wiring; what to say came of it.
+async fn move_someone(participant: &Participant) -> String {
+    let moved = participant.control().move_someone().await;
+    let status = participant.control().status().borrow().clone();
+    let name_of = |id: &ParticipantId| {
+        let place = status.roster.iter().position(|member| member == id);
+        let name = place.and_then(|place| status.names.get(place));
+        name.map_or_else(|| String::from("someone"), |name| name.reveal().clone())
+    };
+    moved.map_or_else(
+        || String::from(crate::words::NO_MOVE),
+        |[who, from, to]| crate::words::moved_said(&name_of(&who), &name_of(&from), &name_of(&to)),
+    )
+}
+
 /// Dial whoever sent `text` back, if it is a ticket; what to say about it either way.
 async fn reach(participant: &Participant, text: &str) -> String {
     match Ticket::parse(text.trim()) {
@@ -838,9 +891,8 @@ async fn meeting<W: World>(
                 continue;
             }
             order = orders.recv() => match order {
-                Some(Order::Reach(text)) => {
-                    let said = reach(&participant, &text).await;
-                    set(view, |view| view.notice = Some(said));
+                Some(order @ (Order::Reach(_) | Order::Move)) => {
+                    asked_of_the_meeting(&participant, order, view).await;
                 }
                 Some(Order::Mute(now)) => {
                     muted = now;

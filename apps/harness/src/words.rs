@@ -63,6 +63,25 @@ pub const fn lab_button(changed: bool) -> &'static str {
 }
 pub const LAB_BUTTON_SAID: &str =
     "Settings to try things with. Some take hold only when a meeting is started.";
+/// The Lab's way to have the conductor move someone in the wiring, and what it is for.
+pub const MOVE_SOMEONE: &str = "Move someone in the wiring";
+pub const MOVE_SOMEONE_SAID: &str = "Hangs someone at the edge of the sound's tree from another node, for the sake of it. Nobody should hear or see a thing: watch the Map.";
+/// Why it cannot be pressed: only whoever conducts decides the wiring.
+#[must_use]
+pub fn move_not_here(conductor: Option<&str>) -> String {
+    conductor.map_or_else(
+        || String::from("Only whoever conducts the meeting can."),
+        |name| format!("Only {name}, who conducts the meeting, can."),
+    )
+}
+/// What came of asking.
+pub const NO_MOVE: &str =
+    "Nobody was moved: a move is still under way, or there is nowhere else to hang anyone.";
+#[must_use]
+pub fn moved_said(who: &str, from: &str, to: &str) -> String {
+    format!("{who} is being moved from {from} to {to}.")
+}
+pub const LEGEND_RETIRING: &str = "sound, on its way out";
 /// Said in the Lab while everything is as usual.
 pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";
 

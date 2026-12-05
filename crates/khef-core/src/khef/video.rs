@@ -413,12 +413,19 @@ impl<N: Ord + Clone> Khef<N> {
             .iter()
             .find(|(_, route)| route.name == *track)
             // A track is not sent back the way it comes, nor twice to one neighbour.
+            // The way it comes is the plan's, and while that is changing, the way it
+            // still comes too: a neighbour sent what it is itself sending here would
+            // take it for the track arriving by a new way, and let the true one go.
             .filter(|(alias, route)| {
+                let watched = self.watching.get(alias);
+                let comes_from =
+                    |way: &Option<(N, StreamId)>| way.as_ref().is_some_and(|(up, _)| up == peer);
                 route.from != VideoFrom::Link(peer.clone())
-                    && !self
-                        .watching
-                        .get(alias)
-                        .is_some_and(|watched| watched.links.contains_key(peer))
+                    && !watched.is_some_and(|watched| {
+                        watched.links.contains_key(peer)
+                            || comes_from(&watched.upstream)
+                            || comes_from(&watched.leaving)
+                    })
             })
             .map(|(alias, _)| *alias);
         let Some(link) = self.links.get_mut(peer) else {

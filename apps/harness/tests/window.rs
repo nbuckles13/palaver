@@ -674,6 +674,7 @@ fn details_of_two_voices_and_a_link() -> Details {
                 },
             ],
             links: vec![(0, 1, true)],
+            ..Map::default()
         },
         ..Details::default()
     }
@@ -765,6 +766,7 @@ fn the_map_puts_everyone_where_they_sit_and_watches_them_all() {
                 place("Cy", false, false),
             ],
             links: vec![(0, 1, true), (1, 2, true)],
+            ..Map::default()
         };
     });
     desk.click("Map");
@@ -951,6 +953,46 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     assert!(!bench.get().steady);
     desk.click("Back to the usual");
     assert_eq!(bench.get(), Lab::default());
+}
+
+#[test]
+fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
+    let mut desk = Desk::named("Ana");
+    let place = |name: &str, me: bool, conducts: bool| Place {
+        name: name.into(),
+        me,
+        conducts,
+    };
+    let wired = |view: &mut View, ana_conducts: bool| {
+        view.details.map = Map {
+            places: vec![
+                place("Ana", true, ana_conducts),
+                place("Bo", false, !ana_conducts),
+                place("Cy", false, false),
+            ],
+            links: vec![(0, 1, true), (1, 2, true)],
+            ..Map::default()
+        };
+    };
+    desk.show(|view| {
+        in_a_meeting(view);
+        wired(view, false);
+    });
+    desk.click("Details");
+    desk.click("Lab");
+    // Bo conducts: the button is there, and says why it cannot be pressed.
+    assert!(desk.shows(words::MOVE_SOMEONE));
+    assert!(desk.shows(&words::move_not_here(Some("Bo"))));
+    desk.click(words::MOVE_SOMEONE);
+    assert!(desk.order().is_none());
+    // Ana conducts: it asks, and what came of it is said under it.
+    desk.show(|view| wired(view, true));
+    assert!(!desk.shows(&words::move_not_here(Some("Bo"))));
+    desk.click(words::MOVE_SOMEONE);
+    assert!(matches!(desk.order(), Some(Order::Move)));
+    let said = words::moved_said("Cy", "Bo", "Ana");
+    desk.show(|view| view.moved = Some(said.clone()));
+    assert!(desk.shows(&said));
 }
 
 #[test]

@@ -279,3 +279,65 @@ fn rerouted_with_nothing_lost(seed: u64) {
     }
     assert_eq!(m.stats().sessions_closed, 0);
 }
+
+#[test]
+fn the_conductor_moves_someone_when_asked_and_neither_sound_nor_picture_is_lost() {
+    for seed in [27, 5, 62] {
+        moved_about_with_nothing_lost(seed);
+    }
+}
+
+fn moved_about_with_nothing_lost(seed: u64) {
+    let mut m = gathered(6, seed);
+    // Only the conductor can; and it moves one after another, round the meeting.
+    assert_eq!(m.move_someone(3), None);
+    let watching = [(1, 2), (2, 1), (3, 5), (5, 4), (4, 0), (0, 3)];
+    for (watcher, of) in watching {
+        assert!(m.watch(watcher, of, true));
+    }
+    m.run_for(SECOND);
+    let mut cameras: Vec<Camera> = (0..6).map(Camera::of).collect();
+    let mut moved = Vec::new();
+    for tick in 0..300u64 {
+        if tick % 60 == 30 {
+            let [who, from, to] = m.move_someone(0).unwrap();
+            assert!(who != 0 && to != from);
+            moved.push(who);
+        }
+        for camera in &mut cameras {
+            camera.roll(&mut m);
+        }
+        for speaker in [1, 4] {
+            assert!(m.speak(speaker, tick, 100));
+        }
+        m.run_for(Duration::from_millis(33));
+    }
+    m.run_for(SECOND);
+    settle(&mut m);
+    assert_eq!(moved.len(), 5);
+    assert!(m.plan_of(0).unwrap().audio_retiring.is_empty());
+
+    for (watcher, of) in watching {
+        let camera = cameras.iter().find(|camera| camera.node == of).unwrap();
+        let mut got = shown(&m, watcher, of);
+        got.sort();
+        let mut filmed = camera.filmed.clone();
+        filmed.sort();
+        assert!(
+            got == filmed,
+            "{watcher} watching {of}: {} of {}",
+            got.len(),
+            filmed.len()
+        );
+    }
+    for listener in 0..6 {
+        for speaker in [1, 4] {
+            if listener != speaker {
+                let alias = m.microphone_alias(listener, speaker).unwrap();
+                let heard = m.heard_by(listener).iter().filter(|(a, _)| *a == alias);
+                assert_eq!(heard.count(), 300, "{listener} of {speaker}");
+            }
+        }
+    }
+    assert_eq!(m.stats().sessions_closed, 0);
+}
