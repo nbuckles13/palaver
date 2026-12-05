@@ -1286,3 +1286,76 @@ fn a_track_is_not_sent_back_the_way_it_comes() {
     assert_eq!(net.produce(1), []);
     assert_eq!(net.frames(2), []);
 }
+
+#[test]
+fn a_khef_asked_for_a_track_by_the_neighbour_it_still_comes_from_says_not_yet() {
+    // 1 films; 2 and 3 watch, 3 through 2. Then the way is turned about: 3 is to take
+    // it from 1, and 2 from 3.
+    let mut net = Net::new(&[1, 2, 3]);
+    for (a, b) in [(1, 2), (2, 3), (1, 3)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (2, 3)]);
+    net.watch(3, 1);
+    net.watch(2, 1);
+    net.film(1, 0, true, &[b"a"], true);
+    net.video_tree(&[(1, 3), (2, 3)]);
+    // 2 asks 3, which is still sent the track by 2: not yet. Both go on being shown it.
+    net.film(1, 1, true, &[b"b"], true);
+    for watcher in [2, 3] {
+        assert_eq!(net.frames(watcher).len(), 2, "{watcher}");
+    }
+    // Asked again a moment later, 3 has it from 1 by then, and sends it on.
+    net.run(100);
+    net.film(1, 2, true, &[b"c"], true);
+    let from_one = net.streams_opened[&(1, 2)];
+    net.film(1, 3, true, &[b"d"], true);
+    for watcher in [2, 3] {
+        assert_eq!(net.frames(watcher).len(), 4, "{watcher}");
+        assert_eq!(net.frames(watcher).last(), Some(&(cam(1), 3, &b"d"[..])));
+    }
+    assert_eq!(net.streams_opened[&(1, 2)], from_one, "2 has it from 3 now");
+}
+
+#[test]
+fn a_neighbour_that_begins_no_group_is_asked_afresh_and_less_often_each_time() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    net.video_tree(&[(1, 2)]);
+    net.watch(2, 1);
+    assert_eq!(net.produce(1), [(cam(1), true)]);
+    // Nothing comes. After three seconds it is asked for anew, which the camera is
+    // told as a stop and a start: what it then makes begins with a key frame.
+    net.run(2_900);
+    assert_eq!(net.produce(1).len(), 1);
+    net.run(200);
+    assert_eq!(
+        net.produce(1),
+        [(cam(1), true), (cam(1), false), (cam(1), true)]
+    );
+    // Then after six more, not three.
+    net.run(5_000);
+    assert_eq!(net.produce(1).len(), 3);
+    net.run(1_200);
+    assert_eq!(net.produce(1).len(), 5);
+    // Once a group has begun there is nothing more to wait for.
+    net.film(1, 0, true, &[b"key"], true);
+    assert_eq!(net.frames(2), [(cam(1), 0, &b"key"[..])]);
+    net.run(60_000);
+    assert_eq!(net.produce(1).len(), 5);
+}
+
+#[test]
+fn a_track_asked_of_a_khef_before_it_can_ask_for_it_is_asked_for_when_it_can() {
+    // 3 watches 1 through 2, which has no link to 1 yet.
+    let mut net = Net::new(&[1, 2, 3]);
+    net.link(2, 3);
+    net.video_tree(LINE);
+    net.watch(3, 1);
+    assert_eq!(net.produce(1), []);
+    // When it has, it asks, and with a key frame as every beginning does.
+    net.link(1, 2);
+    assert_eq!(net.produce(1), [(cam(1), true)]);
+    net.film(1, 0, true, &[b"key"], true);
+    assert_eq!(net.frames(3), [(cam(1), 0, &b"key"[..])]);
+}

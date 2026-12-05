@@ -144,6 +144,15 @@ joining by link, media crossing more than one khef.
   two reports and a little, and no more sound twice than is said in that time. When
   sound travels by two trees at once, as designed, what comes twice by design will
   have to be told apart from this.
+  What goes astray is asked for again (2026-12-05). A khef asked for a track by the
+  neighbour it is still being sent it by, while the way turns about, refuses with
+  the draft's "retry after" set to a tenth of a second: the asker owns the asking
+  again, and the refuser keeps nothing in mind. A neighbour that was asked and
+  begins no group in three seconds is asked afresh, then after six, twelve, up to
+  thirty: for a request a khef forgot or a key frame nobody passed on. (A camera
+  turned off is not in the plan, so nobody is asking it.) A key frame asked of a
+  khef that cannot yet ask for the track is not lost: when it can, it asks as every
+  beginning asks, with a key frame.
   Still to do for video (agreed 2026-12-05): a change of way that is planned needs no
   key frame. The new neighbour is asked to carry on from the next frame of the group
   under way (the draft's filter for the next object), which needs a khef to know where

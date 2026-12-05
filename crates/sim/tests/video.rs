@@ -309,8 +309,9 @@ fn moved_about_with_nothing_lost(seed: u64) {
     let overlap = palaver_control::REPORT_MIN_GAP + Duration::from_millis(200);
     let ticks = |time: Duration| u64::try_from(time.as_millis() / TICK.as_millis()).unwrap() + 1;
     // A picture's way may turn a little later: a khef asked for a track it is still
-    // being sent by the asker says no, and is asked again in a while.
-    let turned = overlap + VideoConfig::default().retry_after + Duration::from_millis(200);
+    // being sent by the asker says not yet, and is asked again in a moment; so for
+    // each khef along the way that turns about.
+    let turned = overlap + VideoConfig::default().not_yet * 4;
     // Of sound: what two talkers say in that time, a packet each a tick.
     let most_sound = 2 * ticks(overlap);
     // Of pictures: the start of a group or two, for each of the two tracks a khef
