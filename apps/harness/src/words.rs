@@ -708,6 +708,20 @@ pub fn plan_line(conductor: Option<&str>, here: usize, links: usize, sound: usiz
     format!("{conducts}{here} here · {links} links, sound on {sound}")
 }
 
+/// What has come to this machine twice since it got in: so many packets of sound, each
+/// 20 ms of it, and so many bytes of pictures. And what that means.
+#[must_use]
+pub fn twice_line(packets: u64, bytes: u64) -> String {
+    let millis = packets.saturating_mul(20);
+    let pictures = if bytes < 10_000 {
+        format!("{bytes} B")
+    } else {
+        format!("{} kB", bytes / 1000)
+    };
+    format!("came twice · sound {packets} packets ({millis} ms) · pictures {pictures}")
+}
+pub const TWICE_SAID: &str = "What reached this machine that it already had, since it got in. Nothing while the wiring stands still. While it changes, the old way and the new both carry for a moment, so that nothing is lost: this is what that costs.";
+
 /// Where each of `count` people is drawn on a map, across and down, each from nought to
 /// one.
 ///

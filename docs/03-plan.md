@@ -137,6 +137,13 @@ joining by link, media crossing more than one khef.
   a link replaced by one that was already up was not let go until something else
   changed; and while the way to a picture changed, two khefs could each take it from
   the other, one taking its own pictures come back for the new way delivering.
+  What a move costs is counted (2026-12-05): each khef counts the packets of sound
+  it was given twice and the bytes of pictures it had no use for, and the Network
+  tab says them for this machine. The simulator holds a move to nothing coming twice
+  while the wiring stands still, the old link let go within the least time between
+  two reports and a little, and no more sound twice than is said in that time. When
+  sound travels by two trees at once, as designed, what comes twice by design will
+  have to be told apart from this.
   Still to do for video (agreed 2026-12-05): a change of way that is planned needs no
   key frame. The new neighbour is asked to carry on from the next frame of the group
   under way (the draft's filter for the next object), which needs a khef to know where

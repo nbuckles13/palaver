@@ -20,7 +20,7 @@ use palaver_net::quic::QuicOptions;
 use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
-use palaver_sdk::{Call, LinkGauge, Offer, Options, Participant, Status, entry_points};
+use palaver_sdk::{Call, LinkGauge, Offer, Options, Participant, Status, Twice, entry_points};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -131,6 +131,9 @@ pub struct Details {
     pub shown: Vec<PictureLine>,
     /// Who conducts, and how the meeting is wired.
     pub map: Map,
+    /// What has come to this machine that it already had, since it got in: packets of
+    /// sound, and bytes of pictures. None while the wiring stands still.
+    pub twice: (u64, u64),
     /// Why the pictures stopped, if they did.
     pub picture_trouble: Option<String>,
     /// Of the sizes of the camera being coded, how many are coded on the graphics
@@ -249,6 +252,8 @@ struct Gauges {
     /// What the meeting's pictures cost, if it has any.
     meter: Option<Arc<Meter>>,
     wall: Option<Arc<Wall>>,
+    /// What has come to this node twice, when last asked.
+    twice: Twice,
 }
 
 impl Gauges {
@@ -307,6 +312,7 @@ impl Gauges {
             late_now: Duration::ZERO,
             history: History::default(),
             began: tokio::time::Instant::now(),
+            twice: Twice::default(),
         }
     }
 }
@@ -644,6 +650,7 @@ fn refresh(
         sent: gauges.history.sent(),
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of),
+        twice: (gauges.twice.audio_packets, gauges.twice.video_bytes),
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
         on_hardware: gauges
             .meter
@@ -931,6 +938,7 @@ async fn meeting<W: World>(
                 view.reply = Some(reply);
             });
         }
+        gauges.twice = participant.control().twice().await;
         refresh(
             view,
             &participant,

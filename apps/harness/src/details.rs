@@ -566,6 +566,9 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if let Some(kind) = view.network {
         ui.label(dim(&format!("This machine is {kind}.")));
     }
+    let (packets, bytes) = view.details.twice;
+    ui.label(number(words::twice_line(packets, bytes)))
+        .on_hover_text(words::TWICE_SAID);
     small_map(ui, map);
 
     heading(ui, "Your links");
