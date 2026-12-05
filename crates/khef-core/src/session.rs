@@ -39,6 +39,7 @@
 //! Anything the peer does that the draft forbids closes the session; the reason is kept for
 //! the log. Nothing here panics on input.
 
+use core::time::Duration;
 use palaver_moq_wire::{
     Datagram, Error, Frame, FullTrackName, Kvp, Message, Namespace, ObjectBody, PADDING_DATAGRAM,
     Params, Publish, PublishDone, Reader, RequestError, RequestOk, RequestUpdate, Setup,
@@ -173,8 +174,13 @@ pub enum Event {
     GroupWanted { request: StreamId, group: u64 },
     /// The peer accepted our subscription. The track's groups will carry `alias`.
     Subscribed { request: StreamId, alias: u64 },
-    /// The peer refused our subscription, or abandoned it.
-    SubscribeRefused { request: StreamId, code: u64 },
+    /// The peer refused our subscription, or abandoned it. With `retry_after`, it said
+    /// when to ask again: it cannot serve the track now, and expects to soon.
+    SubscribeRefused {
+        request: StreamId,
+        code: u64,
+        retry_after: Option<Duration>,
+    },
     /// The peer ended a subscription it had accepted: the track is over.
     SubscriptionEnded { request: StreamId },
     /// Bytes of one group of a track we subscribed to, as they arrived. The first bytes
@@ -764,6 +770,25 @@ impl Session {
         self.reject(request, code, reason);
     }
 
+    /// Refuse a request the peer made, for now: it is told to ask again after
+    /// `retry_after` (the draft's field for that, in a request's refusal).
+    pub fn refuse_for_now(&mut self, request: StreamId, code: u64, retry_after: Duration) {
+        if !matches!(
+            self.incoming.get(&request),
+            Some(Incoming::TracksPending { .. } | Incoming::SubscribePending)
+        ) {
+            return;
+        }
+        self.incoming.insert(request, Incoming::Done);
+        let error = Message::RequestError(RequestError {
+            code,
+            retry_after: Some(retry_after),
+            reason: String::from("not yet"),
+            redirect: None,
+        });
+        self.send_message(request, &error, true);
+    }
+
     /// Give up a request for tracks we made.
     pub fn unsubscribe_tracks(&mut self, request: StreamId) {
         if matches!(self.outgoing.get(&request), Some(Outgoing::Tracks { .. })) {
@@ -1220,6 +1245,7 @@ impl Session {
                 self.events.push_back(Event::SubscribeRefused {
                     request: stream,
                     code: 0,
+                    retry_after: None,
                 });
             }
             None => {}
@@ -1490,6 +1516,7 @@ impl Session {
                 Event::SubscribeRefused {
                     request: stream,
                     code: error.code,
+                    retry_after: error.retry_after,
                 }
             }
             // The publisher ends the track.

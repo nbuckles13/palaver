@@ -38,12 +38,25 @@ pub struct VideoConfig {
     /// How long after a neighbour refuses or ends a track before it is asked again. (It
     /// may only not have had the plan yet.)
     pub retry_after: Duration,
+    /// When a neighbour is told to ask again that asked for a track this khef is
+    /// still being sent by that neighbour, while the way to it changes: soon.
+    pub not_yet: Duration,
+    /// How long a neighbour that was asked for a track is given to begin a group of
+    /// it before it is asked afresh; twice as long each time after, up to
+    /// `patience_most`. Whatever went astray between here and the camera (a request
+    /// forgotten, a key frame not asked for) is put right by asking again; a camera
+    /// that has nothing to send costs little to go on asking.
+    pub patience: Duration,
+    pub patience_most: Duration,
 }
 
 impl Default for VideoConfig {
     fn default() -> Self {
         Self {
             retry_after: Duration::from_millis(500),
+            not_yet: Duration::from_millis(100),
+            patience: Duration::from_secs(3),
+            patience_most: Duration::from_secs(30),
         }
     }
 }
@@ -125,6 +138,9 @@ pub(super) struct Watched<N> {
     outstanding: Option<u64>,
     /// When to ask the neighbour again, after it said no.
     retry: Option<Timestamp>,
+    /// When the neighbour asked will have had long enough to begin a group, and how
+    /// long it was given: `None` once it has begun one.
+    overdue: Option<(Timestamp, Duration)>,
 }
 
 impl<N> Default for Watched<N> {
@@ -140,6 +156,7 @@ impl<N> Default for Watched<N> {
             largest: None,
             outstanding: None,
             retry: None,
+            overdue: None,
         }
     }
 }
@@ -260,9 +277,11 @@ impl<N: Ord + Clone> Khef<N> {
 
     /// When the khef next has something to do for video, if it does.
     pub(super) fn video_wake(&self) -> Option<Timestamp> {
+        let overdue = |watched: &Watched<N>| watched.overdue.map(|(at, _)| at);
         self.watching
             .values()
-            .filter_map(|watched| watched.retry)
+            .flat_map(|watched| [watched.retry, overdue(watched)])
+            .flatten()
             .min()
     }
 
@@ -277,6 +296,7 @@ impl<N: Ord + Clone> Khef<N> {
                 watched.retry = None;
                 self.feed(alias, true, now);
             }
+            self.ask_afresh(alias, now);
         }
     }
 
@@ -301,6 +321,7 @@ impl<N: Ord + Clone> Khef<N> {
             }
             if watched.upstream.as_ref().is_some_and(|(up, _)| up == peer) {
                 watched.upstream = None;
+                watched.overdue = None;
                 self.lost(alias, now);
                 // Asked again when a link to that neighbour is up, or the plan changes.
                 if let Some(watched) = self.watching.get_mut(&alias) {
@@ -348,11 +369,20 @@ impl<N: Ord + Clone> Khef<N> {
                 }
             }
             Event::SubscribeRefused { request, .. } | Event::SubscriptionEnded { request } => {
+                // Asked again when the neighbour said to, if it said.
+                let after = match event {
+                    Event::SubscribeRefused { retry_after, .. } => retry_after,
+                    _ => None,
+                };
                 if let Some(alias) = self.asked_of(peer, request) {
                     if let Some(watched) = self.watching.get_mut(&alias) {
                         watched.upstream = None;
+                        watched.overdue = None;
                     }
                     self.lost(alias, now);
+                    if let (Some(after), Some(watched)) = (after, self.watching.get_mut(&alias)) {
+                        watched.retry = Some(now.saturating_add(after));
+                    }
                 }
                 let aliases: Vec<u64> = self.watching.keys().copied().collect();
                 for alias in aliases {
@@ -411,6 +441,27 @@ impl<N: Ord + Clone> Khef<N> {
         new_group: Option<u64>,
         now: Timestamp,
     ) {
+        // A track this khef is still being sent by the very neighbour that asks: the
+        // way to it is changing, and will soon be the other way about. Not yet.
+        let still_from_there = self
+            .video
+            .tracks
+            .iter()
+            .find(|(_, route)| route.name == *track)
+            .and_then(|(alias, _)| self.watching.get(alias))
+            .is_some_and(|watched| {
+                let from =
+                    |way: &Option<(N, StreamId)>| way.as_ref().is_some_and(|(up, _)| up == peer);
+                from(&watched.upstream) || from(&watched.leaving)
+            });
+        if still_from_there {
+            let soon = self.config.video.not_yet;
+            if let Some(link) = self.links.get_mut(peer) {
+                link.session.refuse_for_now(request, NOT_SUPPORTED, soon);
+            }
+            self.pump(peer, now);
+            return;
+        }
         let found = self
             .video
             .tracks
@@ -508,6 +559,10 @@ impl<N: Ord + Clone> Khef<N> {
                     watched.upstream = Some((up.clone(), request));
                     watched.outstanding = Some(0);
                     watched.retry = None;
+                    // Longer each time it has had to be asked afresh.
+                    let patience = self.config.video.patience;
+                    let given = watched.overdue.map_or(patience, |(_, given)| given);
+                    watched.overdue = Some((now.saturating_add(given), given));
                 }
                 self.pump(&up, now);
             }
@@ -560,6 +615,7 @@ impl<N: Ord + Clone> Khef<N> {
                 // The new way has begun the group the old way began: it is taken over
                 // where it stands, if it is still part way.
                 watched.proven = true;
+                watched.overdue = None;
                 let old = watched.open.iter().find_map(|(from, open)| {
                     (matches!(from, Origin::Leaving(_)) && open.group == piece.group)
                         .then_some(*from)
@@ -574,6 +630,10 @@ impl<N: Ord + Clone> Khef<N> {
                 watched.largest = Some(piece.group);
                 watched.outstanding = None;
                 watched.proven |= turning && matches!(origin, Origin::Stream(_));
+            }
+            if matches!(origin, Origin::Stream(_)) {
+                // The neighbour asked has begun a group: it is not overdue.
+                watched.overdue = None;
             }
             let mut to = Vec::new();
             for peer in watched.links.keys() {
@@ -646,6 +706,7 @@ impl<N: Ord + Clone> Khef<N> {
         watched.outstanding = None;
         watched.retry = None;
         watched.proven = false;
+        watched.overdue = None;
         let mut given_up = None;
         if watched.leaving.is_some() {
             // Already changing: what was asked and has not delivered is given up, and
@@ -776,6 +837,7 @@ impl<N: Ord + Clone> Khef<N> {
             });
         }
         watched.proven = false;
+        watched.overdue = None;
         let ways = [watched.upstream.take(), watched.leaving.take()];
         let open: Vec<Origin> = watched.open.keys().copied().collect();
         for (up, request) in ways.into_iter().flatten() {
@@ -786,6 +848,43 @@ impl<N: Ord + Clone> Khef<N> {
         }
         for origin in open {
             self.drop_group(alias, origin, now);
+        }
+    }
+
+    /// Ask afresh a neighbour that was asked for a track and has begun no group of it
+    /// in the time it was given: the request is given up and made again, with a key
+    /// frame asked for as every beginning asks. It is given twice as long next time.
+    ///
+    /// Whatever went astray on the way to the camera and back is put right so: a
+    /// request a khef forgot, a key frame nobody passed on. What still comes by an
+    /// old way, while the way is changing, goes on coming.
+    fn ask_afresh(&mut self, alias: u64, now: Timestamp) {
+        let most = self.config.video.patience_most;
+        let Some(watched) = self.watching.get_mut(&alias) else {
+            return;
+        };
+        let Some((at, given)) = watched.overdue else {
+            return;
+        };
+        if at > now {
+            return;
+        }
+        let Some((up, request)) = watched.upstream.take() else {
+            watched.overdue = None;
+            return;
+        };
+        watched.overdue = Some((now, given.saturating_mul(2).min(most)));
+        watched.outstanding = None;
+        if let Some(link) = self.links.get_mut(&up) {
+            link.session.unsubscribe(request);
+        }
+        self.pump(&up, now);
+        self.feed(alias, true, now);
+        // Not asked again after all (the link has gone): there is nothing to wait for.
+        if let Some(watched) = self.watching.get_mut(&alias)
+            && watched.upstream.is_none()
+        {
+            watched.overdue = None;
         }
     }
 

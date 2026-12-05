@@ -745,7 +745,8 @@ fn one_track_is_asked_for_by_name_and_answered_with_its_alias() {
             },
             Event::SubscribeRefused {
                 request: second,
-                code: NOT_SUPPORTED
+                code: NOT_SUPPORTED,
+                retry_after: None,
             },
         ]
     );
