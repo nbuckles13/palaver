@@ -20,7 +20,7 @@
 
 use crate::{NodeId, Rng, World};
 use palaver_khef_core::{
-    Action, AudioOut, GroupReader, GroupWriter, LinkWatchConfig, Role, StreamId, StreamKind,
+    Action, AudioOut, GroupReader, GroupWriter, LinkWatchConfig, Role, StreamId, StreamKind, Twice,
 };
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_node::{Config, Counters, Node, Output};
@@ -339,6 +339,15 @@ impl Meeting {
             }
             self.carry_out(node);
         }
+    }
+
+    /// What has come to `node`'s khef that it already had, or had no more use for.
+    #[must_use]
+    pub fn twice(&self, node: NodeId) -> Twice {
+        self.nodes
+            .get(&node)
+            .map(|member| member.node.twice())
+            .unwrap_or_default()
     }
 
     /// Ask `node`, as conductor, to move someone in the audio tree: who, from whom and

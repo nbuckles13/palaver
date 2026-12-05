@@ -980,6 +980,11 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     });
     desk.click("Details");
     desk.click("Lab");
+    // What has come to this machine twice is said with the wiring, in the Network tab.
+    desk.show(|view| view.details.twice = (12, 34_000));
+    desk.click("Network");
+    assert!(desk.shows("came twice · sound 12 packets (240 ms) · pictures 34 kB"));
+    desk.click("Lab");
     // Bo conducts: the button is there, and says why it cannot be pressed.
     assert!(desk.shows(words::MOVE_SOMEONE));
     assert!(desk.shows(&words::move_not_here(Some("Bo"))));

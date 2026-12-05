@@ -5,6 +5,7 @@
     reason = "a test may stop where it stands"
 )]
 
+use palaver_khef_core::{Twice, VideoConfig};
 use palaver_proto::Edge;
 use palaver_sim::NodeId;
 use palaver_sim::meeting::Meeting;
@@ -287,6 +288,9 @@ fn the_conductor_moves_someone_when_asked_and_neither_sound_nor_picture_is_lost(
     }
 }
 
+/// How long between two frames of a camera, and two packets of a talker, in these tests.
+const TICK: Duration = Duration::from_millis(33);
+
 fn moved_about_with_nothing_lost(seed: u64) {
     let mut m = gathered(6, seed);
     // Only the conductor can; and it moves one after another, round the meeting.
@@ -298,11 +302,56 @@ fn moved_about_with_nothing_lost(seed: u64) {
     m.run_for(SECOND);
     let mut cameras: Vec<Camera> = (0..6).map(Camera::of).collect();
     let mut moved = Vec::new();
-    for tick in 0..300u64 {
-        if tick % 60 == 30 {
+    // What a move costs: while the old way and the new both carry, a khef is given
+    // some of the sound and the pictures twice. How much is bounded by how long the
+    // two overlap, which is how long the news that the new way carries takes to
+    // reach the conductor and its plan to come back.
+    let overlap = palaver_control::REPORT_MIN_GAP + Duration::from_millis(200);
+    let ticks = |time: Duration| u64::try_from(time.as_millis() / TICK.as_millis()).unwrap() + 1;
+    // A picture's way may turn a little later: a khef asked for a track it is still
+    // being sent by the asker says no, and is asked again in a while.
+    let turned = overlap + VideoConfig::default().retry_after + Duration::from_millis(200);
+    // Of sound: what two talkers say in that time, a packet each a tick.
+    let most_sound = 2 * ticks(overlap);
+    // Of pictures: the start of a group or two, for each of the two tracks a khef
+    // may have turning at once. A frame here is a dozen bytes with what wraps it.
+    let most_pictures = 4 * 12;
+    let twice = |m: &Meeting| -> Vec<Twice> { (0..6).map(|node| m.twice(node)).collect() };
+    let mut before = twice(&m);
+    for tick in 0..450u64 {
+        // A move every three seconds.
+        let since = tick % 90;
+        if since == 30 {
+            // While the wiring stood still, nothing came twice.
+            assert_eq!(twice(&m), before, "seed {seed}, before the move at {tick}");
             let [who, from, to] = m.move_someone(0).unwrap();
             assert!(who != 0 && to != from);
             moved.push(who);
+        }
+        if since == 30 + ticks(overlap) {
+            // The old link is let go.
+            let plan = m.plan_of(0).unwrap();
+            assert!(
+                plan.audio_retiring.is_empty(),
+                "seed {seed}: still retiring"
+            );
+        }
+        if since == 30 + ticks(turned) {
+            // The move is over, and what came twice is little.
+            let after = twice(&m);
+            for (node, (was, is)) in before.iter().zip(&after).enumerate() {
+                let sound = is.audio_packets - was.audio_packets;
+                let pictures = is.video_bytes - was.video_bytes;
+                assert!(
+                    sound <= most_sound,
+                    "seed {seed}: {sound} packets twice at {node}"
+                );
+                assert!(
+                    pictures <= most_pictures,
+                    "seed {seed}: {pictures} bytes twice at {node}"
+                );
+            }
+            before = after;
         }
         for camera in &mut cameras {
             camera.roll(&mut m);
@@ -310,11 +359,12 @@ fn moved_about_with_nothing_lost(seed: u64) {
         for speaker in [1, 4] {
             assert!(m.speak(speaker, tick, 100));
         }
-        m.run_for(Duration::from_millis(33));
+        m.run_for(TICK);
     }
     m.run_for(SECOND);
     settle(&mut m);
     assert_eq!(moved.len(), 5);
+    assert_eq!(twice(&m), before, "seed {seed}, after the last move");
     assert!(m.plan_of(0).unwrap().audio_retiring.is_empty());
 
     for (watcher, of) in watching {
@@ -335,7 +385,7 @@ fn moved_about_with_nothing_lost(seed: u64) {
             if listener != speaker {
                 let alias = m.microphone_alias(listener, speaker).unwrap();
                 let heard = m.heard_by(listener).iter().filter(|(a, _)| *a == alias);
-                assert_eq!(heard.count(), 300, "{listener} of {speaker}");
+                assert_eq!(heard.count(), 450, "{listener} of {speaker}");
             }
         }
     }

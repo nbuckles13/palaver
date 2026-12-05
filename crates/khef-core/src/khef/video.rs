@@ -371,6 +371,10 @@ impl<N: Ord + Clone> Khef<N> {
                     .watching
                     .get(&alias)
                     .and_then(|watched| watched.origin(peer, stream));
+                if origin.is_none() {
+                    // From a neighbour the track is no longer taken from.
+                    self.video_unused = self.video_unused.saturating_add(bytes.len() as u64);
+                }
                 if let Some(origin) = origin {
                     let piece = Piece {
                         group,
@@ -591,11 +595,14 @@ impl<N: Ord + Clone> Khef<N> {
         }
         // Whoever began to watch after the group did waits for the next.
         let Some(open) = watched.open.get_mut(&origin) else {
+            // A group that came by the other way first, or one given up.
+            self.video_unused = self.video_unused.saturating_add(piece.bytes.len() as u64);
             self.let_go(alias, now);
             return;
         };
         let mut bytes = piece.bytes;
         let let_by = open.skip.min(bytes.len());
+        self.video_unused = self.video_unused.saturating_add(let_by as u64);
         bytes.drain(..let_by);
         open.skip = open.skip.saturating_sub(let_by);
         open.sent = open.sent.saturating_add(bytes.len());
