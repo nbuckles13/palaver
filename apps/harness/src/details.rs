@@ -79,7 +79,16 @@ pub struct Chosen {
     /// own), and whether the speaker was just asked to be tried.
     pub microphone: Option<Option<String>>,
     pub speaker: Option<Option<String>>,
-    pub try_speaker: bool,
+    pub asked: Option<Ask>,
+}
+
+/// Something just asked for in the details, for the window to see to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// To play the sound the speaker is tried by.
+    TrySpeaker,
+    /// Of whoever conducts, in the Lab: to move someone in the wiring.
+    MoveSomeone,
 }
 
 impl Chosen {
@@ -320,7 +329,7 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Tab::Video => video(ui, view, chosen, own),
         Tab::Network => network(ui, view, chosen),
         Tab::System => system(ui, view, chosen, own),
-        Tab::Lab => lab(ui, own),
+        Tab::Lab => lab(ui, own, Some((view, chosen))),
     }
 }
 
@@ -652,7 +661,9 @@ fn small_map(ui: &mut Ui, map: &Map) {
         )
     };
     for (one, other, sound) in &map.links {
-        let stroke = if *sound {
+        let stroke = if map.is_retiring(*one, *other) {
+            Stroke::new(1.5, ember::EMBER)
+        } else if *sound {
             Stroke::new(1.5, ember::QUIET)
         } else {
             Stroke::new(1.0, ember::LINE)
@@ -698,6 +709,7 @@ fn legend(ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         line(ui, Stroke::new(1.5, ember::QUIET), words::LEGEND_SOUND);
         line(ui, Stroke::new(1.0, ember::LINE), words::LEGEND_SPARE);
+        line(ui, Stroke::new(1.5, ember::EMBER), words::LEGEND_RETIRING);
         dot(ui, ember::GROUND, Stroke::new(2.0, ember::EMBER), "You");
         dot(ui, ember::TEXT, Stroke::NONE, words::LEGEND_CONDUCTS);
     });
@@ -837,10 +849,12 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         if !own.speakers.names.is_empty() {
             let picked = own.devices.speaker.as_deref();
             chosen.speaker = sound_chooser(ui, "details-speaker", 240.0, &own.speakers, picked);
-            chosen.try_speaker = ui
+            let tried = ui
                 .button(words::TRY_SPEAKER)
-                .on_hover_text(words::TRY_SPEAKER_SAID)
-                .clicked();
+                .on_hover_text(words::TRY_SPEAKER_SAID);
+            if tried.clicked() {
+                chosen.asked = Some(Ask::TrySpeaker);
+            }
         }
     });
     device(ui, "Camera", &camera, |ui| {
@@ -1058,12 +1072,31 @@ pub fn lab_alone(ui: &mut Ui, own: &Own) {
     ui.set_max_width(ui.available_width());
     heading(ui, "Lab");
     ui.separator();
-    lab(ui, own);
+    lab(ui, own, None);
+}
+
+/// The Lab's way to try the wiring: whoever conducts moves someone, and says whom.
+fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
+    heading(ui, "Wiring");
+    let map = &view.details.map;
+    let conducts = map.places.iter().any(|place| place.me && place.conducts);
+    let ask = ui
+        .add_enabled(conducts, egui::Button::new(words::MOVE_SOMEONE))
+        .on_hover_text(words::MOVE_SOMEONE_SAID)
+        .on_disabled_hover_text(words::MOVE_SOMEONE_SAID);
+    if ask.clicked() {
+        chosen.asked = Some(Ask::MoveSomeone);
+    }
+    if !conducts {
+        ui.label(dim(&words::move_not_here(map.conductor())));
+    } else if let Some(moved) = &view.moved {
+        ui.label(RichText::new(moved).small().color(ember::QUIET));
+    }
 }
 
 /// The numbers that are otherwise fixed in the code, to be changed while the program
 /// runs. What is changed is kept from one run to the next, and said to be.
-fn lab(ui: &mut Ui, own: &Own) {
+fn lab(ui: &mut Ui, own: &Own, meeting: Option<(&View, &mut Chosen)>) {
     let Some(bench) = &own.bench else {
         ui.label(dim("Nothing can be changed here."));
         return;
@@ -1082,6 +1115,10 @@ fn lab(ui: &mut Ui, own: &Own) {
     } else {
         let said = RichText::new(words::LAB_CHANGED_SAID).small();
         ui.label(said.color(ember::EMBER));
+    }
+    // In a meeting, its wiring can be tried too.
+    if let Some((view, chosen)) = meeting {
+        lab_wiring(ui, view, chosen);
     }
     lab_sound(ui, &mut lab);
     lab_shown(ui, &mut lab);

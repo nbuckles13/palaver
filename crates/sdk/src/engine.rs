@@ -102,6 +102,9 @@ pub struct Status {
     /// sound is forwarded along, which make a tree.
     pub peerings: Vec<(ParticipantId, ParticipantId)>,
     pub audio_tree: Vec<(ParticipantId, ParticipantId)>,
+    /// Connections sound still travels along beside the tree, on their way out of it:
+    /// there only while the tree is being changed under the meeting.
+    pub audio_retiring: Vec<(ParticipantId, ParticipantId)>,
     /// Everyone in the plan's roster, this node included.
     pub roster: Vec<ParticipantId>,
     /// The name each of the roster chose, in the same order. Redacted in debug output.
@@ -207,6 +210,7 @@ enum Command {
     Reach(Vec<Peer>),
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
+    Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
     Audio {
         group: u64,
         level: u8,
@@ -577,6 +581,16 @@ impl Controller {
         answered.await.unwrap_or_default()
     }
 
+    /// As conductor: move someone in the audio tree, for the sake of moving one, to
+    /// see that nothing is lost when the tree changes under a meeting. Says who, from
+    /// whom and to whom; `None` if this node does not conduct, a move is still under
+    /// way, or there is none to make.
+    pub async fn move_someone(&self) -> Option<[ParticipantId; 3]> {
+        let (answer, answered) = oneshot::channel();
+        self.commands.send(Command::Move(answer)).await.ok()?;
+        answered.await.ok().flatten()
+    }
+
     /// Stop the node: close its endpoint and every connection.
     pub async fn stop(&self) {
         let _ = self.commands.send(Command::Stop).await;
@@ -736,6 +750,9 @@ impl<E: Endpoint> Run<E> {
             Command::Create => self.node.create_meeting(now),
             // Taken before it gets here: it ends the loop.
             Command::Stop => {}
+            Command::Move(answer) => {
+                let _ = answer.send(self.node.move_someone(now));
+            }
             Command::Links(answer) => {
                 let gauges = self
                     .links
@@ -1026,6 +1043,9 @@ impl<E: Endpoint> Run<E> {
                 .map_or_else(Vec::new, |plan| plan.peerings.iter().map(pair).collect()),
             audio_tree: self.node.plan().map_or_else(Vec::new, |plan| {
                 plan.audio_overlay.iter().map(pair).collect()
+            }),
+            audio_retiring: self.node.plan().map_or_else(Vec::new, |plan| {
+                plan.audio_retiring.iter().map(pair).collect()
             }),
             roster: self.node.plan().map_or_else(Vec::new, |plan| {
                 plan.roster

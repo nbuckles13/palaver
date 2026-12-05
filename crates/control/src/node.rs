@@ -22,7 +22,7 @@ use palaver_proto::{
     PlanStamp, Redacted, Report, Signer, Timestamp, Verifier, WIDE_ALIAS_START,
 };
 pub use palaver_topology::Rule;
-use palaver_topology::{Input, ReportedLink, Wiring, retiring, wire};
+use palaver_topology::{Input, ReportedLink, Wiring, a_move, retiring, wire};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -126,12 +126,15 @@ struct Heard {
 }
 
 /// Whether two reports from one node would lead the conductor to the same plan: the same
-/// identity, the same tracks on offer, the same links, the same
+/// identity, the same tracks on offer, the same links carrying audio or not, the same
 /// unreachable nodes. Round-trip
 /// times are left out: they move all the time, and matter only when an edge is next chosen.
 fn same_for_planning(old: &Report, new: &Report) -> bool {
-    let paths =
-        |report: &Report| -> Vec<_> { report.links.iter().map(|link| link.peer.clone()).collect() };
+    // That a link has begun to carry audio is what lets the link it replaces go.
+    let paths = |report: &Report| -> Vec<_> {
+        let links = report.links.iter();
+        links.map(|link| (link.peer.clone(), link.audio)).collect()
+    };
     old.key == new.key
         && old.name == new.name
         && old.tracks == new.tracks
@@ -161,6 +164,10 @@ pub struct Node<S, V> {
     /// and from when. Each with the lower id first. Kept by the conductor.
     quiet: BTreeMap<(ParticipantId, ParticipantId), Timestamp>,
     barred: BTreeMap<(ParticipantId, ParticipantId), Timestamp>,
+    /// A tree to start the next plan from in place of the one in force: how a move
+    /// asked of the conductor is made. And how many have been asked.
+    nudge: Option<Vec<Edge>>,
+    moves: usize,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
     /// How this node wires a meeting when it conducts.
@@ -194,9 +201,48 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             lost: BTreeMap::new(),
             quiet: BTreeMap::new(),
             barred: BTreeMap::new(),
+            nudge: None,
+            moves: 0,
             conducting: None,
             rule: wire,
         }
+    }
+
+    /// As conductor: move someone in the audio tree, for the sake of moving one. Whoever
+    /// it is hangs from another node in the next plan, and loses nothing on the way.
+    /// Says who, from whom and to whom; `None` if this node does not conduct, a move
+    /// is still under way, or there is none to make.
+    pub fn move_someone(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+        self.conducting.as_ref()?;
+        let held = self.plan.as_ref()?;
+        if !held.audio_retiring.is_empty() || self.nudge.is_some() {
+            return None;
+        }
+        // Not to somewhere either end says it cannot reach, or found to carry nothing.
+        let mut cannot: BTreeSet<(ParticipantId, ParticipantId)> = BTreeSet::new();
+        let own = core::iter::once((&self.me, self.view.unreachable.as_slice()));
+        let theirs = self
+            .fresh(now)
+            .map(|(id, report)| (id, report.unreachable.as_slice()));
+        for (from, peers) in own.chain(theirs) {
+            cannot.extend(peers.iter().map(|peer| (from.clone(), peer.clone())));
+        }
+        cannot.extend(self.barred.keys().cloned());
+        let can = |a: &ParticipantId, b: &ParticipantId| {
+            !cannot.contains(&(a.clone(), b.clone())) && !cannot.contains(&(b.clone(), a.clone()))
+        };
+        let (who, from, to) = a_move(&held.audio_overlay, &self.me, can, self.moves)?;
+        self.moves = self.moves.wrapping_add(1);
+        let old = |edge: &&Edge| {
+            !((edge.0 == who && edge.1 == from) || (edge.0 == from && edge.1 == who))
+        };
+        let mut tree: Vec<Edge> = held.audio_overlay.iter().filter(old).cloned().collect();
+        tree.push(Edge(who.clone(), to.clone()));
+        self.nudge = Some(tree);
+        if let Some(conducting) = &mut self.conducting {
+            conducting.stale = true;
+        }
+        Some([who, from, to])
     }
 
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
@@ -642,6 +688,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
             None => (Vec::new(), Vec::new()),
         };
+        // A move that was asked for: the rule starts from the tree with it made.
+        let previous_audio_overlay = self.nudge.clone().unwrap_or(previous_audio_overlay);
         let wiring = (self.rule)(&Input {
             members: roster.iter().map(|(id, _, _)| id.clone()).collect(),
             root: Some(self.me.clone()),
@@ -736,6 +784,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             return None;
         }
         let mut next = self.draft(term, now);
+        // Whatever came of a move that was asked for, it has been tried.
+        self.nudge = None;
         if let Some(held) = &self.plan {
             next.stamp = held.stamp;
             if next == *held {
