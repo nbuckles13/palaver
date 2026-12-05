@@ -58,6 +58,13 @@ pub struct KhefConfig {
     pub video: VideoConfig,
 }
 
+/// What came to a khef more than once, or after it was wanted: see [`Khef::twice`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Twice {
+    pub audio_packets: u64,
+    pub video_bytes: u64,
+}
+
 /// What the plan says about audio, as far as this khef is concerned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioPlan<N> {
@@ -167,6 +174,8 @@ pub struct Khef<N> {
     client: TopN<u64>,
     dedupe: Dedupe<u64>,
     video: VideoPlan<N>,
+    /// Bytes of video that arrived and were not passed on: see [`Khef::twice`].
+    video_unused: u64,
     watching: BTreeMap<u64, video::Watched<N>>,
     outputs: VecDeque<Output<N>>,
 }
@@ -187,6 +196,7 @@ impl<N: Ord + Clone> Khef<N> {
             client: TopN::new(TopNConfig::default()),
             dedupe: Dedupe::new(AUDIO_DEDUPE_WINDOW),
             video: VideoPlan::default(),
+            video_unused: 0,
             watching: BTreeMap::new(),
             outputs: VecDeque::new(),
         }
@@ -406,6 +416,20 @@ impl<N: Ord + Clone> Khef<N> {
                 self.links.insert(peer.clone(), link);
             }
             self.pump(&peer, now);
+        }
+    }
+
+    /// What has come to this khef that it already had, or had no more use for: packets
+    /// of audio that had come by another link, and bytes of video that came by a way
+    /// the track is no longer taken from, or again by a second.
+    ///
+    /// None of either while the wiring stands still. While it changes, the old way
+    /// and the new both carry for a moment, and this is what that costs.
+    #[must_use]
+    pub const fn twice(&self) -> Twice {
+        Twice {
+            audio_packets: self.dedupe.duplicates(),
+            video_bytes: self.video_unused,
         }
     }
 

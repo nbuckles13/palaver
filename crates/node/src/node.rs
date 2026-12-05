@@ -230,6 +230,13 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.counters
     }
 
+    /// What has come to this node's khef that it already had, or had no more use for:
+    /// see [`Khef::twice`].
+    #[must_use]
+    pub const fn twice(&self) -> palaver_khef_core::Twice {
+        self.khef.twice()
+    }
+
     /// The neighbours this node holds a link to, in order.
     pub fn links(&self) -> impl Iterator<Item = &ParticipantId> {
         self.links.keys()

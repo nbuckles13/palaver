@@ -25,6 +25,7 @@
 //! holders of the meeting secret get that far.
 
 use bytes::Bytes;
+pub use palaver_khef_core::Twice;
 use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind};
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_net::identity::{Ed25519, Identity, participant_id};
@@ -211,6 +212,7 @@ enum Command {
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
+    Twice(oneshot::Sender<Twice>),
     Audio {
         group: u64,
         level: u8,
@@ -581,6 +583,17 @@ impl Controller {
         answered.await.unwrap_or_default()
     }
 
+    /// What has come to this node that it already had, or had no more use for: packets
+    /// of sound and bytes of pictures, since it began. None while the wiring stands
+    /// still; while it changes, what the old way and the new both carrying costs.
+    pub async fn twice(&self) -> Twice {
+        let (answer, answered) = oneshot::channel();
+        if self.commands.send(Command::Twice(answer)).await.is_err() {
+            return Twice::default();
+        }
+        answered.await.unwrap_or_default()
+    }
+
     /// As conductor: move someone in the audio tree, for the sake of moving one, to
     /// see that nothing is lost when the tree changes under a meeting. Says who, from
     /// whom and to whom; `None` if this node does not conduct, a move is still under
@@ -750,6 +763,9 @@ impl<E: Endpoint> Run<E> {
             Command::Create => self.node.create_meeting(now),
             // Taken before it gets here: it ends the loop.
             Command::Stop => {}
+            Command::Twice(answer) => {
+                let _ = answer.send(self.node.twice());
+            }
             Command::Move(answer) => {
                 let _ = answer.send(self.node.move_someone(now));
             }
