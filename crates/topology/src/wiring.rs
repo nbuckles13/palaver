@@ -5,12 +5,19 @@
 //! - **Change as little as possible.** Every edge of the previous plan stays while both its
 //!   ends are members and neither reports the other unreachable. Audio that is flowing is not
 //!   disturbed by someone else joining.
-//! - **Audio tree.** What is left of the previous tree is a set of pieces; the piece holding
-//!   the root (the conductor) is grown by one edge at a time until it holds everyone. The
-//!   edge chosen is the best by, in order: a link that is already up, then one not
-//!   tried yet; the attachment point nearest the root; the
-//!   lowest round-trip time; the lowest ids. No node gets more than [`MAX_AUDIO_DEGREE`] tree
-//!   links unless that is the only way to reach someone.
+//! - **Audio tree.** What is left of the previous tree is a set of pieces; the largest is
+//!   grown by one edge at a time until it holds everyone. The edge chosen is the best by,
+//!   in order: a link that is already up, then one not tried yet; the attachment point
+//!   nearest the tree's middle; the lowest round-trip time; the lowest ids. No node gets
+//!   more than [`MAX_AUDIO_DEGREE`] tree links unless that is the only way to reach someone.
+//! - **The middle is the tree's own.** Depth is counted from the node of the tree that is
+//!   least far from its farthest (the lower id of two), not from whoever conducts: the
+//!   same tree is wired on in the same way whoever takes over the conducting.
+//! - **A newcomer is moved once.** Someone new is hung from a link that is already up (the
+//!   node that let it in), so that it hears at once, even where a place nearer the middle
+//!   is free. If one is, the plan says so ([`Wiring::placing`]) and makes the two peers;
+//!   when that link is up, the newcomer is hung there instead. Then, or if it cannot be,
+//!   the newcomer is settled. Nobody settled is moved.
 //! - **Peerings.** Every tree edge is a peering. Each node is then given peerings to its
 //!   nearest nodes until it has [`MIN_PEERINGS`], so the control flood has a second path and
 //!   a replacement tree edge is already connected when a neighbour leaves. Nodes that
@@ -46,8 +53,9 @@ pub struct ReportedLink {
 pub struct Input {
     /// Everyone in the meeting. Order and duplicates do not matter.
     pub members: Vec<ParticipantId>,
-    /// The audio tree is grown from this node: the conductor. `None`, or a node that is not a
-    /// member, means the lowest member id.
+    /// Where the first audio tree begins: whoever started the meeting. `None`, or a node
+    /// that is not a member, means the lowest member id. A tree that exists is grown from
+    /// its own middle, whoever this is.
     pub root: Option<ParticipantId>,
     /// Links as reported, by either end or both.
     pub links: Vec<ReportedLink>,
@@ -56,6 +64,9 @@ pub struct Input {
     /// The peerings and audio tree of the plan in force, if any.
     pub previous_peerings: Vec<Edge>,
     pub previous_audio_overlay: Vec<Edge>,
+    /// Who the plan in force was waiting to hang nearer the middle, each with the node
+    /// to hang it from: [`Wiring::placing`] as it was.
+    pub previous_placing: Vec<Edge>,
 }
 
 /// The result. Every edge has the lower id first; both lists are sorted.
@@ -66,6 +77,10 @@ pub struct Wiring {
     /// Members the audio tree could not reach: every pair that would connect them is reported
     /// unreachable. Sorted.
     pub unwired: Vec<ParticipantId>,
+    /// Newcomers that are to be hung nearer the middle of the tree once the link for it
+    /// is up: each with the node to hang it from, in that order. The two are peers
+    /// meanwhile. Sorted.
+    pub placing: Vec<Edge>,
 }
 
 /// How good a pair is to wire, best first.
@@ -194,6 +209,103 @@ fn depths(edges: &BTreeSet<Pair>, root: &ParticipantId) -> BTreeMap<ParticipantI
             }
         }
         frontier = next;
+    }
+    out
+}
+
+/// The middle of the tree: of its largest piece, the node least far from its farthest;
+/// of two such, the lower id. `None` if there is no tree.
+fn middle(edges: &BTreeSet<Pair>) -> Option<ParticipantId> {
+    let nodes: BTreeSet<&ParticipantId> = edges.iter().flat_map(|(a, b)| [a, b]).collect();
+    nodes
+        .into_iter()
+        .map(|node| {
+            let reached = depths(edges, node);
+            let farthest = reached.values().copied().max().unwrap_or(0);
+            (core::cmp::Reverse(reached.len()), farthest, node)
+        })
+        .min()
+        .map(|(_, _, node)| node.clone())
+}
+
+/// Hang `who` from `to` in place of the node it hangs from, if that is nearer the middle
+/// of the tree and the link for it is up. Returns whether `who` is still to be waited
+/// for: not if it was moved, nor if it cannot or need not be.
+fn place(
+    graph: &Graph,
+    root: &ParticipantId,
+    tree: &mut BTreeSet<Pair>,
+    (who, to): (&ParticipantId, &ParticipantId),
+) -> bool {
+    let degrees = degrees(tree);
+    let depth = depths(tree, root);
+    // Only someone at the edge is moved: nothing hangs from it to be moved with it.
+    let held = tree
+        .iter()
+        .find(|(a, b)| a == who || b == who)
+        .filter(|_| degree(&degrees, who) == 1)
+        .cloned();
+    let Some(held) = held else {
+        return false;
+    };
+    let from = if held.0 == *who { &held.1 } else { &held.0 };
+    let nearer = match (depth.get(to), depth.get(from)) {
+        (Some(to), Some(from)) => to < from,
+        _ => false,
+    };
+    let free = degree(&degrees, to) < MAX_AUDIO_DEGREE;
+    match graph.cost(who, to) {
+        Some(cost) if nearer && free => {
+            if cost.class == Class::Up {
+                tree.remove(&held);
+                tree.insert(pair(who, to));
+            }
+            cost.class != Class::Up
+        }
+        _ => false,
+    }
+}
+
+/// For each of `newcomers` hung at the edge of the tree, a place nearer its middle, if
+/// one is free and can be linked to: (who, to hang from whom). `waiting` are those
+/// already being waited for, whose places are spoken for.
+fn nearer_places(
+    graph: &Graph,
+    root: &ParticipantId,
+    tree: &BTreeSet<Pair>,
+    newcomers: &[ParticipantId],
+    waiting: &[(ParticipantId, ParticipantId)],
+) -> Vec<(ParticipantId, ParticipantId)> {
+    let depth = depths(tree, root);
+    let mut degrees = degrees(tree);
+    let mut unsettled: BTreeSet<&ParticipantId> = waiting.iter().map(|(who, _)| who).collect();
+    for (_, to) in waiting {
+        let count = degrees.entry(to.clone()).or_default();
+        *count = count.saturating_add(1);
+    }
+    let mut out = Vec::new();
+    for who in newcomers {
+        let held = tree.iter().find(|(a, b)| a == who || b == who);
+        let Some(held) = held.filter(|_| degree(&degrees, who) == 1) else {
+            continue;
+        };
+        let from = if held.0 == *who { &held.1 } else { &held.0 };
+        let Some(now) = depth.get(from) else {
+            continue;
+        };
+        // Not from another who may itself be moved.
+        let best = depth
+            .iter()
+            .filter(|(to, at)| *at < now && *to != who && !unsettled.contains(to))
+            .filter(|(to, _)| degree(&degrees, to) < MAX_AUDIO_DEGREE)
+            .filter_map(|(to, at)| Some((*at, graph.cost(who, to)?, to)))
+            .min();
+        if let Some((.., to)) = best {
+            let count = degrees.entry(to.clone()).or_default();
+            *count = count.saturating_add(1);
+            out.push((who.clone(), to.clone()));
+        }
+        unsettled.insert(who);
     }
     out
 }
@@ -352,23 +464,58 @@ pub fn a_move(
 #[must_use]
 pub fn wire(input: &Input) -> Wiring {
     let graph = Graph::new(input);
-    let root = input
+    let mut tree = loop_free(graph.kept(&input.previous_audio_overlay));
+    let first = input
         .root
         .as_ref()
         .filter(|root| graph.members.contains(*root))
         .or_else(|| graph.members.first());
-    let Some(root) = root else {
+    // The middle is that of the tree of those settled: someone hung where they hear at
+    // once, and waiting to be hung nearer, does not move the middle towards themselves.
+    let waiting: BTreeSet<&ParticipantId> =
+        input.previous_placing.iter().map(|edge| &edge.0).collect();
+    let mut settled = tree.clone();
+    settled.retain(|(a, b)| !waiting.contains(a) && !waiting.contains(b));
+    let root = middle(&settled).or_else(|| middle(&tree));
+    let Some(root) = root.or_else(|| first.cloned()) else {
         return Wiring::default();
     };
+    let root = &root;
 
-    let mut tree = loop_free(graph.kept(&input.previous_audio_overlay));
+    // Those the plan before was waiting to hang nearer the middle: hung there if the
+    // link is up, waited for still if it may yet be, and settled where they are if not.
+    let both = |edge: &&Edge| graph.members.contains(&edge.0) && graph.members.contains(&edge.1);
+    let mut placing: Vec<(ParticipantId, ParticipantId)> = Vec::new();
+    for Edge(who, to) in input.previous_placing.iter().filter(both) {
+        if place(&graph, root, &mut tree, (who, to)) {
+            placing.push((who.clone(), to.clone()));
+        }
+    }
+
+    let before = depths(&tree, root);
     grow_tree(&graph, root, &mut tree);
     // Pieces of the old tree that could not be joined to the root carry no audio; drop them.
     let reached = depths(&tree, root);
     tree.retain(|(a, _)| reached.contains_key(a));
+    // Someone new: not of the tree before. One whose place in it was lost with a node
+    // that left is hung again, and is not new.
+    let old: BTreeSet<&ParticipantId> = input
+        .previous_audio_overlay
+        .iter()
+        .flat_map(|edge| [&edge.0, &edge.1])
+        .collect();
+    let newcomers: Vec<ParticipantId> = reached
+        .keys()
+        .filter(|node| !before.contains_key(*node) && !old.contains(node))
+        .cloned()
+        .collect();
+    let found = nearer_places(&graph, root, &tree, &newcomers, &placing);
+    placing.extend(found);
+    placing.sort();
 
     let mut peerings = graph.kept(&input.previous_peerings);
     peerings.extend(tree.iter().cloned());
+    peerings.extend(placing.iter().map(|(who, to)| pair(who, to)));
     add_peerings(&graph, &mut peerings);
 
     Wiring {
@@ -380,6 +527,7 @@ pub fn wire(input: &Input) -> Wiring {
             .filter(|m| !reached.contains_key(*m))
             .cloned()
             .collect(),
+        placing: placing.into_iter().map(|(who, to)| Edge(who, to)).collect(),
     }
 }
 
@@ -412,8 +560,158 @@ mod tests {
         wire(&Input {
             previous_peerings: previous.peerings.clone(),
             previous_audio_overlay: previous.audio_overlay.clone(),
+            previous_placing: previous.placing.clone(),
             ..input
         })
+    }
+
+    /// Every pair of `nodes` linked, both ways.
+    fn all_linked(nodes: &[u8]) -> Vec<ReportedLink> {
+        let mut links = Vec::new();
+        for a in nodes {
+            for b in nodes.iter().filter(|b| *b != a) {
+                links.push(direct(*a, *b, 10));
+            }
+        }
+        links
+    }
+
+    /// A star about 1 with 2 and 3, and 4 hung from 3: its middle is 1, and 2 is at
+    /// its edge with room to spare.
+    fn star_and_one() -> Wiring {
+        let star = wire(&Input {
+            members: ids(1..=4),
+            root: Some(id(1)),
+            links: all_linked(&[1, 2, 3])
+                .into_iter()
+                .chain([direct(3, 4, 10), direct(4, 3, 10)])
+                .collect(),
+            previous_audio_overlay: vec![edge(1, 2), edge(1, 3), edge(3, 4)],
+            ..Input::default()
+        });
+        assert_eq!(star.audio_overlay, [edge(1, 2), edge(1, 3), edge(3, 4)]);
+        assert_eq!(star.placing, []);
+        star
+    }
+
+    #[test]
+    fn the_tree_is_grown_from_its_own_middle_whoever_conducts() {
+        // A line 1-2-3-4-5: its middle is 3. Someone new, linked to nobody yet, is hung
+        // from 3 whoever the first tree began with.
+        let line = vec![edge(1, 2), edge(2, 3), edge(3, 4), edge(4, 5)];
+        let wired = |root: u8| {
+            wire(&Input {
+                members: ids(1..=6),
+                root: Some(id(root)),
+                previous_audio_overlay: line.clone(),
+                ..Input::default()
+            })
+        };
+        let from_one = wired(1);
+        assert!(from_one.audio_overlay.contains(&edge(3, 6)));
+        assert_eq!(wired(5), from_one);
+        assert_eq!(wired(6), from_one);
+    }
+
+    #[test]
+    fn a_newcomer_is_hung_where_it_hears_at_once_and_moved_once_nearer_the_middle() {
+        let star = star_and_one();
+        // 5 comes in through 4, at the far edge: that link is up, and it is hung there.
+        let up = |more: Vec<ReportedLink>| -> Vec<ReportedLink> {
+            let mut links = all_linked(&[1, 2, 3]);
+            links.extend([direct(3, 4, 10), direct(4, 3, 10)]);
+            links.extend([direct(4, 5, 10), direct(5, 4, 10)]);
+            links.extend(more);
+            links
+        };
+        let input = |links| Input {
+            members: ids(1..=5),
+            links,
+            ..Input::default()
+        };
+        let joined = rewire(&star, input(up(vec![])));
+        assert_sound(&joined, &ids(1..=5));
+        assert!(joined.audio_overlay.contains(&edge(4, 5)));
+        // A place at the middle is free: the plan says it is wanted, and makes the peers.
+        assert_eq!(joined.placing, [Edge(id(5), id(1))]);
+        assert!(joined.peerings.contains(&edge(1, 5)));
+        // Until that link is up nothing moves.
+        let waiting = rewire(&joined, input(up(vec![])));
+        assert_eq!(waiting.audio_overlay, joined.audio_overlay);
+        assert_eq!(waiting.placing, joined.placing);
+        // When it is, 5 is hung from 1, and is settled.
+        let placed = rewire(
+            &waiting,
+            input(up(vec![direct(1, 5, 10), direct(5, 1, 10)])),
+        );
+        assert_sound(&placed, &ids(1..=5));
+        assert!(placed.audio_overlay.contains(&edge(1, 5)));
+        assert!(!placed.audio_overlay.contains(&edge(4, 5)));
+        assert_eq!(placed.placing, []);
+        // Nobody else was moved for it.
+        for kept in &star.audio_overlay {
+            assert!(placed.audio_overlay.contains(kept), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_newcomer_that_cannot_be_moved_is_settled_where_it_is() {
+        let star = star_and_one();
+        let mut links = all_linked(&[1, 2, 3]);
+        links.extend([direct(3, 4, 10), direct(4, 3, 10)]);
+        links.extend([direct(4, 5, 10), direct(5, 4, 10)]);
+        let input = |unreachable| Input {
+            members: ids(1..=5),
+            links: links.clone(),
+            unreachable,
+            ..Input::default()
+        };
+        let joined = rewire(&star, input(vec![]));
+        assert_eq!(joined.placing, [Edge(id(5), id(1))]);
+        // The link to the middle cannot be made: 5 stays, and is asked nothing more.
+        let stuck = rewire(&joined, input(vec![edge(1, 5)]));
+        assert_eq!(stuck.audio_overlay, joined.audio_overlay);
+        assert_eq!(stuck.placing, []);
+        // Nor is it thought of again later, though other places are free.
+        let later = rewire(&stuck, input(vec![edge(1, 5)]));
+        assert_eq!(later.audio_overlay, joined.audio_overlay);
+        assert_eq!(later.placing, []);
+    }
+
+    #[test]
+    fn nobody_settled_is_moved_though_a_nearer_place_is_free() {
+        // 4 hangs from 3 and is linked to 1, which has room. It was not new: it stays.
+        let star = star_and_one();
+        let mut links = all_linked(&[1, 2, 3, 4]);
+        links.retain(|link| !(link.from == id(2) && link.to == id(4)));
+        let again = rewire(
+            &star,
+            Input {
+                members: ids(1..=4),
+                links,
+                ..Input::default()
+            },
+        );
+        assert_eq!(again.audio_overlay, star.audio_overlay);
+        assert_eq!(again.placing, []);
+    }
+
+    #[test]
+    fn someone_whose_place_was_lost_with_another_is_hung_again_and_not_moved_after() {
+        // 3 leaves; 4, which hung from it, is hung again by a link that is up (to 2).
+        let star = star_and_one();
+        let mut links = all_linked(&[1, 2]);
+        links.extend([direct(2, 4, 10), direct(4, 2, 10)]);
+        let after = rewire(
+            &star,
+            Input {
+                members: vec![id(1), id(2), id(4)],
+                links,
+                ..Input::default()
+            },
+        );
+        assert_eq!(after.audio_overlay, [edge(1, 2), edge(2, 4)]);
+        assert_eq!(after.placing, [], "it is not new");
     }
 
     /// Panics unless `wiring` is sound for `members`: the audio edges form one tree over all

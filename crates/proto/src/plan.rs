@@ -20,6 +20,7 @@ const PEERING: u64 = 5;
 const AUDIO_LINK: u64 = 7;
 const SUCCESSOR: u64 = 9;
 const AUDIO_RETIRING: u64 = 11;
+const AUDIO_PLACING: u64 = 13;
 
 const MEMBER_KEY: u64 = 1;
 const MEMBER_TRACK: u64 = 5;
@@ -100,6 +101,10 @@ pub struct Plan {
     /// With the tree they may close a loop; a khef passes each packet on once. Empty
     /// except while the tree is being changed under a working meeting.
     pub audio_retiring: Vec<Edge>,
+    /// Newcomers that are to be hung nearer the middle of the tree once the link for
+    /// it is up: each with the node to hang it from, in that order. Carried in the
+    /// plan so that whoever conducts next knows who is settled and who is not.
+    pub audio_placing: Vec<Edge>,
     /// The N of top-N audio selection.
     pub audio_top_n: u64,
     /// The next small alias and the next wide alias to assign: each one more than any
@@ -194,6 +199,7 @@ impl Plan {
         let peerings: Vec<Vec<u8>> = self.peerings.iter().map(Edge::encode).collect();
         let overlay: Vec<Vec<u8>> = self.audio_overlay.iter().map(Edge::encode).collect();
         let retiring: Vec<Vec<u8>> = self.audio_retiring.iter().map(Edge::encode).collect();
+        let placing: Vec<Vec<u8>> = self.audio_placing.iter().map(Edge::encode).collect();
         let mut w = Writer::default();
         w.bytes(CONDUCTOR, self.conductor.as_bytes());
         w.int(STAMP, self.stamp.group_id());
@@ -211,6 +217,9 @@ impl Plan {
         }
         for e in &retiring {
             w.bytes(AUDIO_RETIRING, e);
+        }
+        for e in &placing {
+            w.bytes(AUDIO_PLACING, e);
         }
         for s in &self.successors {
             w.bytes(SUCCESSOR, s.as_bytes());
@@ -230,7 +239,7 @@ impl Plan {
         let (mut next_small_alias, mut next_wide_alias) = (None, None);
         let (mut roster, mut peerings, mut audio_overlay, mut successors) =
             (vec![], vec![], vec![], vec![]);
-        let mut audio_retiring = vec![];
+        let (mut audio_retiring, mut audio_placing) = (vec![], vec![]);
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -254,6 +263,9 @@ impl Plan {
                         Edge::decode(b)?,
                         "too many audio links",
                     )?;
+                }
+                (AUDIO_PLACING, Value::Bytes(b)) => {
+                    push(&mut audio_placing, Edge::decode(b)?, "too many audio links")?;
                 }
                 (SUCCESSOR, Value::Bytes(b)) => {
                     let id = ParticipantId::new(b).ok_or(DecodeError::Invalid("successor id"))?;
@@ -292,6 +304,7 @@ impl Plan {
             peerings,
             audio_overlay,
             audio_retiring,
+            audio_placing,
             audio_top_n: audio_top_n.ok_or(DecodeError::Missing("audio top-N"))?,
             next_small_alias,
             next_wide_alias,
@@ -507,6 +520,7 @@ mod tests {
             peerings: [line.clone(), vec![Edge(id_of(1), id_of(3))]].concat(),
             audio_overlay: line,
             audio_retiring: vec![Edge(id_of(1), id_of(4))],
+            audio_placing: vec![],
             audio_top_n: 3,
             next_small_alias: 10,
             next_wide_alias: WIDE_ALIAS_START + 10,

@@ -381,11 +381,22 @@ otherwise closed once the planned peerings are up.
 - **Phase 1 rule** (`topology::wire`; scoring and capacity come later):
   - *Change as little as possible*: every edge of the plan in force stays while both ends are
     in the roster and neither reports the other unreachable. A join disturbs nobody else.
-  - *Audio tree*: grown from the conductor one edge at a time. The edge chosen is the best by,
-    in order: a link already up, then a pair not tried yet;
-    the attachment point nearest the conductor; lowest round-trip time; lowest
-    ids. At most 4 tree links per node unless a node can be reached no other way, which bounds
-    a node's audio uplink to 4 × N tracks.
+  - *Audio tree*: grown from its own middle one edge at a time. The middle is the node of
+    the tree least far from its farthest (the lower id of two); the first tree begins with
+    whoever started the meeting. It is not whoever conducts: the same tree is wired on the
+    same way under another conductor. The edge chosen is the best by, in order: a link
+    already up, then a pair not tried yet; the attachment point nearest the middle; lowest
+    round-trip time; lowest ids. At most 4 tree links per node unless a node can be reached
+    no other way, which bounds a node's audio uplink to 4 × N tracks.
+  - *A newcomer is moved once.* Someone new is hung by a link that is up (to whoever let
+    it in), so that it hears at once. If a place nearer the middle is free, the plan names
+    it (`audio_placing`: who, and whom to hang it from) and makes the two peers; when both
+    report that link up, the next plan hangs the newcomer there, and the old link carries
+    on beside the tree until the new one does (as any change of the tree). If the link
+    cannot be made, or the place is no longer nearer or free, the newcomer stays. Either
+    way it is then settled, and nobody settled is moved. Someone hung again because the
+    node it hung from left is not new. The list is in the plan so that another conductor
+    knows who is settled.
   - *Peerings*: every tree edge, plus, for each node, its nearest nodes until it has two, so
     the control flood has a second path and a replacement tree edge is already connected. A
     node that already has six is passed over while another will do; otherwise the node

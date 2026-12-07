@@ -2,7 +2,7 @@
 //! node, over simulated links.
 #![expect(clippy::unwrap_used, reason = "a test may stop where it stands")]
 
-use palaver_proto::{Edge, PlanStamp, Timestamp};
+use palaver_proto::{Edge, ParticipantId, Plan, PlanStamp, Timestamp};
 use palaver_sim::meeting::Meeting;
 use palaver_topology::{Input, Wiring, wire};
 use std::time::Duration;
@@ -582,6 +582,93 @@ fn replaced_with_nothing_lost(seed: u64) {
                 assert_eq!(heard(&m, listener, speaker), 150, "{listener} of {speaker}");
             }
         }
+    }
+    assert_eq!(m.stats().sessions_closed, 0);
+}
+
+/// The most links between any two nodes of the audio tree.
+fn longest_way(plan: &Plan) -> usize {
+    let ends = |edge: &Edge| {
+        [
+            (edge.0.clone(), edge.1.clone()),
+            (edge.1.clone(), edge.0.clone()),
+        ]
+    };
+    let next: Vec<(ParticipantId, ParticipantId)> =
+        plan.audio_overlay.iter().flat_map(ends).collect();
+    let farthest_from = |start: &ParticipantId| {
+        let mut seen = vec![start.clone()];
+        let (mut edge, mut far) = (vec![start.clone()], 0);
+        loop {
+            let beyond: Vec<ParticipantId> = next
+                .iter()
+                .filter(|(from, to)| edge.contains(from) && !seen.contains(to))
+                .map(|(_, to)| to.clone())
+                .collect();
+            if beyond.is_empty() {
+                return far;
+            }
+            seen.extend(beyond.iter().cloned());
+            edge = beyond;
+            far += 1;
+        }
+    };
+    let nodes = next.iter().map(|(from, _)| from);
+    nodes.map(farthest_from).max().unwrap_or(0)
+}
+
+#[test]
+fn a_meeting_that_grows_as_a_chain_ends_up_shallow_and_no_voice_loses_a_frame() {
+    for seed in [31, 8, 54] {
+        grown_as_a_chain(seed);
+    }
+}
+
+fn grown_as_a_chain(seed: u64) {
+    let mut m = meeting(seed);
+    assert!(m.create(0));
+    // Whoever started talks the whole while.
+    let mut frame = 0;
+    let mut talk = |m: &mut Meeting, frames: u64| {
+        for _ in 0..frames {
+            assert!(m.speak(0, frame, 100));
+            frame += 1;
+            m.run_for(Duration::from_millis(20));
+        }
+    };
+    // Each comes in through the one before: every newcomer's one link is to the far
+    // end of the line.
+    let mut deepest = 0;
+    for node in 1..7 {
+        assert!(m.join(node, node - 1));
+        talk(&mut m, 100);
+        deepest = deepest.max(longest_way(m.plan_of(0).unwrap()));
+    }
+    talk(&mut m, 100);
+    settle(&mut m, 3 * SECOND);
+
+    // Each was hung from the one that let it in, and then, once, nearer the middle:
+    // seven in a line would be six links end to end.
+    let plan = m.plan_of(0).unwrap();
+    assert_eq!(plan.roster.len(), 7);
+    assert!(plan.audio_placing.is_empty() && plan.audio_retiring.is_empty());
+    assert!(longest_way(plan) <= 4, "seed {seed}: {}", longest_way(plan));
+    assert!(
+        deepest <= 5,
+        "seed {seed}: never a line of seven, {deepest}"
+    );
+
+    // From the first frame each heard, it heard every one after, once.
+    for listener in 1..7 {
+        let alias = m.microphone_alias(listener, 0).unwrap();
+        let heard = m.heard_by(listener).iter().filter(|(a, _)| *a == alias);
+        let frames: Vec<u64> = heard.map(|(_, frame)| *frame).collect();
+        assert!(frames.len() > 100, "seed {seed}: {listener} heard little");
+        assert!(
+            frames.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "seed {seed}: {listener} missed a frame or heard one twice"
+        );
+        assert_eq!(frames.last(), Some(&(frame - 1)), "seed {seed}: {listener}");
     }
     assert_eq!(m.stats().sessions_closed, 0);
 }
