@@ -36,6 +36,8 @@ struct Voice {
     silent_for: u32,
     /// The loudest level a frame of it has arrived with since the gauges were last read.
     loudest: Cell<u8>,
+    /// How many bytes of it have arrived.
+    bytes: u64,
 }
 
 /// How one voice being played is faring.
@@ -50,6 +52,8 @@ pub struct VoiceGauge {
     /// to tell who is speaking from who is only there. On the scale of
     /// [`audio_level`](palaver_media::level::audio_level).
     pub loudest: u8,
+    /// How many bytes of coded sound have arrived of it, since it was first heard.
+    pub bytes: u64,
 }
 
 /// One participant's audio, both ways.
@@ -63,6 +67,8 @@ pub struct Call {
     voices: BTreeMap<u64, Voice>,
     started: Instant,
     frame: Vec<f32>,
+    /// How many bytes of coded sound have been sent.
+    sent_bytes: u64,
 }
 
 impl Call {
@@ -85,6 +91,7 @@ impl Call {
             voices: BTreeMap::new(),
             started: Instant::now(),
             frame: vec![0.0; playout.frame_len()],
+            sent_bytes: 0,
         })
     }
 
@@ -104,6 +111,12 @@ impl Call {
         )
     }
 
+    /// How many bytes of coded sound have been sent since the call began.
+    #[must_use]
+    pub const fn sent_bytes(&self) -> u64 {
+        self.sent_bytes
+    }
+
     /// How each voice being played is faring, by alias.
     #[must_use]
     pub fn gauges(&self) -> Vec<VoiceGauge> {
@@ -114,6 +127,7 @@ impl Call {
                 delay: voice.receiver.target_delay(),
                 stats: voice.receiver.stats(),
                 loudest: voice.loudest.replace(0),
+                bytes: voice.bytes,
             })
             .collect()
     }
@@ -129,7 +143,12 @@ impl Call {
             return Ok(false);
         };
         let payload = Bytes::copy_from_slice(packet.payload);
-        Ok(self.engine.send_audio(packet.seq, packet.level, payload))
+        let size = payload.len() as u64;
+        let sent = self.engine.send_audio(packet.seq, packet.level, payload);
+        if sent {
+            self.sent_bytes = self.sent_bytes.saturating_add(size);
+        }
+        Ok(sent)
     }
 
     /// Write the next 20 ms to play into `out`, which must hold a frame of the channels
@@ -152,9 +171,11 @@ impl Call {
                     receiver,
                     silent_for: 0,
                     loudest: Cell::new(0),
+                    bytes: 0,
                 })
             };
             voice.loudest.set(voice.loudest.get().max(audio.level));
+            voice.bytes = voice.bytes.saturating_add(audio.payload.len() as u64);
             voice
                 .receiver
                 .insert(audio.group, Some(audio.level), audio.payload, now);

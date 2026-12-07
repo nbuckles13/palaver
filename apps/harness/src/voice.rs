@@ -153,6 +153,12 @@ impl<M: Source, S: Sink> Voice<M, S> {
         Ok(turn)
     }
 
+    /// How many bytes of coded sound have been sent since the call began.
+    #[must_use]
+    pub const fn sent_bytes(&self) -> u64 {
+        self.call.sent_bytes()
+    }
+
     /// How each voice being played is faring.
     #[must_use]
     pub fn gauges(&self) -> Vec<VoiceGauge> {

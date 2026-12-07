@@ -11,7 +11,7 @@
 //! without a network or a sound card.
 
 use crate::history::{Filmed, Heard, History, Linked, Past, Shown};
-pub use crate::history::{Flowed, LinkLine, Path, PictureLine, SentLine, VoiceLine};
+pub use crate::history::{Flowed, LinkLine, Path, PictureLine, SentLine, SpokenLine, VoiceLine};
 use crate::lab::Bench;
 use crate::live::{Devices, Live, Reading};
 use crate::show::{Meter, Screen, Show, Wall, others};
@@ -121,6 +121,8 @@ pub struct Details {
     pub speaker_lead: Duration,
     /// The sound thread's longest wait in each of the last seconds, in milliseconds.
     pub sound_gap_past: Past,
+    /// This machine's own voice as it is sent.
+    pub spoken: SpokenLine,
     /// Every voice played in the last two minutes.
     pub voices: Vec<VoiceLine>,
     /// The connections this node has, as they are now.
@@ -651,12 +653,14 @@ fn refresh(
                 .map_or_else(|| String::from("someone"), |(_, id)| name_of(id)),
             delay: gauge.delay,
             stats: gauge.stats,
+            bytes: gauge.bytes,
         })
         .collect();
     let speaker_lead = gauges.speaker_lead.after(sound.lead);
     let at = gauges.began.elapsed();
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
+    gauges.history.note_spoken(sound.sent, sound.sent_bytes);
     gauges
         .history
         .note(at, sound.longest_gap, speaker_lead, heard, linked);
@@ -668,6 +672,7 @@ fn refresh(
             .after(std::mem::take(&mut gauges.late_now)),
         speaker_lead,
         sound_gap_past: gauges.history.sound_gap(),
+        spoken: gauges.history.spoken(),
         voices: gauges.history.voices(),
         links: gauges.history.links(),
         sent: gauges.history.sent(),

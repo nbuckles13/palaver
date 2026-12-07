@@ -356,7 +356,19 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         boxed(ui, "Fell behind", &words::millis(view.sound.dropped));
     });
 
-    heading(ui, "Voices");
+    heading(ui, "You send");
+    table_said(ui, "spoken", &words::SPOKEN_HEADS, |ui| {
+        let spoken = &view.details.spoken;
+        ui.label(number(words::shortened(&view.microphone, 24)))
+            .on_hover_text(&view.microphone);
+        ui.label(number(if view.muted { "muted" } else { "heard" }));
+        ui.label(number(spoken.rate.to_string()));
+        ui.label(number(spoken.pace.to_string()));
+        spark(ui, ("Rate", "kbit/s"), &spoken.rate_past, 50);
+        ui.end_row();
+    });
+
+    heading(ui, "You hear");
     let voices = &view.details.voices;
     if voices.is_empty() {
         ui.label(dim("No voices are being played."));
@@ -367,16 +379,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .clone()
         .filter(|name| voices.iter().any(|voice| voice.name == *name))
         .or_else(|| voices.first().map(|voice| voice.name.clone()));
-    let heads = [
-        "Voice",
-        "Heard after",
-        "Buffer",
-        "Lost",
-        "Late",
-        "Rebuilt",
-        "2 min",
-    ];
-    table(ui, "voices", &heads, |ui| {
+    table_said(ui, "voices", &words::VOICE_HEADS, |ui| {
         for voice in voices {
             voice_row(
                 ui,
@@ -393,7 +396,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui,
             None,
             &[
-                None,
+                sum(|voice| u64::from(voice.rate)),
                 None,
                 sum(|voice| voice.stats.lost),
                 sum(|voice| voice.stats.late),
@@ -407,6 +410,7 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .find(|voice| Some(&voice.name) == picked.as_ref())
     {
         heading(ui, &format!("{} over two minutes", voice.name));
+        ui.label(dim(&words::voice_said(voice.delay, voice.pace)));
         plot(ui, "heard after arriving, ms", &voice.delay_past, 100);
         plot(ui, "frames lost or late a second", &voice.trouble_past, 5);
     }
@@ -431,9 +435,9 @@ fn voice_row(
     if named_cell(ui, &voice.name, &after, Some(&voice.name) == picked) {
         chosen.voice = Some(voice.name.clone());
     }
+    ui.label(number(voice.rate.to_string()));
     let heard = words::heard_after(voice.delay, speaker_lead);
     ui.label(number(words::millis(heard)));
-    ui.label(number(words::millis(voice.delay)));
     ui.label(number(voice.stats.lost.to_string()));
     ui.label(number(voice.stats.late.to_string()));
     ui.label(number(rebuilt(voice).to_string()));
