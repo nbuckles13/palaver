@@ -97,6 +97,8 @@ pub struct Meter {
     voices: AtomicUsize,
     captured: AtomicU64,
     sent: AtomicU64,
+    /// Bytes of coded sound sent on.
+    sent_bytes: AtomicU64,
     played: AtomicU64,
     /// In microseconds of sound.
     starved: AtomicU64,
@@ -128,6 +130,8 @@ pub struct Reading {
     pub captured: u64,
     pub sent: u64,
     pub played: u64,
+    /// How many bytes the frames sent on came to, coded.
+    pub sent_bytes: u64,
     /// How much sound the speaker wanted and did not get since it was first given some,
     /// and how much it was too slow to take.
     pub starved: Duration,
@@ -189,7 +193,8 @@ impl Meter {
         self.noise_high.store(high, Ordering::Relaxed);
     }
 
-    fn note_gauges(&self, gauges: Vec<VoiceGauge>) {
+    fn note_gauges(&self, gauges: Vec<VoiceGauge>, sent_bytes: u64) {
+        self.sent_bytes.store(sent_bytes, Ordering::Relaxed);
         if let Ok(mut now) = self.voices_now.lock() {
             *now = gauges;
         }
@@ -204,6 +209,7 @@ impl Meter {
             captured: self.captured.load(Ordering::Relaxed),
             sent: self.sent.load(Ordering::Relaxed),
             played: self.played.load(Ordering::Relaxed),
+            sent_bytes: self.sent_bytes.load(Ordering::Relaxed),
             starved: Duration::from_micros(self.starved.load(Ordering::Relaxed)),
             dropped: Duration::from_micros(self.dropped.load(Ordering::Relaxed)),
             longest_gap: Duration::from_micros(self.longest_gap.swap(0, Ordering::Relaxed)),
@@ -300,7 +306,7 @@ impl Live {
                 metering.note_lead(Duration::from_micros(micros(waiting)));
                 turns = turns.wrapping_add(1);
                 if turns.is_multiple_of(GAUGE_EVERY) {
-                    metering.note_gauges(voice.gauges());
+                    metering.note_gauges(voice.gauges(), voice.sent_bytes());
                     metering.note_microphone(voice.microphone_finding(), voice.noise_strength());
                 }
             }

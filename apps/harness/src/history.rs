@@ -58,6 +58,8 @@ pub struct Heard {
     /// The playout delay its jitter buffer is aiming for.
     pub delay: Duration,
     pub stats: Stats,
+    /// How many bytes of it have arrived, coded.
+    pub bytes: u64,
 }
 
 /// A connection, as the node reports it.
@@ -178,6 +180,12 @@ impl Flowing {
 }
 
 /// Thousands of bits a second, for `bytes` carried in `over`.
+/// So many in `over`, as so many a second.
+fn a_second(many: u64, over: Duration) -> u32 {
+    let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
+    count(many.saturating_mul(1000).saturating_add(millis / 2) / millis)
+}
+
 fn kilobits(bytes: u64, over: Duration) -> u32 {
     let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
     count(bytes.saturating_mul(8) / millis)
@@ -192,10 +200,40 @@ pub struct VoiceLine {
     pub stats: Stats,
     /// Whether it is being played now; if not, the rest is as it last was.
     pub playing: bool,
+    /// What arrived of it over the last second: thousands of bits, and packets.
+    pub rate: u32,
+    pub pace: u32,
     /// How long after arriving it was heard, in milliseconds.
     pub delay_past: Past,
     /// Frames lost or late in each second.
     pub trouble_past: Past,
+}
+
+/// This machine's own voice as it is sent, as the details show it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpokenLine {
+    /// What was sent over the last second: thousands of bits, and packets.
+    pub rate: u32,
+    pub pace: u32,
+    /// Thousands of bits a second.
+    pub rate_past: Past,
+}
+
+/// A count as it is now and as it was when last taken.
+#[derive(Debug, Clone, Copy, Default)]
+struct Since {
+    now: u64,
+    taken: u64,
+}
+
+impl Since {
+    /// How much it has grown since last taken; and it is taken. One that starts
+    /// afresh counts from nothing again.
+    const fn take(&mut self) -> u64 {
+        let grown = self.now.saturating_sub(self.taken);
+        self.taken = self.now;
+        grown
+    }
 }
 
 /// One connection to another participant, as the details show it.
@@ -224,6 +262,9 @@ struct Voice {
     line: VoiceLine,
     /// The lost and late frames already counted into the past.
     counted: u64,
+    /// The bytes and the packets of it that have arrived.
+    bytes: Since,
+    packets: Since,
     delay_past: Track,
     trouble_past: Track,
 }
@@ -254,6 +295,11 @@ pub struct History {
     /// The longest wait of the sound thread since then.
     gap: Duration,
     sound_gap: Track,
+    /// This machine's own voice: the frames and bytes sent on, and what they come to.
+    spoken_frames: Since,
+    spoken_bytes: Since,
+    spoken: SpokenLine,
+    spoken_past: Track,
     voices: BTreeMap<u64, Voice>,
     links: BTreeMap<ParticipantId, Link>,
     /// The sizes of this machine's camera, by what each is called.
@@ -283,11 +329,20 @@ impl History {
             name,
             delay,
             stats,
+            bytes,
         } in heard
         {
             let voice = self.voices.entry(alias).or_insert_with(|| Voice {
                 line: VoiceLine::default(),
                 counted: trouble(&stats),
+                bytes: Since {
+                    now: bytes,
+                    taken: bytes,
+                },
+                packets: Since {
+                    now: stats.received,
+                    taken: stats.received,
+                },
                 delay_past: Track::default(),
                 trouble_past: Track::default(),
             });
@@ -295,6 +350,7 @@ impl History {
             voice.line.delay = delay;
             voice.line.stats = stats;
             voice.line.playing = true;
+            (voice.bytes.now, voice.packets.now) = (bytes, stats.received);
         }
         // A connection that is gone is gone from the details; one that comes back
         // starts again.
@@ -377,7 +433,12 @@ impl History {
         }
         self.sound_gap
             .push(Some(millis(std::mem::take(&mut self.gap))));
+        self.spoken.rate = kilobits(self.spoken_bytes.take(), over);
+        self.spoken.pace = a_second(self.spoken_frames.take(), over);
+        self.spoken_past.push(Some(self.spoken.rate));
         for voice in self.voices.values_mut() {
+            voice.line.rate = kilobits(voice.bytes.take(), over);
+            voice.line.pace = a_second(voice.packets.take(), over);
             if voice.line.playing {
                 let total = trouble(&voice.line.stats);
                 // A voice that starts afresh counts from nothing again.
@@ -411,6 +472,22 @@ impl History {
     #[must_use]
     pub fn sound_gap(&self) -> Past {
         self.sound_gap.shown()
+    }
+
+    /// This machine's own voice: how many frames have been sent on since the sound
+    /// began, and how many bytes they came to. Told before [`note`](Self::note).
+    pub const fn note_spoken(&mut self, frames: u64, bytes: u64) {
+        self.spoken_frames.now = frames;
+        self.spoken_bytes.now = bytes;
+    }
+
+    /// This machine's own voice as it is sent.
+    #[must_use]
+    pub fn spoken(&self) -> SpokenLine {
+        SpokenLine {
+            rate_past: self.spoken_past.shown(),
+            ..self.spoken.clone()
+        }
     }
 
     /// Every voice played in the last two minutes, by alias.
@@ -488,6 +565,7 @@ mod tests {
                 late,
                 ..Stats::default()
             },
+            bytes: 0,
         }
     }
 
@@ -603,6 +681,43 @@ mod tests {
             history.note(ms(tenth * 200), gap, ms(20), vec![], vec![]);
         }
         assert_eq!(history.sound_gap(), [Some(11), Some(11), Some(45)]);
+    }
+
+    #[test]
+    fn sound_is_counted_a_second_at_a_time_each_way() {
+        let mut history = History::default();
+        // A voice that has been heard for a while when the details first see it: what
+        // came before is not laid at the first second.
+        let heard = |packets, bytes| Heard {
+            stats: Stats {
+                received: packets,
+                ..Stats::default()
+            },
+            bytes,
+            ..bo(40, 0, 0)
+        };
+        let tell = |history: &mut History, at, spoke: (u64, u64), came: (u64, u64)| {
+            history.note_spoken(spoke.0, spoke.1);
+            history.note(
+                seconds(at),
+                ms(10),
+                ms(20),
+                vec![heard(came.0, came.1)],
+                vec![],
+            );
+        };
+        tell(&mut history, 0, (0, 0), (1000, 80_000));
+        // A second of talking each way: fifty packets, of 60 bytes sent and 80 heard.
+        tell(&mut history, 1, (50, 3000), (1050, 84_000));
+        let (spoken, voice) = (history.spoken(), history.voices().remove(0));
+        assert_eq!((spoken.rate, spoken.pace), (24, 50));
+        assert_eq!((voice.rate, voice.pace), (32, 50));
+        // Then a second of silence.
+        tell(&mut history, 2, (50, 3000), (1050, 84_000));
+        let (spoken, voice) = (history.spoken(), history.voices().remove(0));
+        assert_eq!((spoken.rate, spoken.pace), (0, 0));
+        assert_eq!((voice.rate, voice.pace), (0, 0));
+        assert_eq!(spoken.rate_past, [Some(0), Some(24), Some(0)]);
     }
 
     #[test]

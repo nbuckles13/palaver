@@ -767,6 +767,68 @@ pub const SHOWN_HEADS: [(&str, &str); 7] = [
     ),
 ];
 
+/// The columns of the table of this machine's own voice, likewise.
+pub const SPOKEN_HEADS: [(&str, &str); 5] = [
+    ("Microphone", "The microphone your voice is taken from."),
+    (
+        "State",
+        "Whether the others can hear you. Muted, nothing is sent.",
+    ),
+    (
+        "kbit/s",
+        "How much is being sent of your voice: thousands of bits a second, over the last second. Nothing is sent while you are silent or muted.",
+    ),
+    (
+        "Packets/s",
+        "Packets of your voice sent in the last second. Each holds 20 ms of sound, so fifty a second is someone talking without a pause.",
+    ),
+    (
+        "2 min",
+        "The rate over the last two minutes. Point at it for the number at a moment.",
+    ),
+];
+
+/// The columns of the table of the voices played, likewise.
+pub const VOICE_HEADS: [(&str, &str); 7] = [
+    (
+        "Voice",
+        "Whose voice it is. Only the few loudest in the meeting are sent on, so this is whoever has been speaking. Click a name to see its lines below.",
+    ),
+    (
+        "kbit/s",
+        "How much is arriving of this voice: thousands of bits a second, over the last second.",
+    ),
+    (
+        "Heard after",
+        "How long after a piece of this voice arrives you hear it, in milliseconds: the wait that evens out the network's unevenness, and what stands ready for the speaker.",
+    ),
+    (
+        "Lost",
+        "Pieces of this voice that never came and could not be made again, since it was first heard. These are what you may hear as a gap.",
+    ),
+    (
+        "Late",
+        "Pieces that came too late to be played, since it was first heard.",
+    ),
+    (
+        "Rebuilt",
+        "Pieces that were lost on the way and made again from what came after them, since it was first heard. These you do not hear as gaps.",
+    ),
+    (
+        "2 min",
+        "How long after arriving it was heard, over the last two minutes. Point at it for the number at a moment.",
+    ),
+];
+
+/// What stands over a voice's lines: what its buffer aims for, and how fast it comes.
+#[must_use]
+pub fn voice_said(delay: Duration, pace: u32) -> String {
+    format!(
+        "Its buffer aims for {} · {pace} packets in the last second",
+        millis(delay)
+    )
+}
+
 /// The columns of the table of this machine's links, likewise.
 pub const LINK_HEADS: [(&str, &str); 7] = [
     (

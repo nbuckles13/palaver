@@ -672,6 +672,8 @@ fn details_of_two_voices_and_a_link() -> Details {
                     ..Stats::default()
                 },
                 playing: true,
+                rate: 26,
+                pace: 50,
                 delay_past: vec![Some(110), Some(90)],
                 trouble_past: vec![Some(0), Some(2)],
             },
@@ -847,7 +849,19 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     assert!(!desk.shows("Heard after"));
     desk.click("Details");
     // Sound first: a row for each voice, with what it adds up to under them.
-    for cell in ["Heard after", "110 ms", "60 ms", "Speaker holds", "Ran dry"] {
+    let cells = [
+        "Heard after",
+        "110 ms",
+        "Speaker holds",
+        "Ran dry",
+        // What this machine sends of its own voice, and what it is sent of each.
+        "You send",
+        "heard",
+        "Packets/s",
+        "You hear",
+        "Its buffer aims for 60 ms · 50 packets in the last second",
+    ];
+    for cell in cells {
         assert!(desk.shows(cell), "{cell}");
     }
     // The first voice's lines are drawn, each saying what it is and where it stands.
