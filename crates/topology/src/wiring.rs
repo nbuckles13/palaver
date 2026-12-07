@@ -67,6 +67,9 @@ pub struct Input {
     /// Who the plan in force was waiting to hang nearer the middle, each with the node
     /// to hang it from: [`Wiring::placing`] as it was.
     pub previous_placing: Vec<Edge>,
+    /// Treat everyone at the edge of the tree as new, this once: each is hung nearer
+    /// the middle if a place there is free. For rebalancing a tree by hand.
+    pub unsettle: bool,
 }
 
 /// The result. Every edge has the lower id first; both lists are sorted.
@@ -504,13 +507,21 @@ pub fn wire(input: &Input) -> Wiring {
         .iter()
         .flat_map(|edge| [&edge.0, &edge.1])
         .collect();
+    let new = |node: &&ParticipantId| {
+        input.unsettle || (!before.contains_key(*node) && !old.contains(node))
+    };
+    let waited: BTreeSet<&ParticipantId> = placing.iter().map(|(who, _)| who).collect();
     let newcomers: Vec<ParticipantId> = reached
         .keys()
-        .filter(|node| !before.contains_key(*node) && !old.contains(node))
+        .filter(|node| new(node) && !waited.contains(node))
         .cloned()
         .collect();
-    let found = nearer_places(&graph, root, &tree, &newcomers, &placing);
-    placing.extend(found);
+    // Where the link for it is up already, there is nothing to wait for.
+    for (who, to) in nearer_places(&graph, root, &tree, &newcomers, &placing) {
+        if place(&graph, root, &mut tree, (&who, &to)) {
+            placing.push((who, to));
+        }
+    }
     placing.sort();
 
     let mut peerings = graph.kept(&input.previous_peerings);
@@ -694,6 +705,48 @@ mod tests {
         );
         assert_eq!(again.audio_overlay, star.audio_overlay);
         assert_eq!(again.placing, []);
+    }
+
+    #[test]
+    fn asked_to_everyone_at_the_edge_is_treated_as_new_this_once() {
+        // A line of five, all linked: its middle is 3, which has room for both ends.
+        let line = Wiring {
+            audio_overlay: vec![edge(1, 2), edge(2, 3), edge(3, 4), edge(4, 5)],
+            ..Wiring::default()
+        };
+        let input = |unsettle| Input {
+            members: ids(1..=5),
+            links: all_linked(&[1, 2, 3, 4, 5]),
+            unsettle,
+            ..Input::default()
+        };
+        // Left alone, nobody is moved.
+        assert_eq!(
+            rewire(&line, input(false)).audio_overlay,
+            line.audio_overlay
+        );
+        // Asked, the two at the ends are hung from the middle: at once, the links being up.
+        let done = rewire(&line, input(true));
+        assert_sound(&done, &ids(1..=5));
+        assert_eq!(
+            done.audio_overlay,
+            [edge(1, 3), edge(2, 3), edge(3, 4), edge(3, 5)]
+        );
+        assert_eq!(done.placing, []);
+        // Where a link is still to be made, that one is waited for as a newcomer is.
+        let mut links = all_linked(&[1, 2, 3, 4, 5]);
+        let ends = [id(3), id(5)];
+        links.retain(|link| !(ends.contains(&link.from) && ends.contains(&link.to)));
+        let waits = rewire(
+            &line,
+            Input {
+                links,
+                ..input(true)
+            },
+        );
+        assert!(waits.audio_overlay.contains(&edge(1, 3)));
+        assert!(waits.audio_overlay.contains(&edge(4, 5)));
+        assert_eq!(waits.placing, [Edge(id(5), id(3))]);
     }
 
     #[test]

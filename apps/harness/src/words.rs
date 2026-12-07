@@ -81,6 +81,19 @@ pub const NO_MOVE: &str =
 pub fn moved_said(who: &str, from: &str, to: &str) -> String {
     format!("{who} is being moved from {from} to {to}.")
 }
+/// The Lab's way to have the conductor rebalance the wiring, and what it is for.
+pub const REBALANCE: &str = "Rebalance the wiring";
+pub const REBALANCE_SAID: &str = "Hangs everyone at the edge of the sound's tree nearer its middle, where there is room: what happens to a newcomer, done for all at once. After many moves the tree can be a long line; this shortens it, a layer at each press. Nobody should hear or see a thing: watch the Map.";
+/// What came of asking: how many are to be moved, if it could be asked.
+#[must_use]
+pub fn rebalanced_said(many: Option<usize>) -> String {
+    match many {
+        None => String::from("Not rebalanced: a move is still under way."),
+        Some(0) => String::from("Nobody at the edge could hang nearer the middle."),
+        Some(1) => String::from("One is being moved nearer the middle."),
+        Some(many) => format!("{many} are being moved nearer the middle."),
+    }
+}
 pub const LEGEND_RETIRING: &str = "sound, on its way out";
 /// Said in the Lab while everything is as usual.
 pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";

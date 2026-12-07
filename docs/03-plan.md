@@ -133,6 +133,10 @@ joining by link, media crossing more than one khef.
   until rebalancing proper. A simulator test grows a meeting of seven as a chain, each
   let in by the one before, under someone talking: it ends at most four links from end
   to end (a line would be six) and no listener misses a frame.
+  To put a tree in shape by hand (2026-12-07): beside that button, "Rebalance the
+  wiring" treats everyone at the edge of the tree as new, once: each is hung nearer the
+  middle where there is room, at once if the link is up and as a newcomer is if not. A
+  layer at each press, until it says nobody could be moved.
   To try a move by hand (2026-12-05): whoever conducts has "Move someone in the wiring"
   in the Lab, which hangs someone at the edge of the tree from another node; the Map
   draws the link on its way out in the ember colour until it is let go. Trying it

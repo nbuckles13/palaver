@@ -672,3 +672,57 @@ fn grown_as_a_chain(seed: u64) {
     }
     assert_eq!(m.stats().sessions_closed, 0);
 }
+
+#[test]
+fn a_tree_moved_out_of_shape_is_rebalanced_when_asked_and_no_voice_loses_a_frame() {
+    for seed in [12, 77, 40] {
+        rebalanced(seed);
+    }
+}
+
+fn rebalanced(seed: u64) {
+    let mut m = gathered(6, seed);
+    settle(&mut m, 3 * SECOND);
+    assert_eq!(m.rebalance(3), None, "only the conductor can");
+    let mut frame = 0;
+    let mut talk = |m: &mut Meeting, frames: u64| {
+        for _ in 0..frames {
+            assert!(m.speak(2, frame, 100));
+            frame += 1;
+            m.run_for(Duration::from_millis(20));
+        }
+    };
+    // Moved about for the sake of it, the tree grows long.
+    let mut longest = 0;
+    for _ in 0..8 {
+        assert!(m.move_someone(0).is_some());
+        talk(&mut m, 60);
+        longest = longest.max(longest_way(m.plan_of(0).unwrap()));
+    }
+    assert!(
+        longest >= 4,
+        "seed {seed}: the moves made no line, {longest}"
+    );
+    // Asked, whoever is at the edge is hung nearer the middle: a layer at each asking,
+    // until there is nobody left to move.
+    let mut asked = 0;
+    while m.rebalance(0) != Some(0) {
+        talk(&mut m, 60);
+        asked += 1;
+        assert!(asked < 10, "seed {seed}: never done");
+    }
+    let plan = m.plan_of(0).unwrap();
+    assert!(plan.audio_placing.is_empty() && plan.audio_retiring.is_empty());
+    // Six about a middle with room for four are three links from end to end.
+    assert_eq!(longest_way(plan), 3, "seed {seed}");
+    talk(&mut m, 10);
+    m.run_for(Duration::from_millis(200));
+    for listener in (0..6).filter(|listener| *listener != 2) {
+        assert_eq!(
+            heard(&m, listener, 2) as u64,
+            frame,
+            "seed {seed}: {listener}"
+        );
+    }
+    assert_eq!(m.stats().sessions_closed, 0);
+}

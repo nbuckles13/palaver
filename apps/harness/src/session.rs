@@ -54,6 +54,8 @@ pub enum Order {
     Devices,
     /// As conductor: move someone in the meeting's wiring, to see that nothing is lost.
     Move,
+    /// As conductor: hang everyone at the edge of the wiring nearer its middle.
+    Rebalance,
     Leave,
 }
 
@@ -733,6 +735,11 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             let said = move_someone(participant).await;
             set(view, |view| view.moved = Some(said));
         }
+        Order::Rebalance => {
+            let many = participant.control().rebalance().await;
+            let said = crate::words::rebalanced_said(many);
+            set(view, |view| view.moved = Some(said));
+        }
         _ => {}
     }
 }
@@ -915,7 +922,7 @@ async fn meeting<W: World>(
                 continue;
             }
             order = orders.recv() => match order {
-                Some(order @ (Order::Reach(_) | Order::Move)) => {
+                Some(order @ (Order::Reach(_) | Order::Move | Order::Rebalance)) => {
                     asked_of_the_meeting(&participant, order, view).await;
                 }
                 Some(Order::Mute(now)) => {

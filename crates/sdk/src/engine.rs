@@ -212,6 +212,7 @@ enum Command {
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
+    Rebalance(oneshot::Sender<Option<usize>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
         group: u64,
@@ -604,6 +605,15 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
+    /// As conductor: rebalance the audio tree, hanging whoever is at its edge nearer
+    /// its middle where there is room. Says how many are to be moved; `None` if this
+    /// node does not conduct or a move is still under way.
+    pub async fn rebalance(&self) -> Option<usize> {
+        let (answer, answered) = oneshot::channel();
+        self.commands.send(Command::Rebalance(answer)).await.ok()?;
+        answered.await.ok().flatten()
+    }
+
     /// Stop the node: close its endpoint and every connection.
     pub async fn stop(&self) {
         let _ = self.commands.send(Command::Stop).await;
@@ -768,6 +778,9 @@ impl<E: Endpoint> Run<E> {
             }
             Command::Move(answer) => {
                 let _ = answer.send(self.node.move_someone(now));
+            }
+            Command::Rebalance(answer) => {
+                let _ = answer.send(self.node.rebalance(now));
             }
             Command::Links(answer) => {
                 let gauges = self
