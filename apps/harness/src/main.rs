@@ -5,7 +5,7 @@
 //! palaver-harness window [--name <name>] [--ticket-file <path>]
 //!                        [--floor <frames>] [--margin <frames>] [--lead <ms>]
 //!                        [--noise <strength>] [--pattern] [--coded <kbit/s>]
-//!                        [--no-camera] [--settings <path>] [--no-settings]
+//!                        [--no-camera] [--settings <path>] [--no-settings] [--go]
 //!                                           the window, with the name filled in, and a
 //!                                           file that carries the ticket: written when
 //!                                           a meeting is started, read into the join
@@ -23,6 +23,9 @@
 //!                                           in its place (a second copy of the program
 //!                                           on one machine can then keep its own), and
 //!                                           --no-settings keeps and reads nothing
+//!                                           --go goes in without a click, where there
+//!                                           is a name: joins by the ticket in the file,
+//!                                           or starts a meeting where there is none
 //! palaver-harness shot <file.png> [name [pattern|coded|plain [ticket-file|- [tab [layout [across,down]]]]]]
 //!                                           a picture of the window, taken by itself:
 //!                                           of the first screen, or with a name, of a
@@ -452,6 +455,7 @@ fn window(first: Option<&str>, mut args: impl Iterator<Item = String>) -> Result
             "--no-camera" => setup.no_camera = true,
             "--settings" => settings = Some(value("a path")?),
             "--no-settings" => remember = false,
+            "--go" => setup.go = true,
             "--coded" => {
                 let text = value("a rate in kbit/s")?;
                 let kbits: u32 = text.parse().map_err(|_| format!("not a number: {text}"))?;
@@ -485,6 +489,10 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        // A console that Windows opened for the window alone would stand empty beside it.
+        if setup.shot.is_none() {
+            let _ = palaver_console::let_go_if_alone();
+        }
         return match palaver_harness::ui::run(setup) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

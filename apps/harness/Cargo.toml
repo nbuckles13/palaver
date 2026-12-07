@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+palaver-console = { workspace = true }
 palaver-media = { workspace = true }
 palaver-camera = { workspace = true }
 palaver-net = { workspace = true }

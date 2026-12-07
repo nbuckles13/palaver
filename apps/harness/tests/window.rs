@@ -139,6 +139,42 @@ fn starting_a_meeting_asks_the_session_for_one_under_the_name() {
 }
 
 #[test]
+fn asked_to_go_in_the_window_starts_or_joins_without_a_click_and_only_once() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("go-ticket.txt");
+    let _ = std::fs::remove_file(&path);
+    let setup = |name: Option<&str>| Setup {
+        name: name.map(String::from),
+        ticket_file: Some(path.to_string_lossy().into_owned()),
+        go: true,
+        ..Setup::default()
+    };
+    // With no ticket in the file, a meeting is started.
+    let mut ana = Desk::with(setup(Some("Ana")));
+    assert!(matches!(
+        ana.order(),
+        Some(Order::Start { ticket: None, .. })
+    ));
+    // Out of it again, it is not gone into a second time.
+    ana.show(in_a_meeting);
+    ana.show(|view| view.stage = Stage::Out);
+    assert!(ana.order().is_none());
+
+    // With one, it is joined by.
+    std::fs::write(&path, "palaver:abc\n").unwrap();
+    let mut bo = Desk::with(setup(Some("Bo")));
+    let Some(Order::Start { name, ticket, .. }) = bo.order() else {
+        panic!("no order to join");
+    };
+    assert_eq!(
+        (name.as_str(), ticket.as_deref()),
+        ("Bo", Some("palaver:abc"))
+    );
+    // With no name to go in under, nothing is done.
+    let mut nobody = Desk::with(setup(None));
+    assert!(nobody.order().is_none());
+}
+
+#[test]
 fn a_ticket_in_the_file_is_joined_by_and_only_whoever_starts_a_meeting_leaves_one() {
     let path = std::env::temp_dir().join(format!("palaver-window-test-{}.txt", std::process::id()));
     let setup = |name: &str| Setup {

@@ -606,7 +606,11 @@ Agreed 2026-12-01, to build in this order, each by itself:
    What the command line says comes first and, of the camera, is not kept
    (`--pattern`, `--no-camera`); `--settings <path>` keeps another file, so that
    two copies of the program on one machine need not share one, and
-   `--no-settings` keeps nothing. What the Lab tab changes is kept there too (as
+   `--no-settings` keeps nothing. For trying many at once on one machine
+   (2026-12-06): `--go` goes in without a click, joining by the ticket in the file
+   or starting a meeting where there is none; and on Windows the window lets go of
+   a console that was opened for it alone (`palaver-console`, the third crate with
+   unsafe code), keeping one it shares with a command prompt. What the Lab tab changes is kept there too (as
    `lab <name> = <value>` lines, only for what is not as usual), so that a setting
    being tried need not be set again at each run. Because it is easily forgotten,
    the tab is marked ("Lab •") while anything in it is not as usual, and "Back to
