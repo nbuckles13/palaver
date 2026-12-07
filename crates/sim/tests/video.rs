@@ -235,8 +235,10 @@ fn rerouted_with_nothing_lost(seed: u64) {
     }
     m.run_for(SECOND);
     let mut cameras = [Camera::of(2), Camera::of(4)];
+    let mut groups_before = [0, 0];
     for tick in 0..150 {
         if tick == 30 {
+            groups_before = [cameras[0].group, cameras[1].group];
             m.rule(four_under_one);
         }
         for camera in &mut cameras {
@@ -249,6 +251,13 @@ fn rerouted_with_nothing_lost(seed: u64) {
     let after = m.plan_of(0).unwrap();
     assert!(
         after.audio_overlay.contains(&edge(1, 4)) && !after.audio_overlay.contains(&edge(0, 4))
+    );
+    // A way that changes by the plan costs no key frame: every group goes on, taken
+    // up by the new way between two frames.
+    assert_eq!(
+        [cameras[0].group, cameras[1].group],
+        groups_before,
+        "seed {seed}: a key frame was asked for"
     );
 
     // Each saw every frame once. (Two groups may reach a watcher a little out of step
@@ -319,7 +328,11 @@ fn moved_about_with_nothing_lost(seed: u64) {
     let most_pictures = 4 * 12;
     let twice = |m: &Meeting| -> Vec<Twice> { (0..6).map(|node| m.twice(node)).collect() };
     let mut before = twice(&m);
+    let mut groups_before = Vec::new();
     for tick in 0..450u64 {
+        if tick == 29 {
+            groups_before = cameras.iter().map(|camera| camera.group).collect();
+        }
         // A move every three seconds.
         let since = tick % 90;
         if since == 30 {
@@ -366,6 +379,12 @@ fn moved_about_with_nothing_lost(seed: u64) {
     settle(&mut m);
     assert_eq!(moved.len(), 5);
     assert_eq!(twice(&m), before, "seed {seed}, after the last move");
+    // And no move cost a key frame.
+    let groups: Vec<u64> = cameras.iter().map(|camera| camera.group).collect();
+    assert_eq!(
+        groups, groups_before,
+        "seed {seed}: a key frame was asked for"
+    );
     assert!(m.plan_of(0).unwrap().audio_retiring.is_empty());
 
     for (watcher, of) in watching {

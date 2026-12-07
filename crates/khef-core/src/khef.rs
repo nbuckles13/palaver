@@ -22,6 +22,7 @@
 //! Sans-IO: the caller owns the connections, feeds in what arrives with the time, and
 //! carries out what comes back. `N` names a neighbour.
 
+mod parts;
 mod video;
 
 pub use video::{VideoConfig, VideoFrom, VideoPlan, VideoRoute};

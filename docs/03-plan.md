@@ -159,11 +159,18 @@ joining by link, media crossing more than one khef.
   turned off is not in the plan, so nobody is asking it.) A key frame asked of a
   khef that cannot yet ask for the track is not lost: when it can, it asks as every
   beginning asks, with a key frame.
-  Still to do for video (agreed 2026-12-05): a change of way that is planned needs no
-  key frame. The new neighbour is asked to carry on from the next frame of the group
-  under way (the draft's filter for the next object), which needs a khef to know where
-  one frame ends and the next begins in what it passes on. A key frame is asked for
-  only by a new watcher, or where frames were lost.
+  A change of way that is planned costs no key frame (2026-12-06). The new neighbour
+  is asked to carry on from the next frame of the group under way (the draft's filter
+  for the next object, and no request for a new group). A khef now knows where one
+  frame ends and the next begins in what it passes on: it begins a neighbour's stream
+  part way through a group at a frame's beginning (the stream's header says it is
+  not the group's first), and takes a group up from the new way between two frames,
+  holding what the new way brings ahead of the old until the old has reached it. A
+  key frame is asked for only by someone who has none of the track (a new watcher,
+  this node's own client), or where frames were lost. A link coming up, a plan that
+  changes nothing for a track, and a request made again after "not yet" no longer
+  ask for one either. In the simulator five moves in a meeting of six, with every
+  camera watched, cost no key frame and no frame; what comes twice is as before.
 - Graceful transit-khef leave/resignation, make-before-break; simulator invariant "zero lost
   objects" and a real-network audio-continuity test. For whoever leaves (agreed
   2026-12-05): their own sound and picture stop at once, both ways; while their khef
