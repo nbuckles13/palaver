@@ -332,6 +332,9 @@ pub struct View {
     /// The ticket to send back to whoever invited this node, when nobody answers it.
     pub reply: Option<String>,
     pub network: Option<&'static str>,
+    /// Where this machine says it can be reached: on its own network, and from
+    /// outside it once that has been found.
+    pub addresses: Vec<std::net::SocketAddr>,
     pub people: Vec<Person>,
     pub links: usize,
     pub sound: Reading,
@@ -465,12 +468,18 @@ pub struct Session {
     view: Arc<Mutex<View>>,
 }
 
+/// Where `participant` says it can be reached.
+fn addresses_of(participant: &Participant) -> Vec<std::net::SocketAddr> {
+    let known = &participant.address().addresses;
+    known.iter().map(|address| *address.reveal()).collect()
+}
+
 const fn name_of(network: Network) -> &'static str {
     match network {
         Network::Open(_) => "open to the internet",
         Network::BehindRouter(_) => "behind a router",
         Network::PerDestination => "behind a router that cannot be punched",
-        Network::Unknown => "unknown",
+        Network::Unknown => crate::words::NETWORK_UNKNOWN,
     }
 }
 
@@ -561,6 +570,20 @@ pub async fn run<W: World>(
             });
         }
     }
+}
+
+/// Everyone in the meeting, as the window shows them.
+fn people(status: &Status, me: &ParticipantId, speaking: &[ParticipantId]) -> Vec<Person> {
+    let named = status.roster.iter().zip(&status.names);
+    named
+        .map(|(id, name)| Person {
+            id: id.clone(),
+            name: name.reveal().clone(),
+            me: id == me,
+            linked: status.links.contains(id),
+            speaking: speaking.contains(id),
+        })
+        .collect()
 }
 
 /// Whose voices are loud enough to be someone speaking.
@@ -658,19 +681,7 @@ fn refresh(
             .map_or((0, 0), |meter| meter.on_hardware()),
     };
     let pictures = pictured(gauges.wall.is_some(), status, name_of);
-    let me = participant.control().me().clone();
-    let people: Vec<Person> = status
-        .roster
-        .iter()
-        .zip(&status.names)
-        .map(|(id, name)| Person {
-            id: id.clone(),
-            name: name.reveal().clone(),
-            me: *id == me,
-            linked: status.links.contains(id),
-            speaking: speaking.contains(id),
-        })
-        .collect();
+    let people = people(status, participant.control().me(), &speaking);
     // Once in, anyone can bring someone else in: a ticket with this node first.
     let handing_on = match (invitation, people.is_empty()) {
         (Some(invitation), false) => {
@@ -687,6 +698,7 @@ fn refresh(
         }
         view.people = people;
         view.pictures = pictures;
+        view.addresses = addresses_of(participant);
         view.links = status.links.len();
         // The loudest level starts again at each reading; keep the last one heard.
         view.sound = sound;

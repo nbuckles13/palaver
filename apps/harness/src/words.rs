@@ -718,8 +718,45 @@ pub fn twice_line(packets: u64, bytes: u64) -> String {
     } else {
         format!("{} kB", bytes / 1000)
     };
-    format!("came twice · sound {packets} packets ({millis} ms) · pictures {pictures}")
+    format!("Duplicate data: audio {packets} packets ({millis} ms) · video {pictures}")
 }
+
+/// What is known of where this machine is on the network, a line for each thing.
+///
+/// Its address on its own network, the address others outside see it at, and what
+/// kind of network that makes it (`network`: `None` where nobody outside was asked).
+/// `public` says whether an address can be reached from anywhere.
+#[must_use]
+pub fn local_network(
+    addresses: &[std::net::SocketAddr],
+    network: Option<&str>,
+    public: impl Fn(std::net::IpAddr) -> bool,
+) -> Vec<String> {
+    type Found = Vec<std::net::SocketAddr>;
+    let mut lines = Vec::new();
+    let (outside, here): (Found, Found) = addresses.iter().partition(|a| public(a.ip()));
+    for address in here {
+        lines.push(format!("On your network: {address}"));
+    }
+    match (outside.as_slice(), network) {
+        ([], None) => lines.push(String::from("Seen from outside: not asked")),
+        ([], Some(_)) => lines.push(String::from("Seen from outside: not known")),
+        (found, _) => {
+            for address in found {
+                lines.push(format!("Seen from outside: {address}"));
+            }
+        }
+    }
+    // Where nothing was found out there is no kind of network to name.
+    if let Some(kind) = network.filter(|kind| *kind != NETWORK_UNKNOWN) {
+        lines.push(format!("This machine is {kind}."));
+    }
+    lines
+}
+/// What the kind of network is called where no public server was asked, or none
+/// answered.
+pub const NETWORK_UNKNOWN: &str = "unknown";
+pub const LOCAL_NETWORK_SAID: &str = "The addresses this machine gives the others to reach it by. The one seen from outside is learned by asking a public server, which is done when an invitation is made, or when nobody can be reached.";
 pub const TWICE_SAID: &str = "What reached this machine that it already had, since it got in. Nothing while the wiring stands still. While it changes, the old way and the new both carry for a moment, so that nothing is lost: this is what that costs.";
 
 /// Where each of `count` people is drawn on a map, across and down, each from nought to
@@ -1324,6 +1361,35 @@ mod tests {
             "Ana conducts · 8 here · 11 links, sound on 7"
         );
         assert_eq!(plan_line(None, 1, 0, 0), "1 here · 0 links, sound on 0");
+        let at = |text: &str| text.parse::<std::net::SocketAddr>().unwrap();
+        let public = |ip: std::net::IpAddr| ip == at("203.0.113.7:1").ip();
+        assert_eq!(
+            local_network(&[at("192.168.1.20:4000")], None, public),
+            [
+                "On your network: 192.168.1.20:4000",
+                "Seen from outside: not asked"
+            ]
+        );
+        assert_eq!(
+            local_network(
+                &[at("192.168.1.20:4000"), at("203.0.113.7:4100")],
+                Some("behind a router"),
+                public
+            ),
+            [
+                "On your network: 192.168.1.20:4000",
+                "Seen from outside: 203.0.113.7:4100",
+                "This machine is behind a router."
+            ]
+        );
+        assert_eq!(
+            local_network(&[], Some(NETWORK_UNKNOWN), public),
+            ["Seen from outside: not known"]
+        );
+        assert_eq!(
+            twice_line(7, 312),
+            "Duplicate data: audio 7 packets (140 ms) · video 312 B"
+        );
     }
 
     #[test]
