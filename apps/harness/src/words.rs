@@ -799,8 +799,8 @@ pub const VOICE_HEADS: [(&str, &str); 7] = [
         "How much is arriving of this voice: thousands of bits a second, over the last second.",
     ),
     (
-        "Heard after",
-        "How long after a piece of this voice arrives you hear it, in milliseconds: the wait that evens out the network's unevenness, and what stands ready for the speaker.",
+        "Local delay",
+        "How long after a piece of this voice arrives at this machine you hear it, in milliseconds: the wait that evens out the network's unevenness, and what stands ready for the speaker. What the way here took is not in it.",
     ),
     (
         "Lost",
@@ -811,12 +811,12 @@ pub const VOICE_HEADS: [(&str, &str); 7] = [
         "Pieces that came too late to be played, since it was first heard.",
     ),
     (
-        "Rebuilt",
-        "Pieces that were lost on the way and made again from what came after them, since it was first heard. These you do not hear as gaps.",
+        "Recovered",
+        "Pieces that were lost on the way and made again exactly, from the spare copies that later packets carry, since it was first heard. These you do not hear as gaps.",
     ),
     (
         "2 min",
-        "How long after arriving it was heard, over the last two minutes. Point at it for the number at a moment.",
+        "The local delay over the last two minutes. Point at it for the number at a moment.",
     ),
 ];
 

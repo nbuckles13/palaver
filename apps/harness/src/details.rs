@@ -6,7 +6,7 @@
 //! minutes. Nothing here measures anything: it draws what the session keeps.
 
 use crate::check::Finding;
-use crate::history::{KEPT, LinkLine, PictureLine, SentLine, VoiceLine};
+use crate::history::{KEPT, LinkLine, Past, PictureLine, SentLine, VoiceLine, rebuilt};
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
 use crate::session::{Map, View};
@@ -69,10 +69,11 @@ pub struct Chosen {
     voice: Option<String>,
     picture: Option<ParticipantId>,
     link: Option<String>,
-    /// Whether all the pictures together are chosen, and all the links, in place of
-    /// one row of either.
+    /// Whether all the pictures together are chosen, all the links, and all the
+    /// voices, in place of one row of each.
     all_pictures: bool,
     all_links: bool,
+    all_voices: bool,
     /// The camera just chosen in the System tab, for the window to take and open.
     pub camera: Option<String>,
     /// The microphone or the speaker just chosen there (`Some(None)` is the system's
@@ -392,36 +393,51 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         let sum = |of: fn(&VoiceLine) -> u64| -> Option<String> {
             Some(voices.iter().map(of).sum::<u64>().to_string())
         };
-        total_row(
-            ui,
+        let cells = [
+            sum(|voice| u64::from(voice.rate)),
             None,
-            &[
-                sum(|voice| u64::from(voice.rate)),
-                None,
-                sum(|voice| voice.stats.lost),
-                sum(|voice| voice.stats.late),
-                sum(rebuilt),
-            ],
-        );
+            sum(|voice| voice.stats.lost),
+            sum(|voice| voice.stats.late),
+            sum(|voice| rebuilt(&voice.stats)),
+        ];
+        if total_row(ui, Some("voices"), &cells) {
+            chosen.all_voices = true;
+        }
     });
-    choosing_hint(ui, false);
-    if let Some(voice) = voices
+    choosing_hint(ui, true);
+    if chosen.all_voices {
+        let all = |of: fn(&VoiceLine) -> &Past| -> Vec<Option<u32>> {
+            let pasts: Vec<&[Option<u32>]> = voices.iter().map(|v| of(v).as_slice()).collect();
+            words::summed(&pasts)
+        };
+        heading(ui, "All voices over two minutes");
+        plot(ui, "kbit/s", &all(|voice| &voice.rate_past), 50);
+        plot(
+            ui,
+            "frames lost a second",
+            &all(|voice| &voice.lost_past),
+            5,
+        );
+        plot(
+            ui,
+            "frames late a second",
+            &all(|voice| &voice.late_past),
+            5,
+        );
+        let recovered = all(|voice| &voice.rebuilt_past);
+        plot(ui, "frames recovered a second", &recovered, 5);
+    } else if let Some(voice) = voices
         .iter()
         .find(|voice| Some(&voice.name) == picked.as_ref())
     {
         heading(ui, &format!("{} over two minutes", voice.name));
         ui.label(dim(&words::voice_said(voice.delay, voice.pace)));
-        plot(ui, "heard after arriving, ms", &voice.delay_past, 100);
-        plot(ui, "frames lost or late a second", &voice.trouble_past, 5);
+        plot(ui, "kbit/s", &voice.rate_past, 50);
+        plot(ui, "local delay, ms", &voice.delay_past, 100);
+        plot(ui, "frames lost a second", &voice.lost_past, 5);
+        plot(ui, "frames late a second", &voice.late_past, 5);
+        plot(ui, "frames recovered a second", &voice.rebuilt_past, 5);
     }
-}
-
-/// Frames of a voice that were lost on the way and made again from what came after.
-const fn rebuilt(voice: &VoiceLine) -> u64 {
-    voice
-        .stats
-        .recovered_fec
-        .saturating_add(voice.stats.recovered_dred)
 }
 
 fn voice_row(
@@ -432,16 +448,18 @@ fn voice_row(
     chosen: &mut Chosen,
 ) {
     let after = words::resting(String::new(), voice.playing);
-    if named_cell(ui, &voice.name, &after, Some(&voice.name) == picked) {
+    let is_picked = !chosen.all_voices && Some(&voice.name) == picked;
+    if named_cell(ui, &voice.name, &after, is_picked) {
         chosen.voice = Some(voice.name.clone());
+        chosen.all_voices = false;
     }
     ui.label(number(voice.rate.to_string()));
     let heard = words::heard_after(voice.delay, speaker_lead);
     ui.label(number(words::millis(heard)));
     ui.label(number(voice.stats.lost.to_string()));
     ui.label(number(voice.stats.late.to_string()));
-    ui.label(number(rebuilt(voice).to_string()));
-    spark(ui, ("Heard after", "ms"), &voice.delay_past, 100);
+    ui.label(number(rebuilt(&voice.stats).to_string()));
+    spark(ui, ("Local delay", "ms"), &voice.delay_past, 100);
     ui.end_row();
 }
 
