@@ -205,8 +205,12 @@ pub struct VoiceLine {
     pub pace: u32,
     /// How long after arriving it was heard, in milliseconds.
     pub delay_past: Past,
-    /// Frames lost or late in each second.
-    pub trouble_past: Past,
+    /// What arrived of it in each second, in thousands of bits.
+    pub rate_past: Past,
+    /// Frames lost in each second, frames late, and frames made again.
+    pub lost_past: Past,
+    pub late_past: Past,
+    pub rebuilt_past: Past,
 }
 
 /// This machine's own voice as it is sent, as the details show it.
@@ -260,13 +264,39 @@ pub struct LinkLine {
 #[derive(Debug, Clone)]
 struct Voice {
     line: VoiceLine,
-    /// The lost and late frames already counted into the past.
-    counted: u64,
     /// The bytes and the packets of it that have arrived.
     bytes: Since,
     packets: Since,
+    /// The frames of it lost, late, and made again.
+    lost: Since,
+    late: Since,
+    rebuilt: Since,
     delay_past: Track,
-    trouble_past: Track,
+    rate_past: Track,
+    lost_past: Track,
+    late_past: Track,
+    rebuilt_past: Track,
+}
+
+impl Voice {
+    /// A voice first seen with these counts: what came before is not laid at its
+    /// first second.
+    fn first_seen(stats: &Stats, bytes: u64) -> Self {
+        let from = |now: u64| Since { now, taken: now };
+        Self {
+            line: VoiceLine::default(),
+            bytes: from(bytes),
+            packets: from(stats.received),
+            lost: from(stats.lost),
+            late: from(stats.late),
+            rebuilt: from(rebuilt(stats)),
+            delay_past: Track::default(),
+            rate_past: Track::default(),
+            lost_past: Track::default(),
+            late_past: Track::default(),
+            rebuilt_past: Track::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -282,9 +312,10 @@ struct Link {
     down_past: Track,
 }
 
-/// The lost and late frames of a voice so far.
-const fn trouble(stats: &Stats) -> u64 {
-    stats.lost.saturating_add(stats.late)
+/// Frames of a voice that were lost on the way and made again from what came after.
+#[must_use]
+pub const fn rebuilt(stats: &Stats) -> u64 {
+    stats.recovered_fec.saturating_add(stats.recovered_dred)
 }
 
 /// The voices and links of a meeting, now and over the last two minutes.
@@ -332,25 +363,17 @@ impl History {
             bytes,
         } in heard
         {
-            let voice = self.voices.entry(alias).or_insert_with(|| Voice {
-                line: VoiceLine::default(),
-                counted: trouble(&stats),
-                bytes: Since {
-                    now: bytes,
-                    taken: bytes,
-                },
-                packets: Since {
-                    now: stats.received,
-                    taken: stats.received,
-                },
-                delay_past: Track::default(),
-                trouble_past: Track::default(),
-            });
+            let voice = self
+                .voices
+                .entry(alias)
+                .or_insert_with(|| Voice::first_seen(&stats, bytes));
             voice.line.name = name;
             voice.line.delay = delay;
             voice.line.stats = stats;
             voice.line.playing = true;
             (voice.bytes.now, voice.packets.now) = (bytes, stats.received);
+            (voice.lost.now, voice.late.now) = (stats.lost, stats.late);
+            voice.rebuilt.now = rebuilt(&stats);
         }
         // A connection that is gone is gone from the details; one that comes back
         // starts again.
@@ -439,18 +462,19 @@ impl History {
         for voice in self.voices.values_mut() {
             voice.line.rate = kilobits(voice.bytes.take(), over);
             voice.line.pace = a_second(voice.packets.take(), over);
-            if voice.line.playing {
-                let total = trouble(&voice.line.stats);
-                // A voice that starts afresh counts from nothing again.
-                let new = total.saturating_sub(voice.counted);
-                voice.counted = total;
-                voice
-                    .delay_past
-                    .push(Some(millis(heard_after(voice.line.delay, speaker_lead))));
-                voice.trouble_past.push(Some(count(new)));
-            } else {
-                voice.delay_past.push(None);
-                voice.trouble_past.push(None);
+            voice.rate_past.push(Some(voice.line.rate));
+            // A voice that starts afresh counts from nothing again.
+            let new = [voice.lost.take(), voice.late.take(), voice.rebuilt.take()];
+            let playing = voice.line.playing;
+            let delay = millis(heard_after(voice.line.delay, speaker_lead));
+            voice.delay_past.push(playing.then_some(delay));
+            let pasts = [
+                &mut voice.lost_past,
+                &mut voice.late_past,
+                &mut voice.rebuilt_past,
+            ];
+            for (past, new) in pasts.into_iter().zip(new) {
+                past.push(playing.then_some(count(new)));
             }
         }
         // A voice not played for as long as is remembered is forgotten.
@@ -497,7 +521,10 @@ impl History {
             .values()
             .map(|voice| VoiceLine {
                 delay_past: voice.delay_past.shown(),
-                trouble_past: voice.trouble_past.shown(),
+                rate_past: voice.rate_past.shown(),
+                lost_past: voice.lost_past.shown(),
+                late_past: voice.late_past.shown(),
+                rebuilt_past: voice.rebuilt_past.shown(),
                 ..voice.line.clone()
             })
             .collect()
@@ -718,6 +745,7 @@ mod tests {
         assert_eq!((spoken.rate, spoken.pace), (0, 0));
         assert_eq!((voice.rate, voice.pace), (0, 0));
         assert_eq!(spoken.rate_past, [Some(0), Some(24), Some(0)]);
+        assert_eq!(voice.rate_past, [Some(0), Some(32), Some(0)]);
     }
 
     #[test]
@@ -731,7 +759,9 @@ mod tests {
         assert_eq!(voices.len(), 1);
         assert_eq!(voices[0].delay_past, [Some(70), Some(70), Some(50)]);
         // What had gone wrong before it was first seen is not laid at the first second.
-        assert_eq!(voices[0].trouble_past, [Some(0), Some(0), Some(3)]);
+        assert_eq!(voices[0].lost_past, [Some(0), Some(0), Some(2)]);
+        assert_eq!(voices[0].late_past, [Some(0), Some(0), Some(1)]);
+        assert_eq!(voices[0].rebuilt_past, [Some(0), Some(0), Some(0)]);
         assert!(voices[0].playing);
     }
 
@@ -747,7 +777,7 @@ mod tests {
         assert_eq!((quiet[0].name.as_str(), quiet[0].delay), ("Bo", ms(40)));
         // It comes back afresh, its counters at nothing: no trouble is made of that.
         history.note(seconds(2), ms(10), ms(20), vec![bo(40, 0, 0)], vec![]);
-        assert_eq!(history.voices()[0].trouble_past, [Some(0), None, Some(0)]);
+        assert_eq!(history.voices()[0].lost_past, [Some(0), None, Some(0)]);
         for second in 3..=(3 + KEPT as u64) {
             history.note(seconds(second), ms(10), ms(20), vec![], vec![]);
         }

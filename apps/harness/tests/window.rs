@@ -675,7 +675,9 @@ fn details_of_two_voices_and_a_link() -> Details {
                 rate: 26,
                 pace: 50,
                 delay_past: vec![Some(110), Some(90)],
-                trouble_past: vec![Some(0), Some(2)],
+                rate_past: vec![Some(24), Some(26)],
+                lost_past: vec![Some(0), Some(2)],
+                ..VoiceLine::default()
             },
             VoiceLine {
                 name: String::from("Cy"),
@@ -846,11 +848,12 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         view.speaker = String::from("a speaker");
         view.details = details_of_two_voices_and_a_link();
     });
-    assert!(!desk.shows("Heard after"));
+    assert!(!desk.shows("Local delay"));
     desk.click("Details");
     // Sound first: a row for each voice, with what it adds up to under them.
     let cells = [
-        "Heard after",
+        "Local delay",
+        "Recovered",
         "110 ms",
         "Speaker holds",
         "Ran dry",
@@ -866,8 +869,15 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     }
     // The first voice's lines are drawn, each saying what it is and where it stands.
     assert!(desk.shows("Bo over two minutes"));
-    assert!(desk.shows("heard after arriving, ms · now 90 · most 110"));
-    assert!(desk.shows("frames lost or late a second · now 2 · most 2"));
+    assert!(desk.shows("local delay, ms · now 90 · most 110"));
+    assert!(desk.shows("kbit/s · now 26 · most 26"));
+    assert!(desk.shows("frames lost a second · now 2 · most 2"));
+    // The total is a row that can be chosen too: all the voices together.
+    desk.click("Total");
+    assert!(desk.shows("All voices over two minutes"));
+    assert!(!desk.shows("Bo over two minutes"));
+    desk.click_first("Bo");
+    assert!(desk.shows("Bo over two minutes"));
     // A voice heard in the last two minutes and silent now is still there, and says so.
     assert!(desk.shows("Cy · not playing now"));
     // Harder noise removal is said when it is on.
