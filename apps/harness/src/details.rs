@@ -600,16 +600,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .clone()
         .filter(|name| links.iter().any(|link| link.name == *name))
         .or_else(|| links.first().map(|link| link.name.clone()));
-    let heads = [
-        "Link to",
-        "Path",
-        "Round trip",
-        "Lost",
-        "Up",
-        "Down",
-        "2 min",
-    ];
-    table(ui, "links", &heads, |ui| {
+    table_said(ui, "links", &words::LINK_HEADS, |ui| {
         for link in links {
             let is_picked = !chosen.all_links && Some(&link.name) == picked.as_ref();
             if name_cell(ui, &link.name, is_picked) {

@@ -767,6 +767,38 @@ pub const SHOWN_HEADS: [(&str, &str); 7] = [
     ),
 ];
 
+/// The columns of the table of this machine's links, likewise.
+pub const LINK_HEADS: [(&str, &str); 7] = [
+    (
+        "Link to",
+        "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its lines below.",
+    ),
+    (
+        "Path",
+        "How the two machines reach each other: straight across one network, or through the routers each is behind. Point at it for more.",
+    ),
+    (
+        "Round trip",
+        "How long a packet takes to go there and an answer to come back, in milliseconds.",
+    ),
+    (
+        "Lost",
+        "Of the packets sent on this link since it came up, the share that did not arrive.",
+    ),
+    (
+        "Up",
+        "What this machine is sending on the link, in thousands of bits a second, over the last second: your own sound and pictures, and what it passes on for others.",
+    ),
+    (
+        "Down",
+        "What is arriving on the link, in thousands of bits a second, over the last second.",
+    ),
+    (
+        "2 min",
+        "The round trip over the last two minutes. Point at it for the number at a moment.",
+    ),
+];
+
 /// Key frames that have come, and in brackets how many this machine asked for.
 #[must_use]
 pub fn idrs_cell(got: u64, asked: u64) -> String {
