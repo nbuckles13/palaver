@@ -138,9 +138,20 @@ pub(super) struct Watched<N> {
     outstanding: Option<u64>,
     /// When to ask the neighbour again, after it said no.
     retry: Option<Timestamp>,
-    /// When the neighbour asked will have had long enough to begin a group, and how
-    /// long it was given: `None` once it has begun one.
-    overdue: Option<(Timestamp, Duration)>,
+    /// What the neighbour asked is waited for: `None` once it has begun a group.
+    overdue: Option<Overdue>,
+}
+
+/// The wait for a neighbour that was asked to begin a group.
+#[derive(Debug, Clone, Copy)]
+struct Overdue {
+    /// When it will have had long enough.
+    at: Timestamp,
+    /// How long it is given from being asked afresh.
+    given: Duration,
+    /// It has had that long once already, and was asked again on the request that
+    /// stands: next the request is given up and made again.
+    reminded: bool,
 }
 
 impl<N> Default for Watched<N> {
@@ -277,7 +288,7 @@ impl<N: Ord + Clone> Khef<N> {
 
     /// When the khef next has something to do for video, if it does.
     pub(super) fn video_wake(&self) -> Option<Timestamp> {
-        let overdue = |watched: &Watched<N>| watched.overdue.map(|(at, _)| at);
+        let overdue = |watched: &Watched<N>| watched.overdue.map(|overdue| overdue.at);
         self.watching
             .values()
             .flat_map(|watched| [watched.retry, overdue(watched)])
@@ -561,8 +572,12 @@ impl<N: Ord + Clone> Khef<N> {
                     watched.retry = None;
                     // Longer each time it has had to be asked afresh.
                     let patience = self.config.video.patience;
-                    let given = watched.overdue.map_or(patience, |(_, given)| given);
-                    watched.overdue = Some((now.saturating_add(given), given));
+                    let given = watched.overdue.map_or(patience, |overdue| overdue.given);
+                    watched.overdue = Some(Overdue {
+                        at: now.saturating_add(given),
+                        given,
+                        reminded: false,
+                    });
                 }
                 self.pump(&up, now);
             }
@@ -593,6 +608,16 @@ impl<N: Ord + Clone> Khef<N> {
             watched.upstream.clone().or_else(|| watched.leaving.clone())
         {
             watched.outstanding = Some(group);
+            // What is asked of the neighbour the track comes from is waited for, as
+            // the track itself was: a request may go astray on any link of the way.
+            if watched.upstream.is_some() && watched.overdue.is_none() {
+                let given = self.config.video.patience;
+                watched.overdue = Some(Overdue {
+                    at: now.saturating_add(given),
+                    given,
+                    reminded: false,
+                });
+            }
             if let Some(link) = self.links.get_mut(&up) {
                 link.session.ask_for_group(request, group);
             }
@@ -851,30 +876,50 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
-    /// Ask afresh a neighbour that was asked for a track and has begun no group of it
-    /// in the time it was given: the request is given up and made again, with a key
-    /// frame asked for as every beginning asks. It is given twice as long next time.
+    /// The neighbour a track comes from was asked to begin a group and has begun none
+    /// in the time it was given. First it is asked again on the request that stands
+    /// (the draft's way to change a request, which cannot pass the request itself on
+    /// the way, and leaves the neighbour with a watcher throughout). If that brings
+    /// nothing either, the request is given up and made again, with a key frame asked
+    /// for as every beginning asks, and it is given twice as long next time.
     ///
-    /// Whatever went astray on the way to the camera and back is put right so: a
-    /// request a khef forgot, a key frame nobody passed on. What still comes by an
-    /// old way, while the way is changing, goes on coming.
+    /// Whatever went astray on the way to the camera and back is put right so: a key
+    /// frame nobody passed on, a request a khef forgot. What still comes by an old
+    /// way, while the way is changing, goes on coming.
     fn ask_afresh(&mut self, alias: u64, now: Timestamp) {
         let most = self.config.video.patience_most;
         let Some(watched) = self.watching.get_mut(&alias) else {
             return;
         };
-        let Some((at, given)) = watched.overdue else {
+        let Some(overdue) = watched.overdue else {
             return;
         };
-        if at > now {
+        if overdue.at > now {
+            return;
+        }
+        if watched.upstream.is_none() {
+            watched.overdue = None;
+            return;
+        }
+        watched.outstanding = None;
+        if !overdue.reminded {
+            watched.overdue = Some(Overdue {
+                at: now.saturating_add(overdue.given),
+                reminded: true,
+                ..overdue
+            });
+            let group = watched.next_group();
+            self.key(alias, group, now);
             return;
         }
         let Some((up, request)) = watched.upstream.take() else {
-            watched.overdue = None;
             return;
         };
-        watched.overdue = Some((now, given.saturating_mul(2).min(most)));
-        watched.outstanding = None;
+        watched.overdue = Some(Overdue {
+            at: now,
+            given: overdue.given.saturating_mul(2).min(most),
+            reminded: false,
+        });
         if let Some(link) = self.links.get_mut(&up) {
             link.session.unsubscribe(request);
         }

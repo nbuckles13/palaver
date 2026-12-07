@@ -147,9 +147,15 @@ joining by link, media crossing more than one khef.
   What goes astray is asked for again (2026-12-05). A khef asked for a track by the
   neighbour it is still being sent it by, while the way turns about, refuses with
   the draft's "retry after" set to a tenth of a second: the asker owns the asking
-  again, and the refuser keeps nothing in mind. A neighbour that was asked and
-  begins no group in three seconds is asked afresh, then after six, twelve, up to
-  thirty: for a request a khef forgot or a key frame nobody passed on. (A camera
+  again, and the refuser keeps nothing in mind. A neighbour that was asked
+  (for the track, or for a key frame) and begins no group in three seconds is asked
+  again on the request that stands, by the draft's `REQUEST_UPDATE`: it cannot pass
+  the request on the way, and the neighbour is never left with no watcher, so the
+  camera is not told to stop. If three more bring nothing the request is given up and
+  made afresh, then waited for six and six, twelve and twelve, up to thirty: for a
+  key frame nobody passed on or a request a khef forgot. (The draft, 3.1, makes a
+  second request for a track a second subscription, not a replacement of the first:
+  so the first is not left standing beside it.) (A camera
   turned off is not in the plan, so nobody is asking it.) A key frame asked of a
   khef that cannot yet ask for the track is not lost: when it can, it asks as every
   beginning asks, with a key frame.
