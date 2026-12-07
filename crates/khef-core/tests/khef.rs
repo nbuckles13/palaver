@@ -1318,23 +1318,25 @@ fn a_khef_asked_for_a_track_by_the_neighbour_it_still_comes_from_says_not_yet() 
 }
 
 #[test]
-fn a_neighbour_that_begins_no_group_is_asked_afresh_and_less_often_each_time() {
+fn a_neighbour_that_begins_no_group_is_reminded_then_asked_afresh_and_less_often_each_time() {
     let mut net = Net::new(&[1, 2]);
     net.link(1, 2);
     net.video_tree(&[(1, 2)]);
     net.watch(2, 1);
     assert_eq!(net.produce(1), [(cam(1), true)]);
-    // Nothing comes. After three seconds it is asked for anew, which the camera is
-    // told as a stop and a start: what it then makes begins with a key frame.
-    net.run(2_900);
+    // Nothing comes. After three seconds it is asked again on the request that
+    // stands, which the camera is not told as a stop.
+    net.run(5_900);
     assert_eq!(net.produce(1).len(), 1);
+    // After three more the request is made anew, which the camera is told as a stop
+    // and a start: what it then makes begins with a key frame.
     net.run(200);
     assert_eq!(
         net.produce(1),
         [(cam(1), true), (cam(1), false), (cam(1), true)]
     );
-    // Then after six more, not three.
-    net.run(5_000);
+    // Then after six and six more, not three and three.
+    net.run(11_000);
     assert_eq!(net.produce(1).len(), 3);
     net.run(1_200);
     assert_eq!(net.produce(1).len(), 5);
@@ -1343,6 +1345,36 @@ fn a_neighbour_that_begins_no_group_is_asked_afresh_and_less_often_each_time() {
     assert_eq!(net.frames(2), [(cam(1), 0, &b"key"[..])]);
     net.run(60_000);
     assert_eq!(net.produce(1).len(), 5);
+}
+
+#[test]
+fn a_key_frame_asked_for_that_does_not_come_is_waited_for_as_the_track_was() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    net.video_tree(&[(1, 2)]);
+    net.watch(2, 1);
+    net.film(1, 0, true, &[b"key"], true);
+    net.run(60_000);
+    assert_eq!(net.produce(1).len(), 1);
+    // The watcher loses its place and asks; no group comes of it. It is reminded on
+    // the request that stands, and then asked afresh.
+    let now = net.now;
+    net.khef(2).ask_key_frame(cam(1), 0, now);
+    net.settle();
+    assert_eq!(net.nodes[&1].keys, [cam(1)]);
+    net.run(5_900);
+    assert_eq!(net.produce(1).len(), 1);
+    net.run(200);
+    assert_eq!(net.produce(1).len(), 3);
+    // One that does come ends the wait.
+    net.film(1, 1, true, &[b"key"], true);
+    let now = net.now;
+    net.khef(2).ask_key_frame(cam(1), 1, now);
+    net.settle();
+    net.run(1_000);
+    net.film(1, 2, true, &[b"key"], true);
+    net.run(60_000);
+    assert_eq!(net.produce(1).len(), 3);
 }
 
 #[test]
