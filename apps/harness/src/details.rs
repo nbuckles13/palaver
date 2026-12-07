@@ -159,12 +159,21 @@ fn heading(ui: &mut Ui, text: &str) {
 
 /// A table: its headings, then whatever `rows` puts in, a cell at a time.
 fn table(ui: &mut Ui, id: &str, heads: &[&str], rows: impl FnOnce(&mut Ui)) {
+    let heads: Vec<(&str, &str)> = heads.iter().map(|head| (*head, "")).collect();
+    table_said(ui, id, &heads, rows);
+}
+
+/// A table whose headings each say, under the pointer, what the column is.
+fn table_said(ui: &mut Ui, id: &str, heads: &[(&str, &str)], rows: impl FnOnce(&mut Ui)) {
     egui::Grid::new(id)
         .num_columns(heads.len())
-        .spacing(Vec2::new(12.0, 4.0))
+        .spacing(Vec2::new(10.0, 4.0))
         .show(ui, |ui| {
-            for head in heads {
-                ui.label(dim(head));
+            for (head, said) in heads {
+                let shown = ui.label(dim(head));
+                if !said.is_empty() {
+                    shown.on_hover_text(*said);
+                }
             }
             ui.end_row();
             rows(ui);
@@ -439,16 +448,7 @@ fn you_send(ui: &mut Ui, view: &View) {
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
     } else {
-        let heads = [
-            "Size",
-            "Watched by",
-            "kbit/s",
-            "fps",
-            "Encode",
-            "Keys",
-            "2 min",
-        ];
-        table(ui, "sent", &heads, |ui| {
+        table_said(ui, "sent", &words::SENT_HEADS, |ui| {
             for line in sent {
                 sent_row(ui, line);
             }
@@ -470,7 +470,7 @@ fn you_send(ui: &mut Ui, view: &View) {
         });
         ui.label(dim(
             "Watched by: how many say they have it on the screen. A size is made while \
-             anyone asks for it. Keys: key frames made since you got in.",
+             anyone asks for it.",
         ));
         let (hardware, all) = view.details.on_hardware;
         if let Some(said) = words::coded_said(hardware, all) {
@@ -499,10 +499,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         .clone()
         .filter(|id| shown.iter().any(|line| line.id == *id))
         .or_else(|| shown.first().map(|line| line.id.clone()));
-    let heads = [
-        "Picture", "Size", "kbit/s", "fps", "Decode", "Keys", "Asked", "2 min",
-    ];
-    table(ui, "shown", &heads, |ui| {
+    table_said(ui, "shown", &words::SHOWN_HEADS, |ui| {
         for line in shown {
             let is_picked = !chosen.all_pictures && Some(&line.id) == picked.as_ref();
             if name_cell(ui, &line.name, is_picked) {
@@ -513,8 +510,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             ui.label(number(line.flowed.rate.to_string()));
             ui.label(number(line.flowed.pace.to_string()));
             ui.label(number(words::tenths(line.flowed.cost)));
-            ui.label(number(line.keys_got.to_string()));
-            ui.label(number(line.keys.to_string()));
+            ui.label(number(words::idrs_cell(line.keys_got, line.keys)));
             spark(ui, ("Rate", "kbit/s"), &line.rate_past, 100);
             ui.end_row();
         }
@@ -528,16 +524,12 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             Some(rate.to_string()),
             Some(pace.to_string()),
             Some(words::tenths(cost)),
-            Some(got.to_string()),
-            Some(keys.to_string()),
+            Some(words::idrs_cell(got, keys)),
         ];
         if total_row(ui, Some("pictures"), &cells) {
             chosen.all_pictures = true;
         }
     });
-    ui.label(dim(
-        "Keys: key frames that have come. Asked: those this machine asked for.",
-    ));
     choosing_hint(ui, true);
     if chosen.all_pictures {
         let rates: Vec<&[Option<u32>]> = shown.iter().map(|l| l.rate_past.as_slice()).collect();

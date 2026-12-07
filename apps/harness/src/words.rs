@@ -708,6 +708,71 @@ pub fn plan_line(conductor: Option<&str>, here: usize, links: usize, sound: usiz
     format!("{conducts}{here} here · {links} links, sound on {sound}")
 }
 
+/// The columns of the table of what this machine sends of its camera, each with
+/// what it says under the pointer.
+pub const SENT_HEADS: [(&str, &str); 7] = [
+    (
+        "Size",
+        "A size of your camera's picture, across and down. Each is coded and sent by itself, so that whoever shows you small need not be sent you large.",
+    ),
+    (
+        "Watched by",
+        "How many in the meeting say they have this size on their screen. A size is made only while someone asks for it.",
+    ),
+    (
+        "kbit/s",
+        "How much is being sent of this size: thousands of bits a second, over the last second.",
+    ),
+    ("fps", "Pictures coded of this size in the last second."),
+    (
+        "Encode",
+        "How long coding one picture of this size takes, in milliseconds, on average over the last second.",
+    ),
+    (
+        "IDRs",
+        "Key frames (IDR frames) made of this size since you got in. A key frame is a whole picture, many times the size of the frames between, which only say what changed. One is made when someone begins to watch or has lost frames, and every so often besides.",
+    ),
+    (
+        "2 min",
+        "The rate over the last two minutes. Point at it for the number at a moment.",
+    ),
+];
+
+/// The columns of the table of the others' pictures, likewise.
+pub const SHOWN_HEADS: [(&str, &str); 7] = [
+    (
+        "Picture",
+        "Whose picture it is. Click a name to see its lines below.",
+    ),
+    (
+        "Size",
+        "The size being sent to you, across and down. It follows how large you show the picture.",
+    ),
+    (
+        "kbit/s",
+        "How much is arriving of this picture: thousands of bits a second, over the last second.",
+    ),
+    ("fps", "Pictures decoded in the last second."),
+    (
+        "Decode",
+        "How long decoding one picture takes, in milliseconds, on average over the last second.",
+    ),
+    (
+        "IDRs",
+        "Key frames (IDR frames) that have come of this picture since you got in and, in brackets, how many of them this machine asked for: when it began to watch, changed size, or lost frames. The rest were made for someone else, or by the sender's clock.",
+    ),
+    (
+        "2 min",
+        "The rate over the last two minutes. Point at it for the number at a moment.",
+    ),
+];
+
+/// Key frames that have come, and in brackets how many this machine asked for.
+#[must_use]
+pub fn idrs_cell(got: u64, asked: u64) -> String {
+    format!("{got} ({asked})")
+}
+
 /// What has come to this machine twice since it got in: so many packets of sound, each
 /// 20 ms of it, and so many bytes of pictures. And what that means.
 #[must_use]
