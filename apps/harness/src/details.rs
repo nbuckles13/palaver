@@ -556,16 +556,19 @@ fn picture_plots(ui: &mut Ui, line: &PictureLine) {
 
 fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let map = &view.details.map;
-    ui.add_space(4.0);
+    heading(ui, "Local network");
+    let public = |ip| palaver_net::reach::is_public(ip);
+    for line in words::local_network(&view.addresses, view.network, public) {
+        ui.label(number(line))
+            .on_hover_text(words::LOCAL_NETWORK_SAID);
+    }
+    heading(ui, "Meeting map");
     ui.label(number(words::plan_line(
         map.conductor(),
         map.places.len(),
         map.links.len(),
         map.links.iter().filter(|link| link.2).count(),
     )));
-    if let Some(kind) = view.network {
-        ui.label(dim(&format!("This machine is {kind}.")));
-    }
     let (packets, bytes) = view.details.twice;
     ui.label(number(words::twice_line(packets, bytes)))
         .on_hover_text(words::TWICE_SAID);
