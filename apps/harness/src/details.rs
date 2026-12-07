@@ -432,16 +432,22 @@ fn voice_row(
     ui.end_row();
 }
 
-fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
-    if let Some(why) = &view.details.picture_trouble {
-        ui.label(RichText::new(format!("Pictures stopped: {why}")).color(ember::EMBER));
-    }
+/// Each size of this machine's camera, and what is made of it.
+fn you_send(ui: &mut Ui, view: &View) {
     heading(ui, "You send");
     let sent = &view.details.sent;
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
     } else {
-        let heads = ["Size", "Watched by", "kbit/s", "fps", "Encode", "2 min"];
+        let heads = [
+            "Size",
+            "Watched by",
+            "kbit/s",
+            "fps",
+            "Encode",
+            "Keys",
+            "2 min",
+        ];
         table(ui, "sent", &heads, |ui| {
             for line in sent {
                 sent_row(ui, line);
@@ -449,6 +455,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             let rate: u32 = sent.iter().map(|line| line.flowed.rate).sum();
             let cost: Duration = sent.iter().map(|line| line.flowed.cost).sum();
             let pace: u32 = sent.iter().map(|line| line.flowed.pace).sum();
+            let keys: u64 = sent.iter().map(|line| line.keys).sum();
             total_row(
                 ui,
                 None,
@@ -457,18 +464,26 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
                     Some(rate.to_string()),
                     Some(pace.to_string()),
                     Some(words::tenths(cost)),
+                    Some(keys.to_string()),
                 ],
             );
         });
         ui.label(dim(
             "Watched by: how many say they have it on the screen. A size is made while \
-             anyone asks for it.",
+             anyone asks for it. Keys: key frames made since you got in.",
         ));
         let (hardware, all) = view.details.on_hardware;
         if let Some(said) = words::coded_said(hardware, all) {
             ui.label(dim(&said));
         }
     }
+}
+
+fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
+    if let Some(why) = &view.details.picture_trouble {
+        ui.label(RichText::new(format!("Pictures stopped: {why}")).color(ember::EMBER));
+    }
+    you_send(ui, view);
     if let Some(looped) = &own.looped {
         ui.label(dim(looped));
     }
@@ -485,7 +500,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         .filter(|id| shown.iter().any(|line| line.id == *id))
         .or_else(|| shown.first().map(|line| line.id.clone()));
     let heads = [
-        "Picture", "Size", "kbit/s", "fps", "Decode", "Keys", "2 min",
+        "Picture", "Size", "kbit/s", "fps", "Decode", "Keys", "Asked", "2 min",
     ];
     table(ui, "shown", &heads, |ui| {
         for line in shown {
@@ -498,6 +513,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             ui.label(number(line.flowed.rate.to_string()));
             ui.label(number(line.flowed.pace.to_string()));
             ui.label(number(words::tenths(line.flowed.cost)));
+            ui.label(number(line.keys_got.to_string()));
             ui.label(number(line.keys.to_string()));
             spark(ui, ("Rate", "kbit/s"), &line.rate_past, 100);
             ui.end_row();
@@ -505,18 +521,23 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         let rate: u32 = shown.iter().map(|line| line.flowed.rate).sum();
         let cost: Duration = shown.iter().map(|line| line.flowed.cost).sum();
         let keys: u64 = shown.iter().map(|line| line.keys).sum();
+        let got: u64 = shown.iter().map(|line| line.keys_got).sum();
         let pace: u32 = shown.iter().map(|line| line.flowed.pace).sum();
         let cells = [
             None,
             Some(rate.to_string()),
             Some(pace.to_string()),
             Some(words::tenths(cost)),
+            Some(got.to_string()),
             Some(keys.to_string()),
         ];
         if total_row(ui, Some("pictures"), &cells) {
             chosen.all_pictures = true;
         }
     });
+    ui.label(dim(
+        "Keys: key frames that have come. Asked: those this machine asked for.",
+    ));
     choosing_hint(ui, true);
     if chosen.all_pictures {
         let rates: Vec<&[Option<u32>]> = shown.iter().map(|l| l.rate_past.as_slice()).collect();
@@ -538,11 +559,13 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
         ui.label(number(line.flowed.rate.to_string()));
         ui.label(number(line.flowed.pace.to_string()));
         ui.label(number(words::tenths(line.flowed.cost)));
+        ui.label(number(line.keys.to_string()));
         spark(ui, ("Rate", "kbit/s"), &line.rate_past, 100);
     } else {
         ui.label(number(dash()));
         ui.label(number(dash()));
         ui.label(number(dash()));
+        ui.label(number(line.keys.to_string()));
         ui.label(dim("not being made"));
     }
     ui.end_row();

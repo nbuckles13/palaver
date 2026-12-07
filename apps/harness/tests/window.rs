@@ -510,6 +510,7 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
             cost: Duration::from_micros(200),
         },
         keys,
+        keys_got: 7,
         rate_past: vec![Some(140), Some(rate)],
         pace_past: vec![Some(29), Some(30)],
     };
