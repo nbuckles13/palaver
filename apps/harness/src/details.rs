@@ -90,6 +90,8 @@ pub enum Ask {
     TrySpeaker,
     /// Of whoever conducts, in the Lab: to move someone in the wiring.
     MoveSomeone,
+    /// And to rebalance it.
+    Rebalance,
 }
 
 impl Chosen {
@@ -1114,13 +1116,25 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     heading(ui, "Wiring");
     let map = &view.details.map;
     let conducts = map.places.iter().any(|place| place.me && place.conducts);
-    let ask = ui
-        .add_enabled(conducts, egui::Button::new(words::MOVE_SOMEONE))
-        .on_hover_text(words::MOVE_SOMEONE_SAID)
-        .on_disabled_hover_text(words::MOVE_SOMEONE_SAID);
-    if ask.clicked() {
-        chosen.asked = Some(Ask::MoveSomeone);
-    }
+    ui.horizontal_wrapped(|ui| {
+        let asks = [
+            (
+                words::MOVE_SOMEONE,
+                words::MOVE_SOMEONE_SAID,
+                Ask::MoveSomeone,
+            ),
+            (words::REBALANCE, words::REBALANCE_SAID, Ask::Rebalance),
+        ];
+        for (label, said, ask) in asks {
+            let button = ui
+                .add_enabled(conducts, egui::Button::new(label))
+                .on_hover_text(said)
+                .on_disabled_hover_text(said);
+            if button.clicked() {
+                chosen.asked = Some(ask);
+            }
+        }
+    });
     if !conducts {
         ui.label(dim(&words::move_not_here(map.conductor())));
     } else if let Some(moved) = &view.moved {

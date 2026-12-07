@@ -266,6 +266,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         moved
     }
 
+    /// As conductor: rebalance the audio tree. See
+    /// [`palaver_control::Node::rebalance`].
+    pub fn rebalance(&mut self, now: Timestamp) -> Option<usize> {
+        let many = self.control.rebalance(now);
+        self.service(now);
+        many
+    }
+
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
         self.control.set_rule(rule);

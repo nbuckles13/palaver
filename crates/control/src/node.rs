@@ -168,6 +168,8 @@ pub struct Node<S, V> {
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
     moves: usize,
+    /// Asked to rebalance: the next plan treats everyone at the edge as new.
+    unsettle: bool,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
     /// How this node wires a meeting when it conducts.
@@ -203,6 +205,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             barred: BTreeMap::new(),
             nudge: None,
             moves: 0,
+            unsettle: false,
             conducting: None,
             rule: wire,
         }
@@ -243,6 +246,32 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             conducting.stale = true;
         }
         Some([who, from, to])
+    }
+
+    /// As conductor: rebalance the audio tree. Everyone at its edge is treated as new,
+    /// this once: whoever could hang nearer the middle is moved there, as a newcomer
+    /// is, and loses nothing on the way. Says how many are to be moved; `None` if this
+    /// node does not conduct or a move is still under way.
+    pub fn rebalance(&mut self, now: Timestamp) -> Option<usize> {
+        let term = self.conducting.as_ref()?.term;
+        let held = self.plan.as_ref()?;
+        let busy = !held.audio_retiring.is_empty() || !held.audio_placing.is_empty();
+        if busy || self.nudge.is_some() {
+            return None;
+        }
+        self.unsettle = true;
+        let draft = self.draft(term, now);
+        let tree = &self.plan.as_ref()?.audio_overlay;
+        let moved = draft
+            .audio_overlay
+            .iter()
+            .filter(|edge| !tree.contains(edge));
+        let many = moved.count().saturating_add(draft.audio_placing.len());
+        self.unsettle = many > 0;
+        if let Some(conducting) = self.conducting.as_mut().filter(|_| many > 0) {
+            conducting.stale = true;
+        }
+        Some(many)
     }
 
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
@@ -702,6 +731,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             previous_peerings,
             previous_audio_overlay,
             previous_placing,
+            unsettle: self.unsettle,
         });
         let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
         Plan {
@@ -792,6 +822,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         let mut next = self.draft(term, now);
         // Whatever came of a move that was asked for, it has been tried.
         self.nudge = None;
+        self.unsettle = false;
         if let Some(held) = &self.plan {
             next.stamp = held.stamp;
             if next == *held {
