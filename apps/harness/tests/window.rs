@@ -531,7 +531,8 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
         "148",
         "298",
         "0.4 ms",
-        "3",
+        "7 (2)",
+        "14 (3)",
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
