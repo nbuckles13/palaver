@@ -126,9 +126,13 @@ joining by link, media crossing more than one khef.
   reported carrying; a simulator test replaces a link under two talkers and counts
   every frame). Then video routes (done 2026-12-03: the old way kept until the new has
   begun a group, and a group part way taken over where it stands; a simulator test
-  moves a node that watches and is watched, and counts every frame). Then the wiring rule: the tree's middle chosen by the plan and not
-  by who conducts, and a newcomer moved once, alone, to its best place when its links
-  are up. Nobody settled is moved until rebalancing proper.
+  moves a node that watches and is watched, and counts every frame). Then the wiring
+  rule (done 2026-12-07): the tree's middle is the tree's own and not whoever conducts,
+  and a newcomer is moved once, alone, to a place nearer the middle when the link for
+  it is up (the plan carries who is waiting, `audio_placing`). Nobody settled is moved
+  until rebalancing proper. A simulator test grows a meeting of seven as a chain, each
+  let in by the one before, under someone talking: it ends at most four links from end
+  to end (a line would be six) and no listener misses a frame.
   To try a move by hand (2026-12-05): whoever conducts has "Move someone in the wiring"
   in the Lab, which hangs someone at the edge of the tree from another node; the Map
   draws the link on its way out in the ember colour until it is let go. Trying it

@@ -688,6 +688,10 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
             None => (Vec::new(), Vec::new()),
         };
+        let previous_placing = self
+            .plan
+            .as_ref()
+            .map_or_else(Vec::new, |held| held.audio_placing.clone());
         // A move that was asked for: the rule starts from the tree with it made.
         let previous_audio_overlay = self.nudge.clone().unwrap_or(previous_audio_overlay);
         let wiring = (self.rule)(&Input {
@@ -697,6 +701,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             unreachable,
             previous_peerings,
             previous_audio_overlay,
+            previous_placing,
         });
         let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
         Plan {
@@ -709,6 +714,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             peerings,
             audio_overlay: wiring.audio_overlay,
             audio_retiring,
+            audio_placing: wiring.placing,
             audio_top_n: AUDIO_TOP_N,
             next_small_alias,
             next_wide_alias,
@@ -967,6 +973,7 @@ mod tests {
             peerings: vec![Edge(id_of(1), id_of(2))],
             audio_overlay: vec![Edge(id_of(1), id_of(2))],
             audio_retiring: vec![],
+            audio_placing: vec![],
             audio_top_n: 3,
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,
@@ -1827,6 +1834,7 @@ mod tests {
             peerings: edges.clone(),
             audio_overlay: edges,
             audio_retiring: vec![],
+            audio_placing: vec![],
             audio_top_n: 3,
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,
