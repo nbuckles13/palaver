@@ -41,9 +41,9 @@
 
 use core::time::Duration;
 use palaver_moq_wire::{
-    Datagram, Error, Frame, FullTrackName, Kvp, Message, Namespace, ObjectBody, PADDING_DATAGRAM,
-    Params, Publish, PublishDone, Reader, RequestError, RequestOk, RequestUpdate, Setup,
-    SubgroupHeader, SubgroupId, SubgroupObject, SubgroupReader, SubgroupWriter, Subscribe,
+    Datagram, Error, Frame, FullTrackName, Kvp, LocationFilter, Message, Namespace, ObjectBody,
+    PADDING_DATAGRAM, Params, Publish, PublishDone, Reader, RequestError, RequestOk, RequestUpdate,
+    Setup, SubgroupHeader, SubgroupId, SubgroupObject, SubgroupReader, SubgroupWriter, Subscribe,
     SubscribeOk, SubscribeTracks, UniStream, Value, encode_kvps, int_property, is_padding_datagram,
     negotiated_palaver_version, put_vi64, uni_stream,
 };
@@ -482,6 +482,8 @@ impl Session {
             params: Params {
                 forward: Some(true),
                 new_group_request: new_group,
+                // With no group asked to begin, the track is taken up where it is.
+                location_filter: new_group.is_none().then_some(LocationFilter::NextObject),
                 ..Params::default()
             },
         });

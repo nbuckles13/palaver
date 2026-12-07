@@ -1211,6 +1211,65 @@ fn when_the_plan_changes_the_way_the_pictures_come_the_new_way() {
 }
 
 #[test]
+fn a_way_that_changes_part_way_through_a_group_costs_no_key_frame() {
+    // A square: 4 can be reached from 1 through 2 or through 3.
+    let mut net = Net::new(&[1, 2, 3, 4]);
+    for (a, b) in [(1, 2), (2, 4), (1, 3), (3, 4)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (2, 4), (1, 3)]);
+    net.watch(4, 1);
+    net.film(1, 0, true, &[b"key", b"one"], false);
+    assert_eq!(net.frames(4).len(), 2);
+    // The way changes with the group part way. 3, which had none of the track, is
+    // asked for it from where it is, and takes it up at the next frame.
+    net.video_tree(&[(1, 3), (3, 4), (1, 2)]);
+    net.film(1, 0, false, &[b"two"], false);
+    net.film(1, 0, false, &[b"three"], false);
+    let all: [&[u8]; 4] = [b"key", b"one", b"two", b"three"];
+    let seen: Vec<&[u8]> = net.frames(4).iter().map(|(_, _, frame)| *frame).collect();
+    assert_eq!(seen, all, "each once, in order, in the one group");
+    assert!(net.frames(4).iter().all(|(_, group, _)| *group == 0));
+    assert_eq!(net.nodes[&1].keys, [], "and nobody asked for a key frame");
+    // The old way is let go: the rest of the group comes through 3 alone.
+    // What came twice while both ways carried was a frame or so.
+    let twice = net.khef(4).twice().video_bytes;
+    assert!(twice <= 16, "{twice} bytes came twice");
+    net.film(1, 0, false, &[b"four"], true);
+    assert_eq!(net.frames(4).last(), Some(&(cam(1), 0, &b"four"[..])));
+    assert_eq!(net.khef(4).twice().video_bytes, twice, "nothing more by 2");
+
+    // Someone who begins to watch at 3 has none of the group that is part way
+    // there: a key frame is asked for them, and the group it begins is theirs.
+    net.film(1, 1, true, &[b"key again", b"on"], false);
+    net.watch(3, 1);
+    assert_eq!(net.nodes[&1].keys, [cam(1)]);
+    net.film(1, 1, false, &[b"and on"], true);
+    assert_eq!(net.frames(3), [], "the middle of a group is no use to them");
+    net.film(1, 2, true, &[b"theirs"], true);
+    assert_eq!(net.frames(3), [(cam(1), 2, &b"theirs"[..])]);
+    assert_eq!(net.frames(4).len(), 9);
+}
+
+#[test]
+fn a_group_whose_old_way_is_lost_part_way_through_a_frame_is_given_up() {
+    let mut net = Net::new(&[1, 2, 3, 4]);
+    for (a, b) in [(1, 2), (2, 4), (1, 3), (3, 4)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (2, 4), (1, 3)]);
+    net.watch(4, 1);
+    net.film(1, 0, true, &[b"key"], false);
+    // The link the track comes by goes, with nothing to take the group up: what the
+    // watcher had of it is of no more use, and it is told so.
+    let now = net.now;
+    net.khef(2).link_down(&4, now);
+    net.khef(4).link_down(&2, now);
+    net.settle();
+    assert_eq!(net.nodes[&4].resets, [(cam(1), 0)]);
+}
+
+#[test]
 fn a_neighbour_that_has_not_had_the_plan_is_asked_again() {
     let mut net = Net::new(&[1, 2]);
     net.link(1, 2);

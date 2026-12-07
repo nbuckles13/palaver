@@ -555,10 +555,16 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   limit.
   Each track served this way carries the draft's `DYNAMIC_GROUPS` property, which is
   what permits the request; a session does not ask where it is absent.
-- **When the way changes** the khef gives up its subscription and makes another by the
-  new way; groups part way through are given up all the way down. A neighbour that
-  refuses (it may not have the plan yet) is asked again after half a second. A track
-  is never sent back to the neighbour it comes from.
+- **When the way changes** the khef keeps its subscription by the old way and makes
+  another by the new, asking for the track from its next object and for no new
+  group. The new neighbour begins a stream part way through the group under way, at
+  the next object to begin; the khef goes on taking the group from the old way until
+  it stands between two objects and the new way has the next, takes it from the new
+  way from there, and lets the old way go. No key frame is made for it. Only if the
+  old way is lost with nothing to take the group up is the group given up all the way
+  down, and whoever watches asks for a key frame. A neighbour that refuses (it may
+  not have the plan yet) is asked again after half a second. A track is never sent
+  back to the neighbour it comes from.
 - **The node** works out each track's way from the plan (the neighbour on the audio
   tree towards whoever makes it) and lists every video track in the plan for the
   application.

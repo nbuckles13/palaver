@@ -5,14 +5,20 @@
 //! that asked) asks the neighbour the plan names as the way to it, and that neighbour
 //! does the same, until the asking reaches the node whose camera it is. The pictures
 //! then come back down the same line, each group on a stream of its own, and every khef
-//! passes the bytes on as they arrive, without looking past the stream's header.
+//! passes an object's bytes on as they arrive, looking only at where each object begins.
 //!
-//! **When the way to a track changes** under someone watching it, nothing is lost. The
-//! khef asks the new neighbour and goes on taking the track from the old one until the
-//! new one has begun a group no older than the newest begun. A group the old way has
-//! already begun is taken over where it stands: every khef passes a group's bytes on
-//! unchanged, so the new stream is the same bytes, and those already passed on are
-//! skipped. Groups the old way still has part way are let finish, and then it is let go.
+//! **When the way to a track changes** under someone watching it, nothing is lost and no
+//! key frame is made. The khef asks the new neighbour for the track from its next
+//! object, and goes on taking it from the old one. The new neighbour begins a stream
+//! part way through the group under way, at the next object to begin. When the group
+//! stands between two objects and the new way has the next, it is taken from the new
+//! way from there on, and the old way is let go. What the new way brings ahead of the
+//! old is held until the old has reached it; what it brings behind is dropped.
+//!
+//! **The middle of a group** is of use only to whoever has what came before: a
+//! neighbour that asked for the track from where it is. One that asked for a group to
+//! begin (it has none of the track), and this node's own client, are given nothing
+//! until a group begins.
 //!
 //! Nothing is sent, or even made, that nobody watches: the node with the camera is told
 //! when the first watcher arrives and when the last has gone.
@@ -24,12 +30,15 @@
 //! key frame become one, and nobody waits on a clock. How often key frames may be made
 //! is the encoder's business alone.
 
-use super::{Khef, Output};
+use super::parts::{Part, Parts};
+use super::{Khef, Link, Output};
 use crate::session::NOT_SUPPORTED;
 use crate::{Event, StreamId};
-use palaver_moq_wire::FullTrackName;
+use palaver_moq_wire::{
+    FullTrackName, ObjectPrefix, PrefixBody, Reader, SubgroupHeader, SubgroupWriter,
+};
 use palaver_proto::Timestamp;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 /// How the khef paces what it asks of others for video.
@@ -103,16 +112,350 @@ enum Origin {
     Local(u64),
 }
 
-/// A group part way through: where its bytes are going.
+/// The most bytes held of a way that is ahead of the one a group is being taken from.
+const MAX_HELD_BYTES: usize = 1024 * 1024;
+
+/// A neighbour's stream of a group being passed on to it.
+struct Down<N> {
+    peer: N,
+    stream: StreamId,
+    /// Writes each object's beginning as this stream needs it: a stream that began
+    /// part way through the group writes its first object's number differently.
+    writer: SubgroupWriter,
+    /// What is to go on the stream next.
+    out: Vec<u8>,
+}
+
+impl<N> Down<N> {
+    fn begin(peer: N, stream: StreamId, header: &SubgroupHeader) -> Self {
+        let mut out = Vec::new();
+        header.encode(&mut out);
+        Self {
+            peer,
+            stream,
+            writer: SubgroupWriter::new(header),
+            out,
+        }
+    }
+}
+
+/// The node's own client's copy of a group being passed on.
+struct Client {
+    writer: SubgroupWriter,
+    out: Vec<u8>,
+    /// Whether the client has been given the beginning.
+    started: bool,
+}
+
+/// One stream a group comes by.
+#[derive(Default)]
+struct Feed {
+    parts: Parts,
+    /// While the group is taken from another stream: what this one has brought that
+    /// is still to come by that one.
+    held: VecDeque<Part>,
+    held_bytes: usize,
+    /// The first object this stream brought, and the latest.
+    first: Option<u64>,
+    latest: Option<u64>,
+    /// Whether the object this stream is part way through is being held.
+    keeping: bool,
+    /// The group was taken up from this stream while it was part way through an
+    /// object that had come already: the rest of that object is let by.
+    skip: bool,
+    /// The stream has ended cleanly.
+    fin: bool,
+}
+
+/// A group part way through: where it comes from and where it is going.
 struct Open<N> {
-    group: u64,
-    to: Vec<(N, StreamId)>,
-    client: bool,
-    /// How many of the group's bytes have been passed on.
-    sent: usize,
-    /// How many bytes of the stream it is now copied from are still to be let by: those
-    /// already passed on from the stream it was copied from before.
-    skip: usize,
+    header: SubgroupHeader,
+    to: Vec<Down<N>>,
+    /// Neighbours that asked for the track while the group was part way, and take it
+    /// up at its next object.
+    joining: Vec<N>,
+    client: Option<Client>,
+    /// The stream the group is being taken from. `None` while a new way has brought
+    /// the middle of a group whose beginning is still to come by the old way.
+    feeder: Option<Origin>,
+    feeds: BTreeMap<Origin, Feed>,
+    /// The last object begun to be passed on, and whether all of it has been.
+    last: Option<u64>,
+    whole: bool,
+}
+
+impl<N: Ord + Clone> Open<N> {
+    const fn new(header: SubgroupHeader) -> Self {
+        Self {
+            header,
+            to: Vec::new(),
+            joining: Vec::new(),
+            client: None,
+            feeder: None,
+            feeds: BTreeMap::new(),
+            last: None,
+            whole: true,
+        }
+    }
+
+    /// Pass one part on to everyone the group is going to.
+    fn emit(&mut self, alias: u64, part: &Part, links: &mut BTreeMap<N, Link>) {
+        match part {
+            Part::Begin {
+                object,
+                properties,
+                body,
+            } => {
+                // Whoever was waiting for an object to begin takes the group up here.
+                let header = SubgroupHeader {
+                    first_object: false,
+                    ..self.header
+                };
+                for peer in core::mem::take(&mut self.joining) {
+                    let stream = links
+                        .get_mut(&peer)
+                        .and_then(|link| link.session.open_group(alias));
+                    if let Some(stream) = stream {
+                        self.to.push(Down::begin(peer, stream, &header));
+                    }
+                }
+                let prefix = ObjectPrefix {
+                    object: *object,
+                    properties,
+                    body: *body,
+                };
+                for down in &mut self.to {
+                    let _ = down.writer.write_read_prefix(&prefix, &mut down.out);
+                }
+                if let Some(client) = &mut self.client {
+                    let _ = client.writer.write_read_prefix(&prefix, &mut client.out);
+                }
+                self.last = Some(*object);
+                self.whole = !matches!(body, PrefixBody::Payload { .. });
+            }
+            Part::Bytes { bytes, last } => {
+                for down in &mut self.to {
+                    down.out.extend_from_slice(bytes);
+                }
+                if let Some(client) = &mut self.client {
+                    client.out.extend_from_slice(bytes);
+                }
+                self.whole |= *last;
+            }
+        }
+    }
+
+    /// Keep what a stream the group is not being taken from has brought, as far as it
+    /// is still to come by the one it is taken from. Returns how many bytes were not
+    /// kept.
+    fn hold(&mut self, origin: Origin, parts: Vec<Part>) -> usize {
+        let last = self.last;
+        let Some(feed) = self.feeds.get_mut(&origin) else {
+            return parts.iter().map(Part::len).sum();
+        };
+        let mut unused = 0usize;
+        for part in parts {
+            if let Part::Begin { object, .. } = &part {
+                feed.first.get_or_insert(*object);
+                feed.latest = Some(*object);
+                feed.keeping = last.is_none_or(|last| *object > last);
+            }
+            if feed.keeping {
+                feed.held_bytes = feed.held_bytes.saturating_add(part.len());
+                feed.held.push_back(part);
+            } else {
+                unused = unused.saturating_add(part.len());
+            }
+        }
+        if feed.held_bytes > MAX_HELD_BYTES {
+            // Too far ahead to keep. It begins again from whatever it brings next.
+            unused = unused.saturating_add(feed.held_bytes);
+            feed.held.clear();
+            (feed.held_bytes, feed.first, feed.keeping) = (0, None, false);
+            feed.latest = None;
+        }
+        unused
+    }
+
+    /// Let go of what is held of objects that have since come by the stream the group
+    /// is taken from. Returns how many bytes that was.
+    fn forget(&mut self) -> usize {
+        let Some(last) = self.last else {
+            return 0;
+        };
+        let mut unused = 0usize;
+        for (origin, feed) in &mut self.feeds {
+            if Some(*origin) == self.feeder {
+                continue;
+            }
+            let mut ended = true;
+            while let Some(Part::Begin { object, body, .. }) = feed.held.front()
+                && *object <= last
+            {
+                ended = !matches!(body, PrefixBody::Payload { .. });
+                unused = unused.saturating_add(feed.held.pop_front().map_or(0, |p| p.len()));
+                while let Some(Part::Bytes { last, .. }) = feed.held.front() {
+                    ended = *last;
+                    unused = unused.saturating_add(feed.held.pop_front().map_or(0, |p| p.len()));
+                }
+            }
+            // An object let go of part way: the rest of it is not kept either.
+            if !ended {
+                feed.keeping = false;
+            }
+            feed.held_bytes = feed.held.iter().map(Part::len).sum();
+        }
+        unused
+    }
+
+    /// The stream to take the group from instead, if now is the moment: the group
+    /// stands between two objects, the stream it is taken from is the old way's (or is
+    /// gone), and a stream of the new way's began no later than the object that comes
+    /// next and has come as far as the last. (One that is still behind would hold the
+    /// group back; if the old way is gone, behind is better than nothing.)
+    fn ready(&self) -> Option<Origin> {
+        let feeder = self.feeder?;
+        let gone = !self.feeds.contains_key(&feeder);
+        if !self.whole || !(gone || matches!(feeder, Origin::Leaving(_))) {
+            return None;
+        }
+        let next = self.last.map_or(0, |last| last.saturating_add(1));
+        self.feeds
+            .iter()
+            .find(|(origin, feed)| {
+                **origin != feeder
+                    && matches!(origin, Origin::Stream(_))
+                    && feed.first.is_some_and(|first| first <= next)
+                    && (gone || feed.latest >= self.last)
+            })
+            .map(|(origin, _)| *origin)
+    }
+
+    /// Take the group from `to` from here on: what was held of it, and has not come
+    /// since by the stream it was taken from, goes on at once. Returns how many bytes
+    /// held were let go.
+    fn switch(&mut self, alias: u64, to: Origin, links: &mut BTreeMap<N, Link>) -> usize {
+        let unused = self.forget();
+        if let Some(old) = self.feeder.replace(to) {
+            self.feeds.remove(&old);
+        }
+        let held = self.feeds.get_mut(&to).map(|feed| {
+            feed.held_bytes = 0;
+            feed.skip = !feed.keeping;
+            core::mem::take(&mut feed.held)
+        });
+        for part in held.into_iter().flatten() {
+            self.emit(alias, &part, links);
+        }
+        unused
+    }
+
+    /// The next bytes of one of the streams the group comes by: passed on if it is the
+    /// one the group is taken from, held otherwise. Returns how many bytes were of no
+    /// use, and whether the stream is still a group's.
+    fn take(
+        &mut self,
+        alias: u64,
+        origin: Origin,
+        bytes: &[u8],
+        fin: bool,
+        links: &mut BTreeMap<N, Link>,
+    ) -> (usize, bool) {
+        let mut parts = Vec::new();
+        let mut sound = true;
+        if let Some(feed) = self.feeds.get_mut(&origin) {
+            sound = feed.parts.feed(bytes, &mut parts);
+            feed.fin |= fin;
+        }
+        if self.feeder != Some(origin) {
+            return (self.hold(origin, parts), sound);
+        }
+        let mut unused = 0usize;
+        let mut skip = self.feeds.get(&origin).is_some_and(|feed| feed.skip);
+        let mut parts = parts.into_iter();
+        for part in parts.by_ref() {
+            if let Part::Begin { object, .. } = &part {
+                // Between two objects is where another stream can take over.
+                if let Some(to) = self.ready() {
+                    unused = unused.saturating_add(self.switch(alias, to, links));
+                    unused = unused.saturating_add(part.len());
+                    break;
+                }
+                // An object that came already, by the stream this one took over from.
+                skip = self.last.is_some_and(|last| *object <= last);
+            }
+            if skip {
+                unused = unused.saturating_add(part.len());
+            } else {
+                self.emit(alias, &part, links);
+            }
+        }
+        unused = unused.saturating_add(parts.map(|part| part.len()).sum());
+        if let Some(feed) = self.feeds.get_mut(&origin) {
+            feed.skip = skip;
+        }
+        (unused, sound)
+    }
+
+    /// Let go of what is held twice, and take the group from the new way if now is
+    /// the moment. Returns how many bytes held were let go.
+    fn tidy(&mut self, alias: u64, links: &mut BTreeMap<N, Link>) -> usize {
+        let mut unused = self.forget();
+        if let Some(to) = self.ready() {
+            unused = unused.saturating_add(self.switch(alias, to, links));
+        }
+        unused
+    }
+
+    /// Send what is waiting to go, and end the streams if `fin`. Returns the
+    /// neighbours something was sent to.
+    fn flush(
+        &mut self,
+        (alias, group): (u64, u64),
+        fin: bool,
+        links: &mut BTreeMap<N, Link>,
+        outputs: &mut VecDeque<Output<N>>,
+    ) -> Vec<N> {
+        let mut sent = Vec::new();
+        for down in &mut self.to {
+            if down.out.is_empty() && !fin {
+                continue;
+            }
+            if let Some(link) = links.get_mut(&down.peer) {
+                let bytes = core::mem::take(&mut down.out);
+                link.session.pass(down.stream, bytes, fin);
+                sent.push(down.peer.clone());
+            }
+        }
+        if let Some(client) = &mut self.client
+            && (!client.out.is_empty() || fin)
+        {
+            outputs.push_back(Output::Video {
+                alias,
+                group,
+                start: !client.started,
+                bytes: core::mem::take(&mut client.out),
+                fin,
+            });
+            client.started = true;
+        }
+        sent
+    }
+
+    /// Call the old way's streams the new way's, or the other way about.
+    fn rename(&mut self, to_leaving: bool) {
+        let named = |origin: Origin| match (origin, to_leaving) {
+            (Origin::Stream(stream), true) => Origin::Leaving(stream),
+            (Origin::Leaving(stream), false) => Origin::Stream(stream),
+            (other, _) => other,
+        };
+        self.feeder = self.feeder.map(named);
+        let feeds = core::mem::take(&mut self.feeds);
+        self.feeds = feeds
+            .into_iter()
+            .map(|(origin, feed)| (named(origin), feed))
+            .collect();
+    }
 }
 
 /// A video track somebody wants from this khef.
@@ -121,6 +464,9 @@ pub(super) struct Watched<N> {
     client: bool,
     /// The neighbours that asked for it, each with its request.
     links: BTreeMap<N, StreamId>,
+    /// Those of them that asked for a group to begin for them: they have none of the
+    /// track, and are sent nothing until a group begins.
+    fresh: BTreeSet<N>,
     /// Our own request to the neighbour it comes from.
     upstream: Option<(N, StreamId)>,
     /// Our request to the neighbour it came from before the way changed, kept until
@@ -130,7 +476,8 @@ pub(super) struct Watched<N> {
     proven: bool,
     /// For a track of this node's own: the client has been told to make it.
     producing: bool,
-    open: BTreeMap<Origin, Open<N>>,
+    /// The groups part way through, by their numbers.
+    open: BTreeMap<u64, Open<N>>,
     /// The largest group of the track seen to begin.
     largest: Option<u64>,
     /// The group we have asked for and not yet seen: a request for that group or an
@@ -159,6 +506,7 @@ impl<N> Default for Watched<N> {
         Self {
             client: false,
             links: BTreeMap::new(),
+            fresh: BTreeSet::new(),
             upstream: None,
             leaving: None,
             proven: false,
@@ -220,7 +568,8 @@ impl<N: Ord + Clone> Khef<N> {
                     }
                 }
             }
-            self.feed(alias, true, now);
+            // Only what has none of the track on its way needs a group to begin.
+            self.feed(alias, false, now);
         }
     }
 
@@ -242,7 +591,7 @@ impl<N: Ord + Clone> Khef<N> {
         };
         watched.client = false;
         for open in watched.open.values_mut() {
-            open.client = false;
+            open.client = None;
         }
         self.starve(alias, now);
     }
@@ -276,14 +625,14 @@ impl<N: Ord + Clone> Khef<N> {
                 bytes: bytes.to_vec(),
                 fin,
             };
-            self.carry(alias, Origin::Local(group), piece, now);
+            self.carry(alias, Origin::Local(group), &piece, now);
         }
     }
 
     /// Give up a group of this node's own part way: what was to come of it is no longer
     /// worth sending.
     pub fn local_video_reset(&mut self, alias: u64, group: u64, now: Timestamp) {
-        self.drop_group(alias, Origin::Local(group), now);
+        self.drop_open(alias, group, now);
     }
 
     /// When the khef next has something to do for video, if it does.
@@ -305,7 +654,7 @@ impl<N: Ord + Clone> Khef<N> {
             };
             if watched.retry.is_some_and(|at| at <= now) {
                 watched.retry = None;
-                self.feed(alias, true, now);
+                self.feed(alias, false, now);
             }
             self.ask_afresh(alias, now);
         }
@@ -315,7 +664,7 @@ impl<N: Ord + Clone> Khef<N> {
     pub(super) fn video_link_up(&mut self, now: Timestamp) {
         let watched: Vec<u64> = self.watching.keys().copied().collect();
         for alias in watched {
-            self.feed(alias, true, now);
+            self.feed(alias, false, now);
         }
     }
 
@@ -327,8 +676,10 @@ impl<N: Ord + Clone> Khef<N> {
                 continue;
             };
             watched.links.remove(peer);
+            watched.fresh.remove(peer);
             for open in watched.open.values_mut() {
-                open.to.retain(|(to, _)| to != peer);
+                open.to.retain(|down| down.peer != *peer);
+                open.joining.retain(|joining| joining != peer);
             }
             if watched.upstream.as_ref().is_some_and(|(up, _)| up == peer) {
                 watched.upstream = None;
@@ -356,9 +707,11 @@ impl<N: Ord + Clone> Khef<N> {
                 if let Some(alias) = self.asked_by(peer, request) {
                     if let Some(watched) = self.watching.get_mut(&alias) {
                         watched.links.remove(peer);
+                        watched.fresh.remove(peer);
                         // The session has already given up the groups it had open.
                         for open in watched.open.values_mut() {
-                            open.to.retain(|(to, _)| to != peer);
+                            open.to.retain(|down| down.peer != *peer);
+                            open.joining.retain(|joining| joining != peer);
                         }
                     }
                     self.starve(alias, now);
@@ -423,19 +776,19 @@ impl<N: Ord + Clone> Khef<N> {
                         bytes,
                         fin,
                     };
-                    self.carry(alias, origin, piece, now);
+                    self.carry(alias, origin, &piece, now);
                 }
             }
             Event::GroupReset { stream } => {
                 let found = self.watching.iter().find_map(|(alias, watched)| {
                     let origin = watched.origin(peer, stream)?;
-                    watched
-                        .open
-                        .contains_key(&origin)
-                        .then_some((*alias, origin))
+                    let of = |open: &Open<N>| open.feeds.contains_key(&origin);
+                    let (group, _) = watched.open.iter().find(|(_, open)| of(open))?;
+                    Some((*alias, *group, origin))
                 });
-                if let Some((alias, origin)) = found {
-                    self.drop_group(alias, origin, now);
+                if let Some((alias, group, origin)) = found {
+                    self.source_gone(alias, group, origin, now);
+                    self.settle(alias, group, now);
                     self.let_go(alias, now);
                 }
             }
@@ -506,13 +859,22 @@ impl<N: Ord + Clone> Khef<N> {
             );
             return;
         };
-        self.watching
-            .entry(alias)
-            .or_default()
-            .links
-            .insert(peer.clone(), request);
-        // Whatever group the neighbour named, it is new here and has none of the track:
-        // what it needs is a group after any that has begun.
+        let watched = self.watching.entry(alias).or_default();
+        watched.links.insert(peer.clone(), request);
+        if new_group.is_some() {
+            // Whatever group the neighbour named, it has none of the track: what it
+            // needs is a group after any that has begun.
+            watched.fresh.insert(peer.clone());
+        } else if let Some(open) = watched
+            .open
+            .values_mut()
+            .rev()
+            .find(|open| open.feeder.is_some())
+        {
+            // It has the track from elsewhere as far as it has come, and takes it up
+            // here at the next object of the group part way.
+            open.joining.push(peer.clone());
+        }
         self.feed(alias, new_group.is_some(), now);
     }
 
@@ -565,10 +927,15 @@ impl<N: Ord + Clone> Khef<N> {
                 let Some(link) = self.links.get_mut(&up) else {
                     return;
                 };
-                // What begins for us begins with a key frame.
-                if let Some(request) = link.session.subscribe(route.name.clone(), Some(0)) {
+                // What still comes by the old way goes on from where it is, by the new.
+                // Otherwise a group must begin, if anyone here needs the beginning:
+                // this node's client, or a neighbour that asked for one.
+                let begins = watched.leaving.is_none()
+                    && (key || watched.client || !watched.fresh.is_empty());
+                let asked = begins.then_some(0);
+                if let Some(request) = link.session.subscribe(route.name.clone(), asked) {
                     watched.upstream = Some((up.clone(), request));
-                    watched.outstanding = Some(0);
+                    watched.outstanding = asked;
                     watched.retry = None;
                     // Longer each time it has had to be asked afresh.
                     let patience = self.config.video.patience;
@@ -626,95 +993,156 @@ impl<N: Ord + Clone> Khef<N> {
     }
 
     /// Pass on the next bytes of a group.
-    fn carry(&mut self, alias: u64, origin: Origin, piece: Piece, now: Timestamp) {
-        let Some(watched) = self.watching.get_mut(&alias) else {
-            return;
-        };
-        let newest = watched.largest.is_none_or(|largest| piece.group > largest);
-        // While the way is changing a group is passed on once, whichever way brings it.
-        let turning = watched.leaving.is_some();
-        let mut began = piece.start;
-        if piece.start && turning && !newest {
-            began = false;
-            if matches!(origin, Origin::Stream(_)) && watched.largest == Some(piece.group) {
-                // The new way has begun the group the old way began: it is taken over
-                // where it stands, if it is still part way.
-                watched.proven = true;
-                watched.overdue = None;
-                let old = watched.open.iter().find_map(|(from, open)| {
-                    (matches!(from, Origin::Leaving(_)) && open.group == piece.group)
-                        .then_some(*from)
-                });
-                if let Some(mut open) = old.and_then(|old| watched.open.remove(&old)) {
-                    open.skip = open.sent;
-                    watched.open.insert(origin, open);
-                }
-            }
-        } else if piece.start {
-            if newest {
-                watched.largest = Some(piece.group);
-                watched.outstanding = None;
-                watched.proven |= turning && matches!(origin, Origin::Stream(_));
-            }
-            if matches!(origin, Origin::Stream(_)) {
-                // The neighbour asked has begun a group: it is not overdue.
-                watched.overdue = None;
-            }
-            let mut to = Vec::new();
-            for peer in watched.links.keys() {
-                if let Some(link) = self.links.get_mut(peer)
-                    && let Some(stream) = link.session.open_group(alias)
-                {
-                    to.push((peer.clone(), stream));
-                }
-            }
-            let open = Open {
-                group: piece.group,
-                to,
-                // The client does not watch its own camera through the khef.
-                client: watched.client && !matches!(origin, Origin::Local(_)),
-                sent: 0,
-                skip: 0,
-            };
-            watched.open.insert(origin, open);
-        }
-        // Whoever began to watch after the group did waits for the next.
-        let Some(open) = watched.open.get_mut(&origin) else {
-            // A group that came by the other way first, or one given up.
-            self.video_unused = self.video_unused.saturating_add(piece.bytes.len() as u64);
+    fn carry(&mut self, alias: u64, origin: Origin, piece: &Piece, now: Timestamp) {
+        let group = piece.group;
+        let size = piece.bytes.len() as u64;
+        let taken = !piece.start || self.begin(alias, origin, piece);
+        let Self {
+            watching, links, ..
+        } = self;
+        let open = watching
+            .get_mut(&alias)
+            .and_then(|watched| watched.open.get_mut(&group))
+            .filter(|open| taken && open.feeds.contains_key(&origin));
+        let Some(open) = open else {
+            // A group that is over, one given up, or a stream no longer taken from.
+            self.video_unused = self.video_unused.saturating_add(size);
             self.let_go(alias, now);
             return;
         };
-        let mut bytes = piece.bytes;
-        let let_by = open.skip.min(bytes.len());
-        self.video_unused = self.video_unused.saturating_add(let_by as u64);
-        bytes.drain(..let_by);
-        open.skip = open.skip.saturating_sub(let_by);
-        open.sent = open.sent.saturating_add(bytes.len());
-        let (to, client) = (open.to.clone(), open.client);
-        if piece.fin {
-            watched.open.remove(&origin);
+        let (unused, sound) = open.take(alias, origin, &piece.bytes, piece.fin, links);
+        self.video_unused = self.video_unused.saturating_add(unused as u64);
+        if !sound {
+            self.source_gone(alias, group, origin, now);
         }
-        if !bytes.is_empty() || piece.fin || began {
-            for (peer, stream) in &to {
-                if let Some(link) = self.links.get_mut(peer) {
-                    link.session.pass(*stream, bytes.clone(), piece.fin);
-                }
-            }
-            if client {
-                self.outputs.push_back(Output::Video {
-                    alias,
-                    group: piece.group,
-                    start: began,
-                    bytes,
-                    fin: piece.fin,
-                });
-            }
-            for (peer, _) in &to {
-                self.pump(peer, now);
-            }
-        }
+        self.settle(alias, group, now);
         self.let_go(alias, now);
+    }
+
+    /// A stream of a group has begun. Returns whether anything is to be done with it:
+    /// not with a group that is over, or older than the newest begun.
+    fn begin(&mut self, alias: u64, origin: Origin, piece: &Piece) -> bool {
+        let Self {
+            watching, links, ..
+        } = self;
+        let Some(watched) = watching.get_mut(&alias) else {
+            return false;
+        };
+        if matches!(origin, Origin::Stream(_)) {
+            // The neighbour asked has begun a stream: it is not overdue.
+            watched.overdue = None;
+        }
+        let Ok(header) = SubgroupHeader::decode(&mut Reader::new(&piece.bytes)) else {
+            return false;
+        };
+        let group = piece.group;
+        let newest = watched.largest.is_none_or(|largest| group > largest);
+        let turning = watched.leaving.is_some();
+        if !newest && !watched.open.contains_key(&group) {
+            // The new way brings the newest group, which the old way has brought all
+            // of already: it delivers, and the next will come by it from its beginning.
+            if turning && matches!(origin, Origin::Stream(_)) && watched.largest == Some(group) {
+                watched.proven = true;
+            }
+            return false;
+        }
+        let open = watched
+            .open
+            .entry(group)
+            .or_insert_with(|| Open::new(header));
+        open.feeds.insert(origin, Feed::default());
+        // The middle of a group, by the new way, while the old way still brings the
+        // track: its beginning is still to come by the old way, and is waited for.
+        let waits = !header.first_object && turning && matches!(origin, Origin::Stream(_));
+        if open.feeder.is_some() || waits {
+            return true;
+        }
+        open.feeder = Some(origin);
+        open.header = header;
+        // The middle of a group is of use only to those that have what came before.
+        let whole = header.first_object;
+        for peer in watched.links.keys() {
+            if !whole && watched.fresh.contains(peer) {
+                continue;
+            }
+            let stream = links
+                .get_mut(peer)
+                .and_then(|link| link.session.open_group(alias));
+            if let Some(stream) = stream {
+                open.to.push(Down::begin(peer.clone(), stream, &header));
+            }
+        }
+        // The client does not watch its own camera through the khef.
+        if watched.client && whole && !matches!(origin, Origin::Local(_)) {
+            let mut out = Vec::new();
+            header.encode(&mut out);
+            open.client = Some(Client {
+                writer: SubgroupWriter::new(&header),
+                out,
+                started: false,
+            });
+        }
+        if newest {
+            watched.largest = Some(group);
+        }
+        if whole {
+            watched.fresh.clear();
+            if newest {
+                watched.outstanding = None;
+            }
+        }
+        true
+    }
+
+    /// After something has come of a group: let go of what is held twice, take the
+    /// group from the new way if now is the moment, send on what is waiting, and end
+    /// the group if it has ended.
+    fn settle(&mut self, alias: u64, group: u64, now: Timestamp) {
+        let Self {
+            watching,
+            links,
+            outputs,
+            video_unused,
+            ..
+        } = self;
+        let Some(watched) = watching.get_mut(&alias) else {
+            return;
+        };
+        let Some(open) = watched.open.get_mut(&group) else {
+            return;
+        };
+        *video_unused = video_unused.saturating_add(open.tidy(alias, links) as u64);
+        // The new way delivers: it has begun a group, or taken one over.
+        if watched.leaving.is_some() && matches!(open.feeder, Some(Origin::Stream(_))) {
+            watched.proven = true;
+        }
+        let fin = open
+            .feeder
+            .and_then(|feeder| open.feeds.get(&feeder))
+            .is_some_and(|feed| feed.fin);
+        let sent = open.flush((alias, group), fin, links, outputs);
+        if fin {
+            watched.open.remove(&group);
+        }
+        for peer in sent {
+            self.pump(&peer, now);
+        }
+    }
+
+    /// A stream a group came by will bring no more of it. If the group was being taken
+    /// from it and no other can go on from where it stopped, the group is given up.
+    fn source_gone(&mut self, alias: u64, group: u64, origin: Origin, now: Timestamp) {
+        let Some(open) = self
+            .watching
+            .get_mut(&alias)
+            .and_then(|watched| watched.open.get_mut(&group))
+        else {
+            return;
+        };
+        open.feeds.remove(&origin);
+        if open.feeder == Some(origin) && open.ready().is_none() {
+            self.drop_open(alias, group, now);
+        }
     }
 
     /// The way to a track that is watched has changed, from one neighbour to another:
@@ -733,20 +1161,23 @@ impl<N: Ord + Clone> Khef<N> {
         watched.proven = false;
         watched.overdue = None;
         let mut given_up = None;
+        let mut dropped = Vec::new();
         if watched.leaving.is_some() {
             // Already changing: what was asked and has not delivered is given up, and
             // the way that still delivers is kept.
             given_up = watched.upstream.take();
+            for (group, open) in &mut watched.open {
+                open.feeds
+                    .retain(|origin, _| !matches!(origin, Origin::Stream(_)));
+                if matches!(open.feeder, None | Some(Origin::Stream(_))) {
+                    dropped.push(*group);
+                }
+            }
         } else {
             watched.leaving = watched.upstream.take();
-            let open = core::mem::take(&mut watched.open);
-            watched.open = open
-                .into_iter()
-                .map(|(origin, open)| match origin {
-                    Origin::Stream(stream) => (Origin::Leaving(stream), open),
-                    other => (other, open),
-                })
-                .collect();
+            for open in watched.open.values_mut() {
+                open.rename(true);
+            }
         }
         // Back to the neighbour it still comes from: nothing is changing after all.
         let back = watched
@@ -755,42 +1186,31 @@ impl<N: Ord + Clone> Khef<N> {
             .is_some_and(|(up, _)| from == Some(VideoFrom::Link(up.clone())));
         if back {
             watched.upstream = watched.leaving.take();
-            let open = core::mem::take(&mut watched.open);
-            watched.open = open
-                .into_iter()
-                .map(|(origin, open)| match origin {
-                    Origin::Leaving(stream) => (Origin::Stream(stream), open),
-                    other => (other, open),
-                })
-                .collect();
+            for open in watched.open.values_mut() {
+                open.rename(false);
+            }
         }
-        let dropped: Vec<Origin> = if given_up.is_some() && !back {
-            let new = |origin: &&Origin| matches!(origin, Origin::Stream(_));
-            watched.open.keys().filter(new).copied().collect()
-        } else {
-            Vec::new()
-        };
         if let Some((up, request)) = given_up {
             if let Some(link) = self.links.get_mut(&up) {
                 link.session.unsubscribe(request);
             }
             self.pump(&up, now);
         }
-        for origin in dropped {
-            self.drop_group(alias, origin, now);
+        for group in dropped {
+            self.drop_open(alias, group, now);
         }
     }
 
-    /// Let the old way to a track go, once the new way delivers and the old has no
-    /// group part way.
+    /// Let the old way to a track go, once the new way delivers and no group is still
+    /// being taken from the old.
     fn let_go(&mut self, alias: u64, now: Timestamp) {
         let Some(watched) = self.watching.get_mut(&alias) else {
             return;
         };
         let part_way = watched
             .open
-            .keys()
-            .any(|origin| matches!(origin, Origin::Leaving(_)));
+            .values()
+            .any(|open| matches!(open.feeder, None | Some(Origin::Leaving(_))));
         if !watched.proven || part_way {
             return;
         }
@@ -804,7 +1224,8 @@ impl<N: Ord + Clone> Khef<N> {
     }
 
     /// The old way to a track, by `peer`, is gone: the link, or (with `request`) what
-    /// was asked over it. The groups it had part way are given up.
+    /// was asked over it. A group it was bringing goes on by the new way if that can
+    /// take it up where the old stopped, and is given up otherwise.
     fn left(&mut self, alias: u64, peer: &N, request: Option<StreamId>, now: Timestamp) {
         let Some(watched) = self.watching.get_mut(&alias) else {
             return;
@@ -817,33 +1238,42 @@ impl<N: Ord + Clone> Khef<N> {
         }
         watched.leaving = None;
         watched.proven = false;
-        let old = |origin: &&Origin| matches!(origin, Origin::Leaving(_));
-        let open: Vec<Origin> = watched.open.keys().filter(old).copied().collect();
-        for origin in open {
-            self.drop_group(alias, origin, now);
+        let mut dropped = Vec::new();
+        let mut kept = Vec::new();
+        for (group, open) in &mut watched.open {
+            open.feeds
+                .retain(|origin, _| !matches!(origin, Origin::Leaving(_)));
+            match open.feeder {
+                Some(Origin::Leaving(_)) if open.ready().is_some() => kept.push(*group),
+                None | Some(Origin::Leaving(_)) => dropped.push(*group),
+                Some(_) => {}
+            }
+        }
+        for group in dropped {
+            self.drop_open(alias, group, now);
+        }
+        for group in kept {
+            self.settle(alias, group, now);
         }
     }
 
     /// Give up a group part way, wherever it was going.
-    fn drop_group(&mut self, alias: u64, origin: Origin, now: Timestamp) {
+    fn drop_open(&mut self, alias: u64, group: u64, now: Timestamp) {
         let Some(open) = self
             .watching
             .get_mut(&alias)
-            .and_then(|watched| watched.open.remove(&origin))
+            .and_then(|watched| watched.open.remove(&group))
         else {
             return;
         };
-        for (peer, stream) in &open.to {
-            if let Some(link) = self.links.get_mut(peer) {
-                link.session.reset_group(*stream);
+        for down in &open.to {
+            if let Some(link) = self.links.get_mut(&down.peer) {
+                link.session.reset_group(down.stream);
             }
-            self.pump(peer, now);
+            self.pump(&down.peer, now);
         }
-        if open.client {
-            self.outputs.push_back(Output::VideoReset {
-                alias,
-                group: open.group,
-            });
+        if open.client.is_some() {
+            self.outputs.push_back(Output::VideoReset { alias, group });
         }
     }
 
@@ -864,15 +1294,15 @@ impl<N: Ord + Clone> Khef<N> {
         watched.proven = false;
         watched.overdue = None;
         let ways = [watched.upstream.take(), watched.leaving.take()];
-        let open: Vec<Origin> = watched.open.keys().copied().collect();
+        let open: Vec<u64> = watched.open.keys().copied().collect();
         for (up, request) in ways.into_iter().flatten() {
             if let Some(link) = self.links.get_mut(&up) {
                 link.session.unsubscribe(request);
             }
             self.pump(&up, now);
         }
-        for origin in open {
-            self.drop_group(alias, origin, now);
+        for group in open {
+            self.drop_open(alias, group, now);
         }
     }
 
@@ -943,10 +1373,16 @@ impl<N: Ord + Clone> Khef<N> {
         watched.outstanding = None;
         watched.retry = Some(now.saturating_add(retry_after));
         // What still comes the old way, while the way is changing, goes on coming.
-        let new = |origin: &&Origin| !matches!(origin, Origin::Leaving(_));
-        let open: Vec<Origin> = watched.open.keys().filter(new).copied().collect();
-        for origin in open {
-            self.drop_group(alias, origin, now);
+        let mut dropped = Vec::new();
+        for (group, open) in &mut watched.open {
+            open.feeds
+                .retain(|origin, _| matches!(origin, Origin::Leaving(_)));
+            if !matches!(open.feeder, Some(Origin::Leaving(_))) {
+                dropped.push(*group);
+            }
+        }
+        for group in dropped {
+            self.drop_open(alias, group, now);
         }
     }
 
@@ -987,4 +1423,152 @@ struct Piece {
     start: bool,
     bytes: Vec<u8>,
     fin: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::GroupWriter;
+    use palaver_moq_wire::{ObjectBody, SubgroupId, SubgroupObject};
+
+    const ALIAS: u64 = 20_000;
+    const GROUP: u64 = 7;
+
+    fn frames() -> Vec<Vec<u8>> {
+        // Of very different sizes, as key frames and the frames between them are.
+        let sizes = [900usize, 40, 1, 300, 75, 2, 600, 33];
+        let frame = |(i, size): (u8, &usize)| vec![i + 1; *size];
+        (0u8..).zip(&sizes).map(frame).collect()
+    }
+
+    /// The whole group as its maker writes it.
+    fn whole(frames: &[Vec<u8>]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut writer = GroupWriter::begin(ALIAS, GROUP, &mut bytes);
+        for frame in frames {
+            assert!(writer.object(frame, &mut bytes));
+        }
+        bytes
+    }
+
+    /// The group from object `first` on, as a khef writes it to a neighbour that takes
+    /// it up there.
+    fn from(frames: &[Vec<u8>], first: usize) -> Vec<u8> {
+        let header = SubgroupHeader {
+            track_alias: ALIAS,
+            group: GROUP,
+            subgroup: SubgroupId::Zero,
+            priority: None,
+            has_properties: false,
+            end_of_group: true,
+            first_object: false,
+        };
+        let mut bytes = Vec::new();
+        header.encode(&mut bytes);
+        let mut writer = SubgroupWriter::new(&header);
+        for (object, frame) in (0u64..).zip(frames).skip(first) {
+            let object = SubgroupObject {
+                object,
+                properties: &[],
+                body: ObjectBody::Payload(frame),
+            };
+            writer.write(&object, &mut bytes).unwrap();
+        }
+        bytes
+    }
+
+    /// A group taken from the old way, with the new way's stream of it beside.
+    fn turning(old: &[u8]) -> (Open<u8>, Origin, Origin) {
+        let header = SubgroupHeader::decode(&mut Reader::new(old)).unwrap();
+        let leaving = Origin::Leaving(StreamId::Theirs(1));
+        let stream = Origin::Stream(StreamId::Theirs(2));
+        let mut open = Open::<u8>::new(header);
+        open.feeder = Some(leaving);
+        open.feeds.insert(leaving, Feed::default());
+        open.feeds.insert(stream, Feed::default());
+        let mut out = Vec::new();
+        header.encode(&mut out);
+        open.client = Some(Client {
+            writer: SubgroupWriter::new(&header),
+            out,
+            started: false,
+        });
+        (open, leaving, stream)
+    }
+
+    /// Both ways bring the group, in pieces of these sizes, the new way beginning at
+    /// object `first` once the old has brought `lead` bytes. Returns what was passed
+    /// on, how many bytes were of no use, and whether the new way took over.
+    fn spliced(first: usize, lead: usize, pieces: (usize, usize)) -> (Vec<u8>, usize, bool) {
+        let frames = frames();
+        let (old, new) = (whole(&frames), from(&frames, first));
+        let (mut open, leaving, stream) = turning(&old);
+        let mut links = BTreeMap::new();
+        let mut unused = 0;
+        let mut feed = |open: &mut Open<u8>, origin: Origin, bytes: &[u8]| {
+            let (wasted, sound) = open.take(ALIAS, origin, bytes, false, &mut links);
+            assert!(sound);
+            unused += wasted + open.tidy(ALIAS, &mut links);
+        };
+        feed(&mut open, leaving, &old[..lead]);
+        let mut olds = old[lead..].chunks(pieces.0);
+        let mut news = new.chunks(pieces.1);
+        loop {
+            let (a, b) = (olds.next(), news.next());
+            if let Some(bytes) = a {
+                feed(&mut open, leaving, bytes);
+            }
+            if let Some(bytes) = b {
+                feed(&mut open, stream, bytes);
+            }
+            if a.is_none() && b.is_none() {
+                break;
+            }
+        }
+        let took_over = open.feeder == Some(stream);
+        (open.client.unwrap().out, unused, took_over)
+    }
+
+    #[test]
+    fn a_group_taken_up_from_another_way_is_passed_on_whole_and_once() {
+        let expected = whole(&frames());
+        // Wherever the new way begins, however far the old has come by then, and in
+        // whatever pieces each brings it: the new way ahead of the old, level, behind.
+        for first in [0, 1, 3, 5, 7] {
+            for lead in [5, 400, 950, 1000, 1300, 1900] {
+                for pieces in [(1, 1), (1, 700), (700, 1), (37, 11), (11, 37), (2000, 2000)] {
+                    let (passed, unused, took_over) = spliced(first, lead, pieces);
+                    let case = format!("from {first}, after {lead}, in {pieces:?}");
+                    assert!(passed == expected, "{case}: {} bytes", passed.len());
+                    assert!(took_over, "{case}: the new way never took over");
+                    // What was of no use is at most the group once more.
+                    assert!(unused <= expected.len(), "{case}: {unused} of no use");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_way_that_is_gone_part_way_through_an_object_cannot_be_taken_up_from() {
+        let frames = frames();
+        let (old, new) = (whole(&frames), from(&frames, 2));
+        let (mut open, leaving, stream) = turning(&old);
+        let mut links = BTreeMap::new();
+        // The old way stops in the middle of the first object; the new begins at the
+        // third. Nothing can follow what was passed on.
+        let _ = open.take(ALIAS, leaving, &old[..300], false, &mut links);
+        let _ = open.take(ALIAS, stream, &new, false, &mut links);
+        open.feeds.remove(&leaving);
+        assert_eq!(open.ready(), None);
+        // Had it stopped between two objects with the new way holding the next, it
+        // could: the first two whole, and the new way from the third.
+        let (mut open, leaving, stream) = turning(&old);
+        let two = whole(&frames[..2]).len();
+        let _ = open.take(ALIAS, leaving, &old[..two], false, &mut links);
+        let _ = open.take(ALIAS, stream, &new, false, &mut links);
+        open.feeds.remove(&leaving);
+        assert_eq!(open.ready(), Some(stream));
+        let _ = open.tidy(ALIAS, &mut links);
+        assert!(open.client.unwrap().out == old);
+    }
 }

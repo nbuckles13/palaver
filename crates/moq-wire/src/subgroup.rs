@@ -231,6 +231,38 @@ impl SubgroupWriter {
         Ok(())
     }
 
+    /// Append what [`SubgroupReader::read_prefix`] read of an object on another stream:
+    /// everything except its payload bytes, which the caller sends after, as many as
+    /// the prefix says. This is how a khef passes an object on to a stream that began
+    /// at another object, where the id is written differently.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`SubgroupWriter::write_prefix`] does.
+    pub fn write_read_prefix(
+        &mut self,
+        prefix: &ObjectPrefix<'_>,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let object = SubgroupObject {
+            object: prefix.object,
+            properties: prefix.properties,
+            body: match prefix.body {
+                PrefixBody::Status(status) => ObjectBody::Status(status),
+                // The length is all that is written of a payload; it is put right below.
+                PrefixBody::Payload { .. } => ObjectBody::Payload(&[0]),
+            },
+        };
+        let before = out.len();
+        self.write_prefix(&object, out)?;
+        if let PrefixBody::Payload { len } = prefix.body {
+            // The length written was that of the stand-in: one byte, the last.
+            out.truncate(out.len().saturating_sub(1).max(before));
+            put_vi64(out, len);
+        }
+        Ok(())
+    }
+
     /// Append the whole object.
     ///
     /// # Errors
@@ -389,6 +421,50 @@ mod tests {
         )
         .unwrap();
         out
+    }
+
+    #[test]
+    fn a_prefix_read_from_one_stream_is_written_to_one_that_began_elsewhere() {
+        let h = SubgroupHeader {
+            has_properties: false,
+            ..header()
+        };
+        // Objects 0, 1 and 2 on one stream.
+        let payloads: [&[u8]; 3] = [b"key", &[7u8; 300], b"x"];
+        let mut whole = vec![];
+        let mut writer = SubgroupWriter::new(&h);
+        for (object, payload) in (0u64..).zip(payloads) {
+            let object = SubgroupObject {
+                object,
+                properties: &[],
+                body: ObjectBody::Payload(payload),
+            };
+            writer.write(&object, &mut whole).unwrap();
+        }
+        // Passed on to a stream that begins at object 1.
+        let mut r = Reader::new(&whole);
+        let mut reader = SubgroupReader::new(&h);
+        let mut later = vec![];
+        let mut to = SubgroupWriter::new(&h);
+        for _ in 0..3 {
+            let prefix = reader.read_prefix(&mut r).unwrap();
+            let PrefixBody::Payload { len } = prefix.body else {
+                panic!("no payload");
+            };
+            let payload = r.take(usize::try_from(len).unwrap()).unwrap();
+            if prefix.object >= 1 {
+                to.write_read_prefix(&prefix, &mut later).unwrap();
+                later.extend_from_slice(payload);
+            }
+        }
+        let mut r = Reader::new(&later);
+        let mut reader = SubgroupReader::new(&h);
+        for (object, payload) in (1u64..).zip(&payloads[1..]) {
+            let read = reader.read(&mut r).unwrap();
+            assert_eq!(read.object, object);
+            assert_eq!(read.body, ObjectBody::Payload(payload));
+        }
+        assert!(r.is_empty());
     }
 
     #[test]
