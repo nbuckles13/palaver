@@ -2161,6 +2161,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "palaver-console"
+version = "0.0.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "palaver-control"
 version = "0.0.0"
 dependencies = [
@@ -2189,6 +2196,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "palaver-camera",
+ "palaver-console",
  "palaver-media",
  "palaver-net",
  "palaver-proto",

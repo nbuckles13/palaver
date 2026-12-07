@@ -81,6 +81,9 @@ pub struct Setup {
     /// The file that keeps the name, the devices and how one comes in, from one
     /// run to the next; `None` keeps nothing.
     pub settings: Option<std::path::PathBuf>,
+    /// Go in as soon as the window opens, as though the button were clicked: join by
+    /// the ticket in the file, or start a meeting where there is none.
+    pub go: bool,
 }
 
 /// How long the window is left to settle before its picture is taken.
@@ -228,6 +231,14 @@ impl Tile {
             );
         }
     }
+}
+
+/// How a meeting is gone into: when its button is clicked, or (once) with nobody
+/// asking, as the command line may say.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Going {
+    Asked,
+    Unasked,
 }
 
 /// Whether the microphone is heard when a meeting is come into, or muted.
@@ -404,6 +415,7 @@ pub struct Window {
     details: Drawer,
     chosen: details::Chosen,
     ticket_file: Option<String>,
+    go: Going,
     /// The ticket last written to the file, so that it is written once.
     written: Option<String>,
     /// How this window came to be in its meeting.
@@ -923,6 +935,11 @@ impl Window {
             },
             shot: setup.shot,
             ticket_file: setup.ticket_file,
+            go: if setup.go {
+                Going::Unasked
+            } else {
+                Going::Asked
+            },
             came: Came::Started,
             written: None,
             opened: Instant::now(),
@@ -2084,6 +2101,21 @@ impl Window {
             });
         });
         self.picture(ui.ctx());
+        self.go_in(view.stage);
+    }
+
+    /// Go in without a click, once, if that was asked and there is a name to go in
+    /// under: by the ticket in the field, or to a meeting of one's own.
+    fn go_in(&mut self, stage: Stage) {
+        if self.go == Going::Asked || stage != Stage::Out {
+            return;
+        }
+        self.go = Going::Asked;
+        if self.name.trim().is_empty() {
+            return;
+        }
+        let ticket = Some(self.ticket.trim().to_owned()).filter(|ticket| !ticket.is_empty());
+        self.start(ticket);
     }
 }
 
