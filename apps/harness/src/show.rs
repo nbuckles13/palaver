@@ -38,6 +38,8 @@ pub const HARDWARE_FROM: u32 = 360;
 #[derive(Debug, Default)]
 pub struct Count {
     frames: AtomicU64,
+    /// How many of the frames were key frames.
+    keys: AtomicU64,
     bytes: AtomicU64,
     nanos: AtomicU64,
     /// Whether the newest was coded on the graphics hardware.
@@ -48,13 +50,15 @@ pub struct Count {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counted {
     pub frames: u64,
+    pub keys: u64,
     pub bytes: u64,
     pub spent: Duration,
 }
 
 impl Count {
-    fn add(&self, bytes: usize, spent: Duration) {
+    fn add(&self, bytes: usize, spent: Duration, key: bool) {
         self.frames.fetch_add(1, Ordering::Relaxed);
+        self.keys.fetch_add(u64::from(key), Ordering::Relaxed);
         self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         let nanos = u64::try_from(spent.as_nanos()).unwrap_or(u64::MAX);
         self.nanos.fetch_add(nanos, Ordering::Relaxed);
@@ -64,6 +68,7 @@ impl Count {
     pub fn read(&self) -> Counted {
         Counted {
             frames: self.frames.load(Ordering::Relaxed),
+            keys: self.keys.load(Ordering::Relaxed),
             bytes: self.bytes.load(Ordering::Relaxed),
             spent: Duration::from_nanos(self.nanos.load(Ordering::Relaxed)),
         }
@@ -108,6 +113,7 @@ impl Meter {
             .into_iter()
             .fold(Counted::default(), |sum, (_, each)| Counted {
                 frames: sum.frames.saturating_add(each.frames),
+                keys: sum.keys.saturating_add(each.keys),
                 bytes: sum.bytes.saturating_add(each.bytes),
                 spent: sum.spent.saturating_add(each.spent),
             })
@@ -155,7 +161,8 @@ impl<E: Encode> Encode for Timed<E> {
         let began = std::time::Instant::now();
         let kind = self.codec.encode(picture, out)?;
         if kind.is_some() {
-            self.count.add(out.len(), began.elapsed());
+            let key = kind == Some(Kind::Key);
+            self.count.add(out.len(), began.elapsed(), key);
             let hardware = self.codec.on_hardware();
             self.count.hardware.store(hardware, Ordering::Relaxed);
         }
@@ -175,9 +182,20 @@ impl<D: Decode> Decode for Timed<D> {
     fn decode(&mut self, coded: &[u8]) -> Result<Option<Picture>, Error> {
         let began = std::time::Instant::now();
         let picture = self.codec.decode(coded)?;
-        self.count.add(coded.len(), began.elapsed());
+        self.count
+            .add(coded.len(), began.elapsed(), holds_key_frame(coded));
         Ok(picture)
     }
+}
+
+/// Whether a coded frame, as an H.264 byte stream, holds a key frame: a slice of the
+/// kind every picture after it can be decoded from (an IDR slice, unit type 5).
+#[must_use]
+pub fn holds_key_frame(coded: &[u8]) -> bool {
+    // Each unit follows the bytes 0, 0, 1; its kind is the low five bits of the next.
+    coded
+        .windows(4)
+        .any(|at| matches!(at, [0, 0, 1, kind] if kind & 0x1f == 5))
 }
 
 /// One of the others' pictures: where it is put, and what decoding it has come to.
@@ -770,10 +788,13 @@ impl Drop for Show {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use palaver_media::picture::{Pattern, Size};
+    use palaver_media::video::SoftwareEncoder;
 
     fn counted(frames: u64, bytes: u64, millis: u64) -> Counted {
         Counted {
             frames,
+            keys: 0,
             bytes,
             spent: Duration::from_millis(millis),
         }
@@ -850,8 +871,43 @@ mod tests {
     #[test]
     fn a_count_is_read_as_it_stands() {
         let count = Count::default();
-        count.add(100, Duration::from_millis(2));
-        count.add(50, Duration::from_millis(1));
-        assert_eq!(count.read(), counted(2, 150, 3));
+        count.add(100, Duration::from_millis(2), true);
+        count.add(50, Duration::from_millis(1), false);
+        let one_key = Counted {
+            keys: 1,
+            ..counted(2, 150, 3)
+        };
+        assert_eq!(count.read(), one_key);
+    }
+
+    #[test]
+    fn a_key_frame_is_known_by_the_kind_of_its_slices() {
+        // Parameter sets (kinds 7 and 8) and then a slice of kind 5: a key frame.
+        let key = [
+            0, 0, 0, 1, 0x67, 9, 0, 0, 0, 1, 0x68, 9, 0, 0, 1, 0x65, 1, 2,
+        ];
+        assert!(holds_key_frame(&key));
+        // A slice of kind 1 is one of the frames between.
+        assert!(!holds_key_frame(&[0, 0, 0, 1, 0x41, 5, 5, 5]));
+        assert!(!holds_key_frame(&[]));
+        // And what a real encoder makes is told apart the same way.
+        let size = Size::new(320, 180).unwrap();
+        let mut encoder = SoftwareEncoder::new(Settings::new(size, 300_000)).unwrap();
+        let mut pattern = Pattern::new(size, 3);
+        let mut coded = Vec::new();
+        let kinds: Vec<(Option<Kind>, bool)> = (0..3)
+            .map(|_| {
+                let kind = encoder.encode(&pattern.next_picture(), &mut coded).unwrap();
+                (kind, holds_key_frame(&coded))
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (Some(Kind::Key), true),
+                (Some(Kind::Delta), false),
+                (Some(Kind::Delta), false)
+            ]
+        );
     }
 }

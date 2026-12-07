@@ -127,6 +127,8 @@ pub struct SentLine {
     pub flowed: Flowed,
     /// How many in the meeting say they watch it.
     pub watchers: u32,
+    /// How many key frames have been made of it since the meeting was come into.
+    pub keys: u64,
     /// Thousands of bits a second.
     pub rate_past: Past,
 }
@@ -138,7 +140,9 @@ pub struct PictureLine {
     pub name: String,
     pub size: Option<(u32, u32)>,
     pub flowed: Flowed,
+    /// How many key frames this machine has asked for, and how many have come.
     pub keys: u64,
+    pub keys_got: u64,
     /// Thousands of bits a second, and pictures a second.
     pub rate_past: Past,
     pub pace_past: Past,
@@ -334,6 +338,7 @@ impl History {
             line.name = now.name;
             line.size = now.size;
             line.watchers = now.watchers;
+            line.keys = now.counted.keys;
             flowing.now = now.counted;
         }
         self.shown
@@ -346,6 +351,7 @@ impl History {
                     size: None,
                     flowed: Flowed::default(),
                     keys: 0,
+                    keys_got: 0,
                     rate_past: Past::new(),
                     pace_past: Past::new(),
                 };
@@ -354,6 +360,7 @@ impl History {
             line.name = now.name;
             line.size = now.size;
             line.keys = now.keys;
+            line.keys_got = now.counted.keys;
             flowing.now = now.counted;
         }
     }
@@ -532,6 +539,7 @@ mod tests {
         let mut history = History::default();
         let counted = |frames, bytes, millis| Counted {
             frames,
+            keys: 0,
             bytes,
             spent: ms(millis),
         };
