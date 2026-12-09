@@ -23,9 +23,15 @@ use palaver_proto::{
 };
 pub use palaver_topology::Rule;
 use palaver_topology::{Input, ReportedLink, Wiring, a_move, retiring, wire};
+
+mod succession;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
+pub use succession::{
+    CLAIM_STEP, CLAIM_WAIT, HAND_OVER_PATIENCE, RIVAL_PATIENCE, RIVAL_WAIT, SUCCESSOR_REST,
+    SUCCESSORS,
+};
 
 /// How often a node repeats its report when nothing has changed.
 ///
@@ -138,6 +144,7 @@ fn same_for_planning(old: &Report, new: &Report) -> bool {
     old.key == new.key
         && old.name == new.name
         && old.tracks == new.tracks
+        && old.follows == new.follows
         && old.unreachable == new.unreachable
         && paths(old) == paths(new)
 }
@@ -172,6 +179,12 @@ pub struct Node<S, V> {
     unsettle: bool,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
+    /// Since when the conductor has been out of this node's reach, if it is.
+    conductor_lost: Option<Timestamp>,
+    /// As conductor: since when another conductor has been in reach, if one is.
+    rival_since: Option<Timestamp>,
+    /// When this node is to claim the next term, if nothing changes before.
+    claim_at: Option<Timestamp>,
     /// How this node wires a meeting when it conducts.
     rule: Rule,
 }
@@ -182,6 +195,10 @@ struct Conducting {
     term: u32,
     /// Reports or this node's links changed since the plan was last checked against them.
     stale: bool,
+    /// Handing over to the first successor, and since when.
+    handing: Option<Timestamp>,
+    /// When a successor last gave way to a member that would do better.
+    swapped: Option<Timestamp>,
 }
 
 impl<S: Signer, V: Verifier> Node<S, V> {
@@ -207,6 +224,9 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             moves: 0,
             unsettle: false,
             conducting: None,
+            conductor_lost: None,
+            rival_since: None,
+            claim_at: None,
             rule: wire,
         }
     }
@@ -301,6 +321,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         self.conducting = Some(Conducting {
             term: FIRST_TERM,
             stale: true,
+            handing: None,
+            swapped: None,
         });
         true
     }
@@ -320,7 +342,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .plan
             .as_ref()
             .is_none_or(|held| next.changes_for(held, &self.me));
-        if asks_something_new {
+        let led_by_another = self
+            .plan
+            .as_ref()
+            .is_none_or(|held| held.conductor != next.conductor);
+        if asks_something_new || led_by_another {
             self.changed = true;
         }
         self.plan = Some(next);
@@ -396,11 +422,23 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 return PlanVerdict::Duplicate;
             }
             Some(held) if !held.may_replace(&next) => return PlanVerdict::NotAllowed,
+            // A later term is taken only by those it lists: a few nodes cut off from a
+            // meeting, with a conductor of their own, do not take the meeting over when
+            // they find it again.
+            Some(held)
+                if held.stamp.term != next.stamp.term
+                    && next.member(&self.me, &self.verifier).is_none() =>
+            {
+                return PlanVerdict::NotAllowed;
+            }
             // A node with no plan has nothing to check against and takes the first verified one.
             _ => {}
         }
         // Someone else's plan is in force: this node is not, or no longer, the conductor.
         self.conducting = None;
+        self.conductor_lost = None;
+        self.rival_since = None;
+        self.claim_at = None;
         self.adopt(next);
         PlanVerdict::Adopted
     }
@@ -685,8 +723,12 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         };
         see(&self.me, &self.view.links, &self.view.unreachable);
         let present = self.present(now);
+        let everyone = self.begins_term(term);
         for (id, report) in self.fresh(now) {
             if !present.contains(id) {
+                continue;
+            }
+            if !everyone && self.is_anothers(id, report.follows.as_ref(), &present) {
                 continue;
             }
             see(id, &report.links, &report.unreachable);
@@ -732,8 +774,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .map_or_else(Vec::new, |held| held.audio_placing.clone());
         // A move that was asked for: the rule starts from the tree with it made.
         let previous_audio_overlay = self.nudge.clone().unwrap_or(previous_audio_overlay);
+        let members: Vec<ParticipantId> = roster.iter().map(|(id, _, _)| id.clone()).collect();
+        let successors = self.successors(&members, &links, now);
+        let handing = self.conducting.is_some_and(|c| c.handing.is_some());
         let wiring = (self.rule)(&Input {
-            members: roster.iter().map(|(id, _, _)| id.clone()).collect(),
+            members,
             root: Some(self.me.clone()),
             links,
             unreachable,
@@ -757,8 +802,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             audio_top_n: AUDIO_TOP_N,
             next_small_alias,
             next_wide_alias,
-            // Phase 1 has no succession.
-            successors: Vec::new(),
+            handing_over: handing && !successors.is_empty(),
+            successors,
         }
     }
 
@@ -823,7 +868,16 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         self.note_reachability(now);
         let audio = self.note_audio(now);
         let conducting = self.conducting.as_mut()?;
-        let stale = core::mem::replace(&mut conducting.stale, false) || audio;
+        // An heir that does not take the term is not waited for for ever.
+        let given_up = conducting
+            .handing
+            .is_some_and(|since| now.saturating_since(since) >= HAND_OVER_PATIENCE);
+        if given_up {
+            conducting.handing = None;
+        }
+        // Successors rest from when this node began to conduct, too.
+        conducting.swapped.get_or_insert(now);
+        let stale = core::mem::replace(&mut conducting.stale, false) || audio || given_up;
         let term = conducting.term;
         if !stale && self.roster_is_current(now) {
             return None;
@@ -832,13 +886,24 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         // Whatever came of a move that was asked for, it has been tried.
         self.nudge = None;
         self.unsettle = false;
-        if let Some(held) = &self.plan {
+        // The first plan of a term is issued whatever it says: it is how the meeting
+        // learns who conducts.
+        if let Some(held) = self.plan.as_ref().filter(|_| !self.begins_term(term)) {
             next.stamp = held.stamp;
             if next == *held {
                 return None;
             }
             // A term with no generations left cannot issue; a later term is another node's.
             next.stamp.generation = held.stamp.generation.checked_add(1)?;
+            // A successor still here that is one no longer gave way to a better.
+            let gave_way = |was: &ParticipantId| {
+                !next.successors.contains(was) && next.member(was, &self.verifier).is_some()
+            };
+            if held.successors.iter().any(gave_way)
+                && let Some(conducting) = self.conducting.as_mut()
+            {
+                conducting.swapped = Some(now);
+            }
         }
         let object = next.seal(&self.config.meeting, &self.signer);
         let group_id = next.stamp.group_id();
@@ -850,6 +915,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// then a report when one is due: the first time, when something in it changed, or a
     /// second after the last. Call again until it returns `None`.
     pub fn poll(&mut self, now: Timestamp) -> Option<Output> {
+        self.poll_succession(now);
         if let Some(plan) = self.poll_plan(now) {
             return Some(plan);
         }
@@ -869,6 +935,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             sequence: self.next_sequence,
             name: self.config.name.clone(),
             applied_plan: self.plan.as_ref().map(|plan| plan.stamp),
+            follows: self.plan.as_ref().map(|plan| plan.conductor.clone()),
             links: self.view.links.clone(),
             unreachable: self.view.unreachable.clone(),
             addresses: self.view.addresses.clone(),
@@ -892,12 +959,16 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             Some(sent) => sent.saturating_add(REPORT_REFRESH),
             None => now,
         };
+        let report = self.claim_at.map_or(report, |at| report.min(at.max(now)));
         let Some(conducting) = &self.conducting else {
             return report;
         };
         if conducting.stale {
             return now;
         }
+        let report = conducting.handing.map_or(report, |since| {
+            report.min(since.saturating_add(HAND_OVER_PATIENCE).max(now))
+        });
         // The conductor must also notice when a lost node's hold runs out, and when a report
         // stops being believed.
         let holds = self
@@ -1018,6 +1089,7 @@ mod tests {
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,
             successors: successors.iter().map(|s| id_of(*s)).collect(),
+            handing_over: false,
         };
         (
             plan.stamp.group_id(),
@@ -1127,25 +1199,26 @@ mod tests {
             "another conductor in the same term"
         );
         assert_eq!(
-            send(&mut n, 2, 0, 3, &[1]),
-            PlanVerdict::NotAllowed,
-            "not on the successor list"
-        );
-        assert_eq!(
-            send(&mut n, 3, 0, 2, &[1]),
-            PlanVerdict::NotAllowed,
-            "a skipped term"
-        );
-        assert_eq!(
             send(&mut n, 2, 0, 2, &[1]),
             PlanVerdict::Adopted,
-            "the successor takes the next term"
+            "a later term, whoever conducts it"
         );
         assert_eq!(n.plan().map(|p| p.conductor.clone()), Some(id_of(2)));
         assert_eq!(
             send(&mut n, 1, 9, 1, &[2]),
             PlanVerdict::NotAllowed,
             "the old conductor, after the hand-over"
+        );
+        let (group, envelope) = plan(5, 0, 1, &[], 2);
+        assert_eq!(
+            n.on_plan(group, &envelope),
+            PlanVerdict::NotAllowed,
+            "a later term that does not list this node"
+        );
+        assert_eq!(
+            send(&mut n, 5, 1, 1, &[]),
+            PlanVerdict::Adopted,
+            "terms may be skipped"
         );
     }
 
@@ -1792,15 +1865,18 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_from_another_node_does_not_unseat_a_conductor_with_a_plan() {
-        let mut c = node(1);
+    fn a_conductor_is_unseated_only_by_a_later_term_that_lists_it() {
+        let mut c = node(3);
         c.create_meeting();
         drain(&mut c, at(0));
-        let (group, envelope) = plan(1, 5, 2, &[], 2);
+        let (group, envelope) = plan(1, 5, 2, &[], 3);
         assert_eq!(c.on_plan(group, &envelope), PlanVerdict::NotAllowed);
         let (group, envelope) = plan(2, 0, 2, &[], 2);
         assert_eq!(c.on_plan(group, &envelope), PlanVerdict::NotAllowed);
         assert!(c.is_conductor());
+        let (group, envelope) = plan(2, 1, 2, &[], 3);
+        assert_eq!(c.on_plan(group, &envelope), PlanVerdict::Adopted);
+        assert!(!c.is_conductor());
     }
 
     #[test]
@@ -1879,6 +1955,7 @@ mod tests {
             next_small_alias: 0,
             next_wide_alias: WIDE_ALIAS_START,
             successors: vec![],
+            handing_over: false,
         };
         (
             plan.stamp.group_id(),
