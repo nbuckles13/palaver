@@ -396,6 +396,49 @@ fn a_track_nobody_asked_for_is_refused() {
 }
 
 #[test]
+fn a_track_ended_before_its_refusal_was_read_closes_nothing() {
+    let (mut a, mut b, _) = subscribed();
+    // Announced and ended in one breath: the refusal and the ending cross.
+    let alias = publish(&mut b, track(&["m", "video", "main", "p7"], "360p"));
+    b.session.end_track(alias);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), []);
+    assert_eq!((a.closed, b.closed), (None, None));
+}
+
+#[test]
+fn a_track_ended_and_announced_again_is_taken_though_the_two_arrive_the_other_way_round() {
+    let (mut a, mut b, _) = subscribed();
+    let name = track(&["m", "ctl", "report", "p7"], "0");
+    let alias = publish(&mut b, name.clone());
+    run(&mut a, &mut b);
+    a.take_events();
+    // Ended, and announced again under the alias it had: each on a stream of its own,
+    // and the second overtakes the first.
+    b.session.end_track(alias);
+    assert_eq!(publish(&mut b, name.clone()), alias);
+    let mut wires = b.flush();
+    wires.reverse();
+    for wire in wires {
+        a.receive(wire);
+    }
+    run(&mut a, &mut b);
+    assert_eq!(
+        a.take_events(),
+        [
+            Event::TrackEnded { alias },
+            Event::TrackOffered { track: name, alias }
+        ]
+    );
+    assert_eq!((a.closed, b.closed), (None, None));
+    // And it is the track it says: what is sent of it arrives.
+    b.take_events();
+    b.session.end_track(alias);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), [Event::TrackEnded { alias }]);
+}
+
+#[test]
 fn a_track_that_ends_is_reported_once() {
     let (mut a, mut b, _) = subscribed();
     let alias = publish(&mut b, track(&["m", "ctl", "report", "p7"], "0"));
