@@ -575,6 +575,29 @@ To build:
   no link between them. Each gets a conductor and goes on, and they stay two
   meetings: only a node with no link at all looks for the meeting again.
 
+### The map as it was
+
+Wanted (2026-12-09): the Network tab's map shows the wiring as it is now; it should
+be possible to step back through how it was, and forward again.
+
+A version of the map is already a thing: every plan carries a stamp, its term and
+its generation within the term, and the map is drawn from nothing but the plan (the
+roster, the links, which of them carry sound, which sound is on its way out of, who
+conducts and who would next). So the window keeps the last so many plans it took,
+each with its stamp and the time, and draws whichever is chosen. To settle:
+
+- How many to keep. A join or a move makes two or three plans (a link is made
+  before sound is put on it, and taken off after), so fifty plans is perhaps
+  fifteen things that happened.
+- What a step is: every plan, or only those in which the map differs (a plan may
+  change only what is watched, or a track's alias).
+- What to say of a step: the stamp and the time, and what changed from the one
+  before ("Cy joined", "Bo moved from Ana to Dee", "Ana was lost"), which is the
+  same telling the list of changes of conductor already does for one kind of change.
+- Names of those who have gone, which the window now remembers for that list.
+- Whether the meeting window's own Map view should step back too, or only the
+  small one in the details.
+
 ### A layout of one's own
 
 Wanted (2026-12-08), to be looked into: each person lays the pictures out as they

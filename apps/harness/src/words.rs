@@ -99,6 +99,13 @@ pub fn rebalanced_said(who: Option<&[String]>) -> String {
 }
 pub const LEGEND_RETIRING: &str = "Sound, on its way out";
 /// Said in the Lab while everything is as usual.
+/// The Lab's way back, what it does, and why it cannot be pressed when it cannot.
+pub const LAB_BACK: &str = "Back to the usual";
+pub const LAB_BACK_SAID: &str =
+    "Puts everything in the Lab back as it is when nothing has been changed.";
+pub const LAB_BACK_NOTHING: &str = "Nothing in the Lab has been changed: everything is as usual.";
+/// What stands under the things this machine has to keep up with.
+pub const LOAD_HINT: &str = "Click a name to see its line below.";
 pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";
 
 /// Said there of a microphone that is not muted.

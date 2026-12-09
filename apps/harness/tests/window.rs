@@ -5,7 +5,7 @@
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use palaver_harness::check::Finding;
 use palaver_harness::lab::Lab;
 use palaver_harness::live::{Listed, Tuning};
@@ -922,9 +922,23 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "Microphone stalls",
         "none lately",
         "longest wait, ms · now 12 · most 12",
+        "Sound thread waits over two minutes",
+        "of 20 ms",
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
+    // Any of them can be the one shown over time: its name is clicked.
+    desk.show(|view| {
+        view.details.network_late_past = vec![Some(3), Some(13)];
+        view.details.encode_past = vec![Some(2500), Some(3100)];
+    });
+    assert!(!desk.shows("latest, ms · now 13 · most 13"));
+    desk.click_first("Network timers late");
+    assert!(desk.shows("Network timers late over two minutes"));
+    assert!(desk.shows("latest, ms · now 13 · most 13"));
+    assert!(!desk.shows("longest wait, ms · now 12 · most 12"));
+    desk.click_first("Encoding a picture");
+    assert!(desk.shows("microseconds · now 3100 · most 3100"));
     // And they close again.
     desk.click("Details");
     assert!(!desk.shows("Sound thread waits"));
@@ -1127,12 +1141,20 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     // at a click.
     let bench = desk.harness.state().bench();
     assert_eq!(bench.get(), Lab::default());
+    // With nothing changed there is nothing to go back to, and the button says so.
+    let back = |desk: &Desk| {
+        let button = desk.harness.get_by_label(words::LAB_BACK);
+        !button.accesskit_node().is_disabled()
+    };
+    assert!(!back(&desk));
     desk.click("360p");
     assert!(!bench.get().sizes[1].on);
+    assert!(back(&desk));
     desk.click("Preserve camera frame rate in dim light");
     assert!(!bench.get().steady);
-    desk.click("Back to the usual");
+    desk.click(words::LAB_BACK);
     assert_eq!(bench.get(), Lab::default());
+    assert!(!back(&desk));
 }
 
 #[test]
