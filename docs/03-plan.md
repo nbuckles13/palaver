@@ -567,10 +567,6 @@ conducting".
 To build:
 
 - Leaving: hand over, then go; three seconds at the most.
-- A meeting joined again with no voice inside either piece moved: the one plan made
-  from both pieces' wiring, where today the piece that stands down is wired afresh.
-  With it, the random test below also holds that nobody in a piece loses a frame of
-  anyone in the same piece across the joining.
 - Who dials for a piece, by network: one node for each network a piece's members are
   on, where today it is the conductor, its successors, and everyone else once.
 
@@ -590,6 +586,10 @@ section 5, "The pieces find each other").
   ordinary members can cross between; someone gone for good, looked for two minutes
   and no longer; both halves taking someone in while apart; and the limit, two who
   only ever heard of each other through someone now gone.
+- A meeting joined again moves no voice inside either piece: the claim starts from
+  the other piece's wiring as its nodes report it. Two halves, someone talking in
+  each from before they can connect until long after they are one: nobody misses a
+  frame of the one in their own half (five seeds; it failed on the first before).
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being

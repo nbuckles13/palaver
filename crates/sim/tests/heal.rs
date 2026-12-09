@@ -220,6 +220,43 @@ fn both_halves_take_someone_in_while_apart_and_everyone_hears_them_after() {
 }
 
 #[test]
+fn while_two_halves_join_nobody_loses_a_frame_of_anyone_in_their_own_half() {
+    for seed in [61, 62, 63, 64, 65] {
+        let mut m = gathered(8, seed);
+        let halves = [[0, 1, 2, 3], [4, 5, 6, 7]];
+        part(&mut m, &halves[0], true);
+        m.run_for(6 * SECOND);
+        // Someone in each half talks, from before the halves can connect again until
+        // long after they are one meeting.
+        let speakers = [1, 5];
+        part(&mut m, &halves[0], false);
+        for frame in 0..750 {
+            for speaker in speakers {
+                assert!(m.speak(speaker, frame, 100), "seed {seed}");
+            }
+            m.run_for(Duration::from_millis(20));
+        }
+        m.run_for(Duration::from_millis(300));
+        assert_eq!(m.settled().unwrap().roster.len(), 8, "seed {seed}");
+        let heard = |m: &Meeting, listener: u32, speaker: u32| {
+            let alias = m.microphone_alias(listener, speaker).unwrap();
+            let frames = m.heard_by(listener).iter();
+            frames.filter(|(a, _)| *a == alias).count()
+        };
+        for (half, speaker) in halves.iter().zip(speakers) {
+            for listener in half.iter().filter(|node| **node != speaker) {
+                let got = heard(&m, *listener, speaker);
+                assert_eq!(got, 750, "seed {seed}: {listener} of {speaker}");
+            }
+        }
+        // And by the end each half hears the other.
+        assert!(heard(&m, 0, 5) > 300, "seed {seed}");
+        assert!(heard(&m, 7, 1) > 300, "seed {seed}");
+        assert_eq!(m.stats().sessions_closed, 0, "{:?}", m.closed());
+    }
+}
+
+#[test]
 fn two_who_only_ever_heard_of_each_other_through_someone_now_gone_do_not_meet() {
     // The limit of all this. 1 was cut off before 2 came in through 0, and 0 is gone:
     // each of the two left has heard of 0 and never of the other. No rule can bring

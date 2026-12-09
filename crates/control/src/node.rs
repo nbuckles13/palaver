@@ -788,10 +788,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .retain(|pair| !self.lost.contains_key(&pair.0) && !self.lost.contains_key(&pair.1));
         roster.sort_by(|a, b| a.0.cmp(&b.0));
         self.assign_aliases(&mut roster);
-        let (previous_peerings, previous_audio_overlay) = match &self.plan {
-            Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
-            None => (Vec::new(), Vec::new()),
-        };
+        let (previous_peerings, previous_audio_overlay) =
+            self.wired_before(everyone, &listed, &carrying);
         let previous_placing = self
             .plan
             .as_ref()
@@ -827,6 +825,57 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             handing_over: handing && !successors.is_empty(),
             successors,
         }
+    }
+
+    /// The wiring a plan is drafted from: the links, and the tree, of the plan held.
+    ///
+    /// A claim (`everyone`) takes in those another conductor planned for. They are
+    /// wired as they say they are: the links they hold are kept, and those they say
+    /// carry sound are of the tree, so that nothing moves among them for having
+    /// joined. The rule then has only to join their tree to this one.
+    fn wired_before(
+        &self,
+        everyone: bool,
+        listed: &BTreeSet<(ParticipantId, ParticipantId)>,
+        carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
+    ) -> (Vec<Edge>, Vec<Edge>) {
+        let (mut peerings, mut tree) = match &self.plan {
+            Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
+            None => (Vec::new(), Vec::new()),
+        };
+        if everyone {
+            let (links, theirs) = self.wired_elsewhere(listed, carrying);
+            peerings.extend(links);
+            tree.extend(theirs);
+        }
+        (peerings, tree)
+    }
+
+    /// The links, and those of them that carry sound, between nodes of which at least
+    /// one is not in the plan held: how those another conductor planned for are wired,
+    /// as they say themselves. A link counts when both its ends say so; each is given
+    /// once.
+    ///
+    /// `listed` and `carrying` are the links each node says it holds, and those it
+    /// says carry audio, as (who says so, to whom).
+    fn wired_elsewhere(
+        &self,
+        listed: &BTreeSet<(ParticipantId, ParticipantId)>,
+        carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
+    ) -> (Vec<Edge>, Vec<Edge>) {
+        let mine = |id: &ParticipantId| {
+            self.plan
+                .as_ref()
+                .is_some_and(|held| held.member(id, &self.verifier).is_some())
+        };
+        let both_say = |said: &BTreeSet<(ParticipantId, ParticipantId)>| -> Vec<Edge> {
+            said.iter()
+                .filter(|(a, b)| a < b && said.contains(&(b.clone(), a.clone())))
+                .filter(|(a, b)| !mine(a) || !mine(b))
+                .map(|(a, b)| Edge(a.clone(), b.clone()))
+                .collect()
+        };
+        (both_say(listed), both_say(carrying))
     }
 
     /// The peerings of a plan wired as `wiring`, and the links that go on carrying

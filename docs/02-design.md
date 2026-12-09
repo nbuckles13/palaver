@@ -421,8 +421,13 @@ What follows from them:
   - *The limit*: two nodes that only ever heard of each other through someone now gone
     cannot find each other. One of them has to be invited again.
   - Aliases need nothing done: a track's alias is made of its name, whoever conducts.
-    Still to build: carrying the other piece's wiring into the one plan, so that no
-    voice inside either piece is moved when they join.
+  - *Nothing moves inside either piece.* The conductor that claims has no plan for
+    the other piece's members, but it has their reports: the links each holds, and
+    which of them carry sound. A claim starts from its own plan's wiring and, for
+    those not in it, from what they report (a link counts when both its ends say
+    so). The rule then has two trees to join by one link, and joins them; it moves
+    nobody for being new, since nobody is. Someone talking in one piece is heard by
+    the others of that piece without a frame lost while the pieces join.
 - **Successors**: two. Those of the plan held stay while they are here; an empty place goes
   to whoever has the most links up, so the second to join is the first successor. No more
   often than every 30 s, the successor with fewest links gives way to a member with more.
