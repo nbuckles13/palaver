@@ -906,6 +906,10 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         view.details.map.places[1].conducts = false;
     });
     assert!(desk.shows("Your client conducts · 2 here · 1 links, sound on 1"));
+    // A line sound is on its way out of is explained only while there is one.
+    assert!(!desk.shows(words::LEGEND_RETIRING));
+    desk.show(|view| view.details.map.retiring = vec![(0, 1)]);
+    assert!(desk.shows(words::LEGEND_RETIRING));
 
     desk.click("System");
     for cell in [

@@ -777,7 +777,7 @@ fn small_map(ui: &mut Ui, map: &Map) {
             ember::QUIET,
         );
     }
-    legend(ui);
+    legend(ui, !map.retiring.is_empty());
 }
 
 /// What a place's dot on the map is filled with, and its ring.
@@ -798,7 +798,7 @@ fn dot_of(place: &Place) -> (egui::Color32, Stroke) {
 }
 
 /// What the lines and dots of the map mean, each beside one drawn as it is there.
-fn legend(ui: &mut Ui) {
+fn legend(ui: &mut Ui, retiring: bool) {
     let line = |ui: &mut Ui, stroke: Stroke, what: &str| {
         let (area, _) = ui.allocate_exact_size(Vec2::new(22.0, 12.0), Sense::hover());
         ui.painter()
@@ -815,7 +815,10 @@ fn legend(ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         line(ui, Stroke::new(1.5, ember::QUIET), words::LEGEND_SOUND);
         line(ui, Stroke::new(1.0, ember::LINE), words::LEGEND_SPARE);
-        line(ui, Stroke::new(1.5, ember::EMBER), words::LEGEND_RETIRING);
+        // Drawn only while the wiring is being changed: and only then explained.
+        if retiring {
+            line(ui, Stroke::new(1.5, ember::EMBER), words::LEGEND_RETIRING);
+        }
         dot(ui, ember::GROUND, Stroke::new(2.0, ember::EMBER), "You");
         dot(ui, ember::TEXT, Stroke::NONE, words::LEGEND_CONDUCTS);
     });
@@ -1207,7 +1210,8 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         }
     });
     if !conducts {
-        ui.label(dim(&words::move_not_here(map.conductor())));
+        let why = words::move_not_here(map.conductor());
+        ui.label(RichText::new(why).small().color(ember::TEXT));
     } else if let Some(moved) = &view.moved {
         ui.label(RichText::new(moved).small().color(ember::QUIET));
     }
