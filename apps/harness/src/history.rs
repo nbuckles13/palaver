@@ -46,6 +46,10 @@ fn millis(span: Duration) -> u32 {
     u32::try_from(span.as_millis()).unwrap_or(u32::MAX)
 }
 
+fn micros(span: Duration) -> u32 {
+    u32::try_from(span.as_micros()).unwrap_or(u32::MAX)
+}
+
 fn count(n: u64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -326,6 +330,12 @@ pub struct History {
     /// The longest wait of the sound thread since then.
     gap: Duration,
     sound_gap: Track,
+    /// The latest the network thread's timers have run since then; and what coding
+    /// this machine's picture, and the others', took for each: in microseconds.
+    late: Duration,
+    network_late: Track,
+    encode: Track,
+    decode: Track,
     /// This machine's own voice: the frames and bytes sent on, and what they come to.
     spoken_frames: Since,
     spoken_bytes: Since,
@@ -456,6 +466,12 @@ impl History {
         }
         self.sound_gap
             .push(Some(millis(std::mem::take(&mut self.gap))));
+        self.network_late
+            .push(Some(millis(std::mem::take(&mut self.late))));
+        let encode: Duration = self.sent.values().map(|(line, _)| line.flowed.cost).sum();
+        let decode: Duration = self.shown.values().map(|(line, _)| line.flowed.cost).sum();
+        self.encode.push(Some(micros(encode)));
+        self.decode.push(Some(micros(decode)));
         self.spoken.rate = kilobits(self.spoken_bytes.take(), over);
         self.spoken.pace = a_second(self.spoken_frames.take(), over);
         self.spoken_past.push(Some(self.spoken.rate));
@@ -496,6 +512,25 @@ impl History {
     #[must_use]
     pub fn sound_gap(&self) -> Past {
         self.sound_gap.shown()
+    }
+
+    /// How late the network thread's timers ran since the last telling. Told before
+    /// [`note`](Self::note), which takes the latest of each second with the rest.
+    pub fn note_late(&mut self, late: Duration) {
+        self.late = self.late.max(late);
+    }
+
+    /// The latest the network thread's timers ran in each second, in milliseconds.
+    #[must_use]
+    pub fn network_late(&self) -> Past {
+        self.network_late.shown()
+    }
+
+    /// What coding a picture took in each second, in microseconds: this machine's
+    /// own, every size of it together; and the others', all of them together.
+    #[must_use]
+    pub fn coding(&self) -> (Past, Past) {
+        (self.encode.shown(), self.decode.shown())
     }
 
     /// This machine's own voice: how many frames have been sent on since the sound
@@ -684,6 +719,10 @@ mod tests {
         };
         assert_eq!(sent.flowed, flowed(500, 30, 2));
         assert_eq!(sent.rate_past, [Some(0), Some(500)]);
+        // What coding took in each second is kept too, in microseconds.
+        let (encode, decode) = history.coding();
+        assert_eq!(encode, [Some(0), Some(2000)]);
+        assert_eq!(decode, [Some(0), Some(1000)]);
         assert_eq!((shown.flowed, shown.keys), (flowed(100, 15, 1), 1));
         assert_eq!(shown.pace_past, [Some(0), Some(15)]);
         // A second with nothing in it is nothing; someone who has gone is gone.
@@ -705,9 +744,12 @@ mod tests {
         // Told five times a second for three seconds; the longest wait in each counts.
         for tenth in 0..15u64 {
             let gap = if tenth == 7 { ms(45) } else { ms(11) };
+            // And the latest the network's timers ran, the same way.
+            history.note_late(if tenth == 2 { ms(13) } else { ms(1) });
             history.note(ms(tenth * 200), gap, ms(20), vec![], vec![]);
         }
         assert_eq!(history.sound_gap(), [Some(11), Some(11), Some(45)]);
+        assert_eq!(history.network_late(), [Some(1), Some(13), Some(1)]);
     }
 
     #[test]

@@ -82,6 +82,29 @@ pub struct Chosen {
     pub microphone: Option<Option<String>>,
     pub speaker: Option<Option<String>>,
     pub asked: Option<Ask>,
+    /// Which of the things this machine has to keep up with is shown over time.
+    load: Load,
+}
+
+/// Something this machine has to do in time, whose past the System tab can show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Load {
+    #[default]
+    Sound,
+    Network,
+    Encode,
+    Decode,
+}
+
+impl Load {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Sound => "Sound thread waits",
+            Self::Network => "Network timers late",
+            Self::Encode => "Encoding a picture",
+            Self::Decode => "Decoding the pictures",
+        }
+    }
 }
 
 /// Something just asked for in the details, for the window to see to.
@@ -314,8 +337,21 @@ fn boxed(ui: &mut Ui, label: &str, value: &str) {
 }
 
 /// A number against the most it may be: a bar, filled as far as it has come.
-fn gauge(ui: &mut Ui, label: &str, value: Duration, most: Duration) {
-    ui.label(number(label));
+///
+/// With `picked` it can be chosen by a click on its name, which is said: `picked` is
+/// whether it is the one chosen now.
+fn gauge(ui: &mut Ui, label: &str, value: Duration, most: Duration, picked: Option<bool>) -> bool {
+    let text = if picked == Some(true) {
+        strong(label)
+    } else {
+        number(label)
+    };
+    let sense = if picked.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let clicked = ui.add(egui::Label::new(text).sense(sense)).clicked();
     ui.label(strong(words::tenths(value)));
     let (area, _) = ui.allocate_exact_size(Vec2::new(90.0, 6.0), Sense::hover());
     let share = words::share(value, most);
@@ -331,6 +367,7 @@ fn gauge(ui: &mut Ui, label: &str, value: Duration, most: Duration) {
         .rect_filled(filled, CornerRadius::same(2), colour);
     ui.label(dim(&format!("of {}", words::millis(most))));
     ui.end_row();
+    clicked
 }
 
 fn size_cell(size: Option<(u32, u32)>) -> String {
@@ -976,36 +1013,54 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         }
     });
 
+    keeping_up(ui, view, chosen, own);
+}
+
+/// How this machine is keeping up: each thing it has to do in time against the time
+/// it has, and the one of them chosen over two minutes.
+fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     heading(ui, "How this machine is keeping up");
     // The speaker takes sound every 10 ms; a wait of two frames of sound is heard.
     let frame = Duration::from_millis(40);
+    // The timers are looked at every 20 ms: one a whole turn late has missed its turn.
+    let turn = Duration::from_millis(20);
     let picture = Duration::from_millis(33);
-    let encode: Duration = view.details.sent.iter().map(|l| l.flowed.cost).sum();
-    let decode: Duration = view.details.shown.iter().map(|l| l.flowed.cost).sum();
+    let details = &view.details;
+    let encode: Duration = details.sent.iter().map(|l| l.flowed.cost).sum();
+    let decode: Duration = details.shown.iter().map(|l| l.flowed.cost).sum();
+    let rows = [
+        (Load::Sound, details.sound_gap, frame),
+        (Load::Network, details.network_late, turn),
+        (Load::Encode, encode, picture),
+        (Load::Decode, decode, picture),
+    ];
     table(ui, "keeping-up", &["", "", "", ""], |ui| {
-        gauge(ui, "Sound thread waits", view.details.sound_gap, frame);
-        gauge(
-            ui,
-            "Network timers late",
-            view.details.network_late,
-            Duration::from_millis(10),
-        );
-        gauge(ui, "Encoding a picture", encode, picture);
-        gauge(ui, "Decoding the pictures", decode, picture);
+        for (load, value, most) in rows {
+            if gauge(ui, load.name(), value, most, Some(chosen.load == load)) {
+                chosen.load = load;
+            }
+        }
         if let Some((_, _, cost)) = own.drawn {
-            gauge(ui, "Drawing your picture", cost, picture);
+            gauge(ui, "Drawing your picture", cost, picture, None);
         }
         // A count, not a time: how often the microphone has held frames back.
         ui.label(number("Microphone stalls"))
             .on_hover_text(words::STALLS_SAID);
         ui.label(strong(view.sound.stalls.to_string()));
         ui.label("");
-        ui.label(dim(&words::stalls_note(view.details.sound_burst)));
+        ui.label(dim(&words::stalls_note(details.sound_burst)));
         ui.end_row();
     });
+    ui.label(dim(words::LOAD_HINT));
 
-    heading(ui, "The sound thread over two minutes");
-    plot(ui, "longest wait, ms", &view.details.sound_gap_past, 50);
+    let (past, what, least) = match chosen.load {
+        Load::Sound => (&details.sound_gap_past, "longest wait, ms", 50),
+        Load::Network => (&details.network_late_past, "latest, ms", 20),
+        Load::Encode => (&details.encode_past, "microseconds", 1000),
+        Load::Decode => (&details.decode_past, "microseconds", 1000),
+    };
+    heading(ui, &format!("{} over two minutes", chosen.load.name()));
+    plot(ui, what, past, least);
 }
 
 /// A slider as the Lab draws them: short enough for the drawer, with a rail that can
@@ -1228,16 +1283,21 @@ fn lab(ui: &mut Ui, own: &Own, meeting: Option<(&View, &mut Chosen)>) {
     // At the top, where it is in reach however long the list below grows. What is
     // said stands under it, where it is folded to the room there is: beside the
     // button it would be one long line, and push everything else out of sight.
-    let mut lab = if ui.button("Back to the usual").clicked() {
+    let changed = before != Lab::default();
+    let back = ui
+        .add_enabled(changed, egui::Button::new(words::LAB_BACK))
+        .on_hover_text(words::LAB_BACK_SAID)
+        .on_disabled_hover_text(words::LAB_BACK_NOTHING);
+    let mut lab = if back.clicked() {
         Lab::default()
     } else {
         before
     };
-    if before == Lab::default() {
-        ui.label(dim(words::LAB_KEPT));
-    } else {
+    if changed {
         let said = RichText::new(words::LAB_CHANGED_SAID).small();
         ui.label(said.color(ember::EMBER));
+    } else {
+        ui.label(dim(words::LAB_KEPT));
     }
     // In a meeting, its wiring can be tried too.
     if let Some((view, chosen)) = meeting {

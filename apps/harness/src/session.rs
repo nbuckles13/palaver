@@ -125,8 +125,13 @@ pub struct Details {
     pub network_late: Duration,
     /// The most sound that waited for the speaker.
     pub speaker_lead: Duration,
-    /// The sound thread's longest wait in each of the last seconds, in milliseconds.
+    /// The sound thread's longest wait in each of the last seconds, in milliseconds;
+    /// the latest the network thread's timers ran, the same; and what coding this
+    /// machine's picture and the others' took, in microseconds.
     pub sound_gap_past: Past,
+    pub network_late_past: Past,
+    pub encode_past: Past,
+    pub decode_past: Past,
     /// This machine's own voice as it is sent.
     pub spoken: SpokenLine,
     /// Every voice played in the last two minutes.
@@ -750,17 +755,20 @@ fn refresh(
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
     gauges.history.note_spoken(sound.sent, sound.sent_bytes);
+    let late = std::mem::take(&mut gauges.late_now);
+    gauges.history.note_late(late);
     gauges
         .history
         .note(at, sound.longest_gap, speaker_lead, heard, linked);
     let details = Details {
         sound_gap: gauges.sound_gap.after(sound.longest_gap),
         sound_burst: gauges.sound_burst.after(sound.largest_burst),
-        network_late: gauges
-            .network_late
-            .after(std::mem::take(&mut gauges.late_now)),
+        network_late: gauges.network_late.after(late),
         speaker_lead,
         sound_gap_past: gauges.history.sound_gap(),
+        network_late_past: gauges.history.network_late(),
+        encode_past: gauges.history.coding().0,
+        decode_past: gauges.history.coding().1,
         spoken: gauges.history.spoken(),
         voices: gauges.history.voices(),
         links: gauges.history.links(),
