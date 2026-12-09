@@ -21,6 +21,7 @@ const AUDIO_LINK: u64 = 7;
 const SUCCESSOR: u64 = 9;
 const AUDIO_RETIRING: u64 = 11;
 const AUDIO_PLACING: u64 = 13;
+const HANDING_OVER: u64 = 10;
 
 const MEMBER_KEY: u64 = 1;
 const MEMBER_TRACK: u64 = 5;
@@ -115,6 +116,9 @@ pub struct Plan {
     pub next_wide_alias: u64,
     /// Who takes over as conductor, in order.
     pub successors: Vec<ParticipantId>,
+    /// The conductor is handing over: the first successor is to take the next term now,
+    /// without waiting for the conductor to be lost.
+    pub handing_over: bool,
 }
 
 impl Member {
@@ -224,6 +228,9 @@ impl Plan {
         for s in &self.successors {
             w.bytes(SUCCESSOR, s.as_bytes());
         }
+        if self.handing_over {
+            w.int(HANDING_OVER, 1);
+        }
         w.finish()
     }
 
@@ -240,6 +247,7 @@ impl Plan {
         let (mut roster, mut peerings, mut audio_overlay, mut successors) =
             (vec![], vec![], vec![], vec![]);
         let (mut audio_retiring, mut audio_placing) = (vec![], vec![]);
+        let mut handing_over = false;
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -271,6 +279,7 @@ impl Plan {
                     let id = ParticipantId::new(b).ok_or(DecodeError::Invalid("successor id"))?;
                     push(&mut successors, id, "too many successors")?;
                 }
+                (HANDING_OVER, Value::Int(v)) => handing_over = v != 0,
                 _ => {}
             }
         }
@@ -309,6 +318,7 @@ impl Plan {
             next_small_alias,
             next_wide_alias,
             successors,
+            handing_over,
         })
     }
 
@@ -431,9 +441,11 @@ impl Plan {
     /// Whether a node holding `self` should adopt `next`, both already verified by
     /// [`Plan::open`]:
     /// - same term: only from the same conductor, with a later generation;
-    /// - the next term: only if its conductor is on this plan's successor list (a planned
-    ///   hand-over or a takeover after a crash);
-    /// - anything else, including an older or a skipped term: no.
+    /// - a later term: from whoever conducts it. Nodes need not agree who was to take
+    ///   over, or hold the same plan when they find the conductor gone: the highest
+    ///   term wins, and whoever conducted a lower one stands down. (A node also takes
+    ///   a later term only if the plan lists it: see `palaver_control`.)
+    /// - an older term: no.
     ///
     /// A node with no plan yet (a joiner) has nothing to check against and adopts the first
     /// verified plan it receives.
@@ -441,10 +453,8 @@ impl Plan {
     pub fn may_replace(&self, next: &Self) -> bool {
         if next.stamp.term == self.stamp.term {
             next.conductor == self.conductor && next.stamp.generation > self.stamp.generation
-        } else if self.stamp.term.checked_add(1) == Some(next.stamp.term) {
-            self.successors.contains(&next.conductor)
         } else {
-            false
+            next.stamp.term > self.stamp.term
         }
     }
 }
@@ -525,6 +535,7 @@ mod tests {
             next_small_alias: 10,
             next_wide_alias: WIDE_ALIAS_START + 10,
             successors: vec![id_of(2), id_of(3)],
+            handing_over: false,
         }
     }
 
@@ -652,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_follows_the_term_and_successor_rules() {
+    fn replacement_follows_the_term_and_within_one_the_conductor() {
         let held = sample(); // term 3, generation 9, conductor 1, successors 2 and 3
         let with = |term, generation, conductor: u8| Plan {
             stamp: PlanStamp { term, generation },
@@ -669,23 +680,11 @@ mod tests {
             !held.may_replace(&with(3, 10, 2)),
             "another node issuing in the same term"
         );
-        assert!(
-            held.may_replace(&with(4, 0, 2)),
-            "first successor takes the next term"
-        );
-        assert!(
-            held.may_replace(&with(4, 0, 3)),
-            "second successor takes the next term"
-        );
-        assert!(
-            !held.may_replace(&with(4, 0, 4)),
-            "a node not on the successor list"
-        );
-        assert!(
-            !held.may_replace(&with(4, 0, 1)),
-            "the old conductor is not its own successor"
-        );
-        assert!(!held.may_replace(&with(5, 0, 2)), "a skipped term");
+        // A later term wins whoever conducts it: nodes need not agree who was next.
+        assert!(held.may_replace(&with(4, 0, 2)), "a successor");
+        assert!(held.may_replace(&with(4, 0, 4)), "a node not on the list");
+        assert!(held.may_replace(&with(4, 0, 1)), "the same conductor again");
+        assert!(held.may_replace(&with(6, 0, 2)), "terms may be skipped");
         assert!(!held.may_replace(&with(2, 99, 1)), "an older term");
     }
 

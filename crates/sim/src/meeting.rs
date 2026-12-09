@@ -359,6 +359,21 @@ impl Meeting {
         who.map(|who| who.iter().filter_map(|who| self.node_of(who)).collect())
     }
 
+    /// Ask `node`, as conductor, to hand over: to whom, or `None` if it does not
+    /// conduct or has no successor in reach.
+    pub fn hand_over(&mut self, node: NodeId) -> Option<NodeId> {
+        let now = self.world.now();
+        let heir = self.nodes.get_mut(&node)?.node.hand_over(now);
+        self.carry_out(node);
+        self.node_of(&heir?)
+    }
+
+    /// Who conducts, as `node` has it.
+    #[must_use]
+    pub fn conductor_of(&self, node: NodeId) -> Option<NodeId> {
+        self.node_of(&self.plan_of(node)?.conductor)
+    }
+
     /// Ask `node`, as conductor, to move someone in the audio tree: who, from whom and
     /// to whom, or `None` if it does not conduct or has no move to make.
     pub fn move_someone(&mut self, node: NodeId) -> Option<[NodeId; 3]> {

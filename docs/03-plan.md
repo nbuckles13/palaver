@@ -187,7 +187,8 @@ joining by link, media crossing more than one khef.
   the edge of the tree, carrying for nobody, goes at once.
 - Contingency next-hops and crash recovery with a measured bound; the second audio overlay tree
   (no node in the middle of both), so losing any one node leaves audio uninterrupted.
-- Conductor hand-over within the 3 s cap; succession on crash.
+- Conductor hand-over within the 3 s cap; succession on crash. The control logic is
+  done (2026-12-08); what is left is under "Who conducts next" in the backlog.
 - **Rate-control spike** (end of phase): throttle the middle link of a khef chain and the
   publisher uplink; compare receiver-side switching with khef-side track swap; decide the
   design for phase 4.
@@ -540,28 +541,55 @@ To do:
 
 ### Who conducts next
 
-Put off (2026-11-28), with what it needs written here. The design has the behaviour
-(section 5, "Conductor leave, crash, partition"); phase 3 is where it is built.
+Built (2026-12-08) as the design has it (section 5, "Conductor leave, crash,
+partition"): the conductor names two successors, hands over when asked, and is
+followed when it is gone; two conductors in reach of each other become one.
 
-What is there: a plan carries a list of successors, every node keeps it, and a node on
-the list takes the next term when it claims it; a claim from a node not on the list is
-refused. What is not: the conductor names nobody (the list is always empty), so when
-the conductor goes nobody takes over, and the meeting keeps the plan it had.
+- Tests of the control logic alone, over links the test makes and breaks: the first
+  successor takes over after half a second and nobody claims after it; those further
+  down the line when those ahead are gone too; a node alone, or not yet of the
+  meeting, does not claim; a hand-over, and one whose heir goes first; two pieces
+  with a conductor each made one; two that claimed the same term; a conductor that
+  was away; a successor giving way to a better, and not often.
+- Tests in the simulator: the second to join is the first successor; a hand-over
+  under someone talking changes nothing but who conducts and loses no frame; the
+  conductor crashes; the conductor and its successors crash together; a meeting of
+  two whose conductor goes.
 
 To build:
 
-- The conductor chooses successors and puts them in every plan. The rule is to be
-  decided: by who has been here longest, or by who is best joined to the rest (most
-  links, least delay), and how many (two or three).
-- Leaving: a last plan that hands over, then go; three seconds at the most.
-- A crash: the first successor still here claims the next term once the conductor's
-  neighbours report it gone; those further down the list wait longer.
-- A meeting cut in two: each part with its own conductor, and one plan again when
-  they meet.
-- Tests in the simulator for each: the conductor crashes; the conductor and the first
-  successor both; two claim at once; a part cut off and joined again.
-- For the window: the status says who would conduct next, and the Network tab and the
-  map show it.
+- For the window: the Network tab says who conducts and who would next, and lists
+  each change of conductor (handed over, or taken over); the meeting window says so
+  when a conductor was lost; the Lab has "Hand over conducting".
+- Leaving: hand over, then go; three seconds at the most.
+- A meeting cut in two and joined again, whole: the pieces finding each other, and
+  one plan made of both without a break. With it a test that cuts, crashes and joins
+  at random and must always end as one meeting.
+  Seen in the simulator (2026-12-08): in a meeting of nine or more, the conductor
+  and both successors gone in the same moment can leave the rest in two pieces with
+  no link between them. Each gets a conductor and goes on, and they stay two
+  meetings: only a node with no link at all looks for the meeting again.
+
+### A layout of one's own
+
+Wanted (2026-12-08), to be looked into: each person lays the pictures out as they
+like. Panes dragged to where they are wanted; panes that answer to what happens
+(whoever speaks, a share beginning); layouts kept by name and brought back, one for
+this kind of meeting and one for that. Likely a builder, so that only layouts that
+work can be made. What the design has to settle:
+
+- A layout has so many panes and a meeting any number of people: where the rest go,
+  and what an empty pane shows.
+- What a pane is bound to: a person by name (who will not be in every meeting), a
+  part ("whoever speaks", "the share"), or the next in line.
+- Panes that answer: how long a speaker holds a pane, so that it does not flicker,
+  and who gives way.
+- The window's size and shape: a layout kept in proportions, and what becomes of it
+  in a window too small.
+- What it costs: a pane's size already chooses the size of picture asked for, so a
+  layout of many large panes is paid for in bandwidth. The builder could say so.
+- Keeping panes from overlapping or being slivers: a grid to snap to.
+- A share does not exist yet (phase 5).
 
 ### Two people with the same name
 

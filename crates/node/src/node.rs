@@ -274,6 +274,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         who
     }
 
+    /// As conductor: hand over to the first successor. See
+    /// [`palaver_control::Node::hand_over`].
+    pub fn hand_over(&mut self, now: Timestamp) -> Option<ParticipantId> {
+        let heir = self.control.hand_over(now);
+        self.service(now);
+        heir
+    }
+
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
         self.control.set_rule(rule);

@@ -30,6 +30,7 @@ const UNREACHABLE: u64 = 7;
 const ADDRESS: u64 = 9;
 const TRACK: u64 = 13;
 const WATCHING: u64 = 6;
+const FOLLOWS: u64 = 15;
 
 const LINK_PEER: u64 = 1;
 const LINK_OBSERVED: u64 = 3;
@@ -69,6 +70,9 @@ pub struct Report {
     pub name: Redacted<String>,
     /// The last plan this node applied, if any.
     pub applied_plan: Option<PlanStamp>,
+    /// Whose plan that is: the conductor this node follows. Two nodes can each take
+    /// themselves for the conductor in one term; this is how each learns of the other.
+    pub follows: Option<ParticipantId>,
     pub links: Vec<Link>,
     /// Nodes this node tried to connect to and could not.
     pub unreachable: Vec<ParticipantId>,
@@ -202,6 +206,9 @@ impl Report {
         if let Some(stamp) = self.applied_plan {
             w.int(APPLIED_PLAN, stamp.group_id());
         }
+        if let Some(conductor) = &self.follows {
+            w.bytes(FOLLOWS, conductor.as_bytes());
+        }
         for link in &links {
             w.bytes(LINK, link);
         }
@@ -231,6 +238,7 @@ impl Report {
         let (mut key, mut sequence, mut name, mut applied_plan) = (None, None, None, None);
         let (mut links, mut unreachable, mut addresses) = (vec![], vec![], vec![]);
         let (mut tracks, mut watching) = (vec![], vec![]);
+        let mut follows = None;
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -247,6 +255,7 @@ impl Report {
                     name = Some(Redacted::new(text.to_owned()));
                 }
                 (APPLIED_PLAN, Value::Int(v)) => applied_plan = Some(PlanStamp::from_group_id(v)),
+                (FOLLOWS, Value::Bytes(b)) => follows = ParticipantId::new(b),
                 (LINK, Value::Bytes(b)) => push(&mut links, Link::decode(b)?, "too many links")?,
                 (UNREACHABLE, Value::Bytes(b)) => {
                     let peer =
@@ -280,6 +289,7 @@ impl Report {
             sequence: sequence.ok_or(DecodeError::Missing("sequence"))?,
             name: name.ok_or(DecodeError::Missing("name"))?,
             applied_plan,
+            follows,
             links,
             unreachable,
             addresses,
@@ -347,6 +357,7 @@ mod tests {
                 term: 2,
                 generation: 17,
             }),
+            follows: Some(id_of(9)),
             links: vec![
                 Link {
                     peer: id_of(2),
@@ -392,6 +403,7 @@ mod tests {
         assert_eq!(Report::decode(&sample().encode()), Ok(sample()));
         let minimal = Report {
             applied_plan: None,
+            follows: None,
             links: vec![],
             unreachable: vec![],
             addresses: vec![],

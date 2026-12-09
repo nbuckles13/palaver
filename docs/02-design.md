@@ -212,9 +212,9 @@ catalog track lists each participant's available tracks.
   when a report differs in something the plan depends on (identity, links and their path
   kind, unreachable nodes); round-trip times alone do not trigger it.
 - **Who may issue a plan**: a node adopts a plan of the same term only from the same conductor
-  with a later generation, and a plan of the next term only if its conductor is on the held
-  plan's successor list. A joiner has nothing to check against and adopts the first verified
-  plan it receives.
+  with a later generation, and a plan of a later term from whoever conducts it, if the plan
+  lists the node. A joiner has nothing to check against and adopts the first verified
+  plan it receives. See "Conductor leave, crash, partition".
 - **On tracks**: each report is one object in a new group, the group id being its sequence
   number. A plan's group id is its term (high half) and generation, so ids keep rising across a
   change of conductor. A khef keeps the latest group of every control track, so a joiner
@@ -356,15 +356,56 @@ otherwise closed once the planned peerings are up.
 
 ### Conductor leave, crash, partition
 
-- **Leave**: publish a final plan naming the successor with `term + 1` (the successor already
-  holds full state), then drain as a transit khef if it is one. UI: "rebalancing meeting, then
-  exiting". Hard cap **3 s**, after which the node exits and is treated as a crash.
-- **Crash**: successors learn the conductor is gone the way anyone's loss is learnt, from the
-  reports of its neighbours; the first live successor claims
-  `term + 1` (lower-ranked successors wait longer). No media impact; only topology changes wait
-  (target 1–2 s).
-- **Partition**: each connected component runs with its own conductor; on heal the lower
-  (term, id) side adopts the other plan.
+Three rules, none of which needs two nodes to agree on anything beforehand. Nodes can
+hold different plans when the conductor goes (it may die while a plan floods), so a rule
+that has them all work out the same order of succession cannot be relied on.
+
+1. **Taking a plan.** A later term wins, whoever conducts it, for the nodes it lists.
+   Within a term only a later plan of the same conductor is taken.
+2. **Claiming.** A claim is the term after the highest the node has heard of (in the plan
+   it holds or in anyone's report), with everyone it can reach in the roster. A node claims:
+   - when the conductor's plan says it is handing over and names it first successor: at once;
+   - when the conductor has been out of its reach for its wait. The plan's successors, then
+     the rest of the roster by id, stand in a line; the first waits 500 ms, and each one
+     further down a second more for each node ahead of it that it can still reach. The line
+     only orders the waits. A node that reaches nobody, or is not yet in the roster, does
+     not claim;
+   - when it conducts and another conductor is in its reach. Every report says whose plan
+     its node follows, which is how conductors learn of each other: neither takes the
+     other's plan, so neither passes it on. Whoever more follow (the lower id if as many)
+     claims after a second; the other after three, if nothing has come.
+3. **Standing down.** A conductor that takes another's plan conducts no more.
+
+What follows from them:
+
+- **Leave, or hand-over**: a plan with "handing over" set, the first successor claims, the
+  old conductor takes its plan and is a member. If the heir goes first, the next in line is
+  named; with nobody to name, the conductor gives up after **3 s** and carries on (one that
+  is leaving exits, and is treated as a crash). The wiring does not change: the tree's
+  middle is its own, not the conductor's.
+- **Crash**: a dead link is noticed in 700 ms by the khef's own watch, the neighbours
+  report it, and the first in line claims 500 ms later. No media impact beyond what the
+  node carried; only topology changes wait (about 1.3 s).
+- **Two claim one term** (they held different plans, or the meeting split as the conductor
+  went): each sees the other in the reports, and one claims above both.
+- **A conductor that was only away** (a machine asleep) finds another conducting, and is
+  claimed above or claims above: one meeting either way.
+- **Partition**: each connected piece runs with its own conductor. When they meet, a
+  conductor does not take the other's members into its roster one by one: the conductor
+  more follow claims above both terms with everyone. The "lists the node" condition keeps
+  a small piece with a higher term from taking a large one over. Still to build: the
+  pieces finding each other again (a node dials the members of the plan it holds, and the
+  other piece is no longer in it), and carrying both pieces' wiring and aliases into the
+  one plan without a break.
+- **Successors**: two. Those of the plan held stay while they are here; an empty place goes
+  to whoever has the most links up, so the second to join is the first successor. No more
+  often than every 30 s, the successor with fewest links gives way to a member with more.
+- **Why no quorum** (Raft and its kind): a majority rule stops a meeting when half of it
+  hangs up at once, which is an ordinary thing for a meeting to do, and stops the smaller
+  side of a split that could have gone on talking. What a quorum protects is a log that
+  must not fork. A plan is no log: any conductor can make it again whole from the reports,
+  so two conductors for a moment cost nothing as long as there is always one in the end.
+  Taken from it: terms, the higher term winning, and waits that differ.
 
 ## 6. Topology
 
