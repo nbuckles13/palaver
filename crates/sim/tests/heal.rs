@@ -569,26 +569,31 @@ fn random_meetings(seeds: std::ops::Range<u64>) {
     }
 }
 
-// A hundred of them at every run of the tests, in four lots that run side by side.
-
-#[test]
-fn random_meetings_come_together_again_0() {
-    random_meetings(0..25);
+// A hundred of them at every run of the tests, in ten lots that run side by side:
+// few enough in each to be done well inside the time a test is given, on the slowest
+// machine the tests run on.
+macro_rules! random_lots {
+    ($($name:ident: $seeds:expr,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                random_meetings($seeds);
+            }
+        )*
+    };
 }
 
-#[test]
-fn random_meetings_come_together_again_1() {
-    random_meetings(25..50);
-}
-
-#[test]
-fn random_meetings_come_together_again_2() {
-    random_meetings(50..75);
-}
-
-#[test]
-fn random_meetings_come_together_again_3() {
-    random_meetings(75..100);
+random_lots! {
+    random_meetings_come_together_again_0: 0..10,
+    random_meetings_come_together_again_1: 10..20,
+    random_meetings_come_together_again_2: 20..30,
+    random_meetings_come_together_again_3: 30..40,
+    random_meetings_come_together_again_4: 40..50,
+    random_meetings_come_together_again_5: 50..60,
+    random_meetings_come_together_again_6: 60..70,
+    random_meetings_come_together_again_7: 70..80,
+    random_meetings_come_together_again_8: 80..90,
+    random_meetings_come_together_again_9: 90..100,
 }
 
 /// Seeds that went wrong once, each for a reason of its own, in the tens of thousands
