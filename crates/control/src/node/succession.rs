@@ -76,12 +76,17 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     }
 
     /// Look at who conducts, and claim the next term if it falls to this node.
+    ///
+    /// Who is in reach is worked out again only when something it is judged by has
+    /// changed: most polls follow a report that says what the last one said.
     pub(super) fn poll_succession(&mut self, now: Timestamp) {
-        self.claim_at = if self.conducting.is_some() {
-            self.watch_rivals(now)
-        } else {
-            self.watch_conductor(now)
-        };
+        if core::mem::replace(&mut self.unjudged, false) {
+            self.claim_at = if self.conducting.is_some() {
+                self.watch_rivals(now)
+            } else {
+                self.watch_conductor(now)
+            };
+        }
         if self.claim_at.is_some_and(|at| at <= now) {
             self.claim(now);
         }
@@ -182,6 +187,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         self.conductor_lost = None;
         self.rival_since = None;
         self.claim_at = None;
+        self.unjudged = true;
     }
 
     /// Whether a plan drafted for `term` begins that term: it is a claim, and lists
