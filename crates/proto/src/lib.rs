@@ -11,9 +11,10 @@ mod time;
 
 pub use fields::{DecodeError, MAX_ENTRIES};
 pub use names::{
-    MediaTrack, MeetingTag, PLAN_ALIAS, ParticipantId, Shape, Source, Track, TrackName,
+    MEDIA_ALIAS_END, MediaTrack, MeetingTag, PLAN_ALIAS, ParticipantId, Shape, Source, Track,
+    TrackName,
 };
-pub use plan::{AssignedTrack, Edge, Member, Plan, PlanStamp, WIDE_ALIAS_START};
+pub use plan::{AssignedTrack, Edge, Member, Plan, PlanStamp};
 pub use report::{
     Link, MAX_ADDRESSES, MAX_NAME_BYTES, MAX_TRACKS, MAX_WATCHING, Report, advertisable,
 };
