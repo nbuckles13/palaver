@@ -57,6 +57,30 @@ fn line(plan: &Plan, verifier: &impl Verifier) -> Vec<ParticipantId> {
     line
 }
 
+/// How many changes of conductor a node remembers: the latest.
+pub const SUCCESSIONS_KEPT: usize = 32;
+
+/// How one conductor came to follow another, as a node that followed both saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passing {
+    /// The one before asked the one after to conduct, and is still of the meeting.
+    HandedOver,
+    /// The one before is gone from the meeting: the one after took over.
+    Lost,
+    /// Neither: two pieces of a meeting, each with its conductor, became one.
+    Joined,
+}
+
+/// A change of conductor that this node followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Succession {
+    pub from: ParticipantId,
+    pub to: ParticipantId,
+    pub how: Passing,
+    /// The term that began with it.
+    pub term: u32,
+}
+
 impl<S: Signer, V: Verifier> Node<S, V> {
     /// As conductor: hand over to the first successor, which takes the next term as
     /// soon as it has the plan that says so. Says who; `None` if this node does not
@@ -157,6 +181,44 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         };
         let since = *self.rival_since.get_or_insert(now);
         Some(since.saturating_add(wait))
+    }
+
+    /// Remember that the conductor of `next`, about to be adopted, is not that of the
+    /// plan held.
+    pub(super) fn note_succession(&mut self, next: &Plan) {
+        let Some(held) = &self.plan else {
+            return;
+        };
+        if held.conductor == next.conductor {
+            return;
+        }
+        let still_here = next
+            .roster
+            .iter()
+            .any(|member| self.verifier.participant_id(&member.key) == held.conductor);
+        let how = if !still_here {
+            Passing::Lost
+        } else if held.handing_over {
+            Passing::HandedOver
+        } else {
+            Passing::Joined
+        };
+        if self.successions.len() == SUCCESSIONS_KEPT {
+            self.successions.remove(0);
+        }
+        self.successions.push(Succession {
+            from: held.conductor.clone(),
+            to: next.conductor.clone(),
+            how,
+            term: next.stamp.term,
+        });
+        self.succeeded += 1;
+    }
+
+    /// The changes of conductor this node has followed: how many there have been,
+    /// and the latest of them, oldest first.
+    pub fn successions(&self) -> (u64, &[Succession]) {
+        (self.succeeded, &self.successions)
     }
 
     /// Conduct the term after the highest heard of. The plan comes from the next poll.
@@ -636,6 +698,58 @@ mod tests {
         let plan = net.one_meeting(1);
         assert_eq!(plan.stamp.term, 3);
         assert_eq!(net.conductor(1), 2);
+    }
+
+    #[test]
+    fn each_change_of_conductor_is_remembered_with_how_it_came_about() {
+        let how = |net: &Net, seed: u8| -> Vec<(ParticipantId, ParticipantId, Passing)> {
+            let (count, kept) = net.nodes[&seed].successions();
+            assert_eq!(usize::try_from(count).unwrap(), kept.len());
+            kept.iter()
+                .map(|s| (s.from.clone(), s.to.clone(), s.how))
+                .collect()
+        };
+        // Handed over: by everyone, the two it passed between among them.
+        let mut net = Net::of(4);
+        assert!(how(&net, 3).is_empty());
+        let now = Timestamp::from_millis(net.now);
+        assert!(net.nodes.get_mut(&1).unwrap().hand_over(now).is_some());
+        net.run(100);
+        for seed in 1..=4 {
+            let handed = (id_of(1), id_of(2), Passing::HandedOver);
+            assert_eq!(how(&net, seed), [handed], "{seed}");
+        }
+        assert_eq!(net.nodes[&3].successions().1[0].term, 2);
+        // Lost: and then handed over by the one that took over.
+        net.kill(2);
+        net.run(2000);
+        let taker = net.conductor(1);
+        let now = Timestamp::from_millis(net.now);
+        let heir = net.nodes.get_mut(&taker).unwrap().hand_over(now).unwrap();
+        net.run(100);
+        let seen = how(&net, 4);
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[1], (id_of(2), id_of(taker), Passing::Lost));
+        assert_eq!(seen[2], (id_of(taker), heir, Passing::HandedOver));
+        // Two pieces that became one: those whose conductor now follows another's.
+        let mut net = Net::of(7);
+        net.cut_off(&[1, 2]);
+        net.run(3000);
+        net.link(2, 3);
+        net.run(5000);
+        let conductor = net.conductor(1);
+        let joined: Vec<u8> = (1..=7)
+            .filter(|seed| {
+                how(&net, *seed)
+                    .last()
+                    .is_some_and(|last| last.2 == Passing::Joined)
+            })
+            .collect();
+        assert!(!joined.is_empty());
+        assert!(joined.iter().all(|seed| {
+            let last = how(&net, *seed).pop().unwrap();
+            last.1 == id_of(conductor) && last.0 != id_of(conductor)
+        }));
     }
 
     #[test]

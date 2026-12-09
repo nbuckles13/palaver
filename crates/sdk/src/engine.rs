@@ -33,7 +33,7 @@ use palaver_net::reach::is_public;
 use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
 };
-use palaver_node::{Config as NodeConfig, Node, Output, VideoTrack};
+use palaver_node::{Config as NodeConfig, Node, Output, Succession, VideoTrack};
 use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -99,6 +99,12 @@ pub struct Status {
     pub conductor: bool,
     /// Who issued the plan in force.
     pub conducts: Option<ParticipantId>,
+    /// Who would conduct next, by the plan: first whoever is first.
+    pub successors: Vec<ParticipantId>,
+    /// The changes of conductor this node has followed: how many there have been, and
+    /// the latest of them, oldest first.
+    pub succeeded: u64,
+    pub successions: Vec<Succession>,
     /// The connections the plan asks for, each a pair of nodes; and those of them
     /// sound is forwarded along, which make a tree.
     pub peerings: Vec<(ParticipantId, ParticipantId)>,
@@ -213,6 +219,7 @@ enum Command {
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
     Rebalance(oneshot::Sender<Option<Vec<ParticipantId>>>),
+    HandOver(oneshot::Sender<Option<ParticipantId>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
         group: u64,
@@ -614,6 +621,15 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
+    /// As conductor: ask the first successor to conduct in this node's place. Nothing
+    /// of the wiring changes. Says whom; `None` if this node does not conduct, or
+    /// conducts a meeting with nobody to hand it to.
+    pub async fn hand_over(&self) -> Option<ParticipantId> {
+        let (answer, answered) = oneshot::channel();
+        self.commands.send(Command::HandOver(answer)).await.ok()?;
+        answered.await.ok().flatten()
+    }
+
     /// Stop the node: close its endpoint and every connection.
     pub async fn stop(&self) {
         let _ = self.commands.send(Command::Stop).await;
@@ -781,6 +797,9 @@ impl<E: Endpoint> Run<E> {
             }
             Command::Rebalance(answer) => {
                 let _ = answer.send(self.node.rebalance(now));
+            }
+            Command::HandOver(answer) => {
+                let _ = answer.send(self.node.hand_over(now));
             }
             Command::Links(answer) => {
                 let gauges = self
@@ -1066,6 +1085,12 @@ impl<E: Endpoint> Run<E> {
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),
             conducts: self.node.plan().map(|plan| plan.conductor.clone()),
+            successors: self
+                .node
+                .plan()
+                .map_or_else(Vec::new, |plan| plan.successors.clone()),
+            succeeded: self.node.successions().0,
+            successions: self.node.successions().1.to_vec(),
             peerings: self
                 .node
                 .plan()

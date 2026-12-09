@@ -20,8 +20,10 @@ use palaver_net::quic::QuicOptions;
 use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
-use palaver_sdk::{Call, LinkGauge, Offer, Options, Participant, Status, Twice, entry_points};
-use std::collections::VecDeque;
+use palaver_sdk::{
+    Call, LinkGauge, Offer, Options, Participant, Passing, Status, Twice, entry_points,
+};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -56,6 +58,8 @@ pub enum Order {
     Move,
     /// As conductor: hang everyone at the edge of the wiring nearer its middle.
     Rebalance,
+    /// As conductor: ask whoever is next to conduct in this machine's place.
+    HandOver,
     Leave,
 }
 
@@ -138,6 +142,8 @@ pub struct Details {
     /// What has come to this machine that it already had, since it got in: packets of
     /// sound, and bytes of pictures. None while the wiring stands still.
     pub twice: (u64, u64),
+    /// Every change of conductor since this machine came in, oldest first.
+    pub changes: Vec<Changed>,
     /// Why the pictures stopped, if they did.
     pub picture_trouble: Option<String>,
     /// Of the sizes of the camera being coded, how many are coded on the graphics
@@ -150,6 +156,17 @@ pub struct Details {
 pub struct Pictured {
     pub id: ParticipantId,
     pub name: String,
+}
+
+/// A change of conductor, as this machine followed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// How long after this machine came into the meeting.
+    pub at: Duration,
+    /// Who conducted before, and who after: each by name, or `None` for this machine.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub how: Passing,
 }
 
 /// One of the people on the map.
@@ -172,6 +189,9 @@ pub struct Map {
     /// Those of them sound still travels along beside its tree, on their way out of
     /// it: there only while the wiring is being changed under the meeting.
     pub retiring: Vec<(usize, usize)>,
+    /// Who would conduct next, first whoever is first: each by name, or `None` for
+    /// this machine.
+    pub successors: Vec<Option<String>>,
 }
 
 impl Map {
@@ -203,10 +223,16 @@ impl Map {
             .iter()
             .filter_map(|link| Some((place(&link.0)?, place(&link.1)?)))
             .collect();
+        let successors = status
+            .successors
+            .iter()
+            .map(|id| (id != me).then(|| name_of(id)))
+            .collect();
         Self {
             places,
             links,
             retiring,
+            successors,
         }
     }
 
@@ -269,9 +295,52 @@ struct Gauges {
     wall: Option<Arc<Wall>>,
     /// What has come to this node twice, when last asked.
     twice: Twice,
+    /// Every name the meeting has had for anyone: whoever is gone is still named.
+    names: BTreeMap<ParticipantId, String>,
+    /// How many changes of conductor have been noted, and what they were.
+    succeeded: u64,
+    changes: Vec<Changed>,
 }
 
 impl Gauges {
+    /// Note the changes of conductor `status` has that have not been noted yet, as
+    /// of `at`. Says the last of them in which the conductor was lost, if any was.
+    fn note_successions(
+        &mut self,
+        status: &Status,
+        me: &ParticipantId,
+        at: Duration,
+    ) -> Option<String> {
+        for (id, name) in status.roster.iter().zip(&status.names) {
+            self.names.insert(id.clone(), name.reveal().clone());
+        }
+        let fresh = status.succeeded.saturating_sub(self.succeeded);
+        self.succeeded = status.succeeded;
+        let fresh = usize::try_from(fresh).unwrap_or(usize::MAX);
+        let skipped = status.successions.len().saturating_sub(fresh);
+        let mut said = None;
+        for succession in status.successions.iter().skip(skipped) {
+            let named = |id: &ParticipantId| {
+                let name = self.names.get(id).cloned();
+                (id != me).then(|| name.unwrap_or_else(|| String::from("someone")))
+            };
+            let changed = Changed {
+                at,
+                from: named(&succession.from),
+                to: named(&succession.to),
+                how: succession.how,
+            };
+            if changed.how == Passing::Lost {
+                said = Some(crate::words::took_over_said(
+                    changed.from.as_deref(),
+                    changed.to.as_deref(),
+                ));
+            }
+            self.changes.push(changed);
+        }
+        said
+    }
+
     /// The pictures as they stand: each size of this machine's camera the plan lists,
     /// and everyone else's.
     fn pictures(
@@ -328,6 +397,9 @@ impl Gauges {
             history: History::default(),
             began: tokio::time::Instant::now(),
             twice: Twice::default(),
+            names: BTreeMap::new(),
+            succeeded: 0,
+            changes: Vec::new(),
         }
     }
 }
@@ -342,6 +414,9 @@ pub struct View {
     pub notice: Option<String>,
     /// What came of the last move asked of the wiring, for the Lab to say.
     pub moved: Option<String>,
+    /// Whoever conducted was lost and another took over: what to say of it, and when
+    /// it happened. It may have been heard or seen, so it is said in the meeting.
+    pub took_over: Option<(String, Instant)>,
     /// The invitation to hand to someone else. It holds the meeting's secret.
     pub ticket: Option<String>,
     /// The ticket to send back to whoever invited this node, when nobody answers it.
@@ -671,6 +746,7 @@ fn refresh(
         .collect();
     let speaker_lead = gauges.speaker_lead.after(sound.lead);
     let at = gauges.began.elapsed();
+    let took_over = gauges.note_successions(status, participant.control().me(), at);
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
     gauges.history.note_spoken(sound.sent, sound.sent_bytes);
@@ -692,6 +768,7 @@ fn refresh(
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of),
         twice: (gauges.twice.audio_packets, gauges.twice.video_bytes),
+        changes: gauges.changes.clone(),
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
         on_hardware: gauges
             .meter
@@ -721,6 +798,9 @@ fn refresh(
         // The loudest level starts again at each reading; keep the last one heard.
         view.sound = sound;
         view.details = details;
+        if let Some(said) = took_over {
+            view.took_over = Some((said, Instant::now()));
+        }
     });
 }
 
@@ -751,6 +831,12 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             let name_of = name_in(&participant.control().status().borrow());
             let who: Option<Vec<String>> = who.map(|who| who.iter().map(name_of).collect());
             let said = crate::words::rebalanced_said(who.as_deref());
+            set(view, |view| view.moved = Some(said));
+        }
+        Order::HandOver => {
+            let heir = participant.control().hand_over().await;
+            let name_of = name_in(&participant.control().status().borrow());
+            let said = crate::words::handed_over_said(heir.as_ref().map(name_of).as_deref());
             set(view, |view| view.moved = Some(said));
         }
         _ => {}
@@ -944,9 +1030,6 @@ async fn meeting<W: World>(
                 continue;
             }
             order = orders.recv() => match order {
-                Some(order @ (Order::Reach(_) | Order::Move | Order::Rebalance)) => {
-                    asked_of_the_meeting(&participant, order, view).await;
-                }
                 Some(Order::Mute(now)) => {
                     muted = now;
                     live.set_muted(muted);
@@ -966,6 +1049,8 @@ async fn meeting<W: World>(
                 }
                 Some(Order::Start { .. }) => {}
                 Some(Order::Leave) | None => break Ok(()),
+                // Whatever else is asked is asked of the meeting.
+                Some(order) => asked_of_the_meeting(&participant, order, view).await,
             },
         }
         if !live.running() {
@@ -1000,4 +1085,57 @@ async fn meeting<W: World>(
     }
     participant.stop().await;
     ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use palaver_proto::Redacted;
+    use palaver_sdk::Succession;
+
+    #[test]
+    fn each_change_of_conductor_is_noted_once_and_a_loss_is_said_by_name() {
+        let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+        let named = |names: &[(u8, &str)]| Status {
+            roster: names.iter().map(|(seed, _)| id(*seed)).collect(),
+            names: names
+                .iter()
+                .map(|(_, name)| Redacted::new(String::from(*name)))
+                .collect(),
+            ..Status::default()
+        };
+        let passed = |from: u8, to: u8, how| Succession {
+            from: id(from),
+            to: id(to),
+            how,
+            term: 2,
+        };
+        let mut gauges = Gauges::new(None);
+        let me = id(1);
+        let at = Duration::from_secs(7);
+        let all = [(1, "Ana"), (2, "Bo"), (3, "Cy")];
+        assert_eq!(gauges.note_successions(&named(&all), &me, at), None);
+        assert!(gauges.changes.is_empty());
+        // Bo hands over to Cy: noted, and nothing to say in the meeting.
+        let mut status = named(&all);
+        status.succeeded = 1;
+        status.successions = vec![passed(2, 3, Passing::HandedOver)];
+        assert_eq!(gauges.note_successions(&status, &me, at), None);
+        assert_eq!(gauges.note_successions(&status, &me, at), None, "once");
+        assert_eq!(gauges.changes.len(), 1);
+        assert_eq!(gauges.changes[0].from.as_deref(), Some("Bo"));
+        // Cy is lost, and gone from the roster, and this machine takes over: Cy is
+        // still named.
+        let mut status = named(&all[..2]);
+        status.succeeded = 2;
+        status.successions = vec![
+            passed(2, 3, Passing::HandedOver),
+            passed(3, 1, Passing::Lost),
+        ];
+        let said = gauges.note_successions(&status, &me, at).unwrap();
+        assert_eq!(said, crate::words::took_over_said(Some("Cy"), None));
+        assert_eq!(gauges.changes.len(), 2);
+        assert_eq!(gauges.changes[1].to, None);
+        assert_eq!(gauges.changes[1].at, at);
+    }
 }

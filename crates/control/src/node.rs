@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
 pub use succession::{
-    CLAIM_STEP, CLAIM_WAIT, HAND_OVER_PATIENCE, RIVAL_PATIENCE, RIVAL_WAIT, SUCCESSOR_REST,
-    SUCCESSORS,
+    CLAIM_STEP, CLAIM_WAIT, HAND_OVER_PATIENCE, Passing, RIVAL_PATIENCE, RIVAL_WAIT,
+    SUCCESSIONS_KEPT, SUCCESSOR_REST, SUCCESSORS, Succession,
 };
 
 /// How often a node repeats its report when nothing has changed.
@@ -189,6 +189,10 @@ pub struct Node<S, V> {
     /// at: a plan, this node's links, or what a report says of links or of whom its
     /// node follows.
     unjudged: bool,
+    /// The latest changes of conductor this node followed, and how many there have
+    /// been.
+    successions: Vec<Succession>,
+    succeeded: u64,
     /// How this node wires a meeting when it conducts.
     rule: Rule,
 }
@@ -232,6 +236,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             rival_since: None,
             claim_at: None,
             unjudged: true,
+            successions: Vec::new(),
+            succeeded: 0,
             rule: wire,
         }
     }
@@ -354,6 +360,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         if asks_something_new || led_by_another {
             self.changed = true;
         }
+        self.note_succession(&next);
         self.unjudged = true;
         self.plan = Some(next);
     }

@@ -1448,6 +1448,11 @@ impl Window {
             });
         }
 
+        if let Some((said, at)) = &view.took_over
+            && at.elapsed() < TOOK_OVER_SHOWN
+        {
+            ui.label(RichText::new(said).small().color(ember::EMBER));
+        }
         let line = words::links_line(view.links, view.network);
         ui.label(RichText::new(line).small().monospace().color(ember::DIM));
 
@@ -1900,6 +1905,8 @@ impl Window {
 
 /// How wide the window is to begin with: room for a few pictures side by side.
 const WIDTH: f32 = 900.0;
+/// How long it is said in the meeting that the conductor was lost and who took over.
+const TOOK_OVER_SHOWN: Duration = Duration::from_secs(20);
 /// How wide the details are, beside the meeting.
 const DETAILS_WIDTH: f32 = 480.0;
 /// How wide the start screen's form is, the check of camera and microphone beside
@@ -2123,6 +2130,7 @@ impl Window {
             }
             Some(details::Ask::MoveSomeone) => self.session.order(Order::Move),
             Some(details::Ask::Rebalance) => self.session.order(Order::Rebalance),
+            Some(details::Ask::HandOver) => self.session.order(Order::HandOver),
             None => {}
         }
     }
