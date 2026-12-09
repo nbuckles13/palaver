@@ -70,8 +70,8 @@ pub const MOVE_SOMEONE_SAID: &str = "Hangs someone at the edge of the sound's tr
 #[must_use]
 pub fn move_not_here(conductor: Option<&str>) -> String {
     conductor.map_or_else(
-        || String::from("Only whoever conducts the meeting can."),
-        |name| format!("Only {name}, who conducts the meeting, can."),
+        || String::from("Only the current conductor can use these."),
+        |name| format!("Only the current conductor, {name}, can use these."),
     )
 }
 /// What came of asking.
@@ -97,7 +97,7 @@ pub fn rebalanced_said(who: Option<&[String]>) -> String {
         }
     }
 }
-pub const LEGEND_RETIRING: &str = "sound, on its way out";
+pub const LEGEND_RETIRING: &str = "Sound, on its way out";
 /// Said in the Lab while everything is as usual.
 pub const LAB_KEPT: &str = "What is changed here is kept for the next run.";
 
