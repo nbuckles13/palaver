@@ -222,6 +222,17 @@ impl Map {
         let place = self.places.iter().find(|place| place.conducts)?;
         Some(place.name.as_str())
     }
+
+    /// Whoever conducts, as this machine says it: by name, unless it is this machine.
+    #[must_use]
+    pub fn conductor_said(&self) -> Option<&str> {
+        let place = self.places.iter().find(|place| place.conducts)?;
+        Some(if place.me {
+            crate::words::YOUR_CLIENT
+        } else {
+            place.name.as_str()
+        })
+    }
 }
 
 /// Everyone else whose picture there is to show, on a machine that shows pictures.
