@@ -356,10 +356,9 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .plan
             .as_ref()
             .is_none_or(|held| next.changes_for(held, &self.me));
-        let led_by_another = self
-            .plan
-            .as_ref()
-            .is_none_or(|held| held.conductor != next.conductor);
+        let led_by_another = self.plan.as_ref().is_none_or(|held| {
+            held.conductor != next.conductor || held.stamp.term != next.stamp.term
+        });
         if asks_something_new || led_by_another {
             self.changed = true;
         }
@@ -387,6 +386,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// The latest report from another node.
     pub fn report_of(&self, participant: &ParticipantId) -> Option<&Report> {
         self.reports.get(participant).map(|heard| &heard.report)
+    }
+
+    /// The latest report from another node, if it came no earlier than `since`: what
+    /// the node said before then may no longer be so.
+    pub fn report_since(&self, participant: &ParticipantId, since: Timestamp) -> Option<&Report> {
+        let heard = self.reports.get(participant)?;
+        (heard.at >= since).then_some(&heard.report)
     }
 
     /// The addresses other nodes say they see `participant` at, each once, in the order

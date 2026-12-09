@@ -567,13 +567,40 @@ conducting".
 To build:
 
 - Leaving: hand over, then go; three seconds at the most.
-- A meeting cut in two and joined again, whole: the pieces finding each other, and
-  one plan made of both without a break. With it a test that cuts, crashes and joins
-  at random and must always end as one meeting.
-  Seen in the simulator (2026-12-08): in a meeting of nine or more, the conductor
-  and both successors gone in the same moment can leave the rest in two pieces with
-  no link between them. Each gets a conductor and goes on, and they stay two
-  meetings: only a node with no link at all looks for the meeting again.
+- A meeting joined again with no voice inside either piece moved: the one plan made
+  from both pieces' wiring, where today the piece that stands down is wired afresh.
+  With it, the random test below also holds that nobody in a piece loses a frame of
+  anyone in the same piece across the joining.
+- Who dials for a piece, by network: one node for each network a piece's members are
+  on, where today it is the conductor, its successors, and everyone else once.
+
+Built (2026-12-09): the pieces of a meeting that came apart find each other (design,
+section 5, "The pieces find each other").
+
+- A test that cuts links, cuts pieces off, crashes nodes, brings new ones in, hands
+  over and moves people, at random, then lets everyone connect again: the meeting
+  must become one, carry a voice from one to all, stay as it is for ten seconds, and
+  never close a session for a protocol error. A hundred seeds at every run of the
+  tests; `PALAVER_HEAL_SEED=7` runs one and says what happens as it does, and
+  `PALAVER_HEAL_SEED=1000..5000` runs many. A run that fails says its seed, all that
+  happened, what every node held at the end, and how to see it again.
+- Fixed cases beside it: two halves; three pieces; one cut off alone, and the
+  conductor cut off alone; the conductor and both successors gone at once in a
+  meeting of nine (which could leave two meetings for good); two halves that only two
+  ordinary members can cross between; someone gone for good, looked for two minutes
+  and no longer; both halves taking someone in while apart; and the limit, two who
+  only ever heard of each other through someone now gone.
+- What the random test found on the way, each fixed with a test of its own: aliases
+  given in turn changed their meaning when pieces joined (now made of the track's
+  name); a session closed when a track's ending crossed its refusal, or its being
+  announced again, or sound's being asked for again crossed its being given up; an
+  audio track refused by a neighbour that asked again meanwhile was never announced
+  again; a node following a conductor that had itself stood down was never taken back
+  in; a link to a node that had been cut off was closed as surplus, each time it came
+  up, on the word of the report the node made before; dials that failed across a cut
+  were held against the pair for good; a node planned no link closed the one it had;
+  and of three requests crossing, an earlier one could take a later one's place. The
+  seeds that showed each are kept as a test.
 
 ### The map as it was
 

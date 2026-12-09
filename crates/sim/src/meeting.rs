@@ -183,6 +183,8 @@ pub struct Meeting {
     /// Pairs that cannot connect, lower node first.
     blocked: BTreeSet<(NodeId, NodeId)>,
     connections: u64,
+    /// Every session closed for a protocol error: when, by whom, and why.
+    closed: Vec<String>,
     /// When the last bytes sent on each stream will arrive, so that later ones do not
     /// arrive first: by sender, connection and the sender's name for the stream.
     stream_clock: BTreeMap<(NodeId, u64, StreamId), Timestamp>,
@@ -227,6 +229,7 @@ impl Meeting {
             nodes: BTreeMap::new(),
             by_id: BTreeMap::new(),
             blocked: BTreeSet::new(),
+            closed: Vec::new(),
             connections: 0,
             stream_clock: BTreeMap::new(),
             stats: Stats::default(),
@@ -418,6 +421,52 @@ impl Meeting {
     /// From now on `a` and `b` cannot connect to each other. A link they already hold stays.
     pub fn block(&mut self, a: NodeId, b: NodeId) {
         self.blocked.insert(ordered(a, b));
+    }
+
+    /// From now on nothing passes between `a` and `b`: a link they hold carries
+    /// nothing more, which each notices when it falls silent, and they cannot connect.
+    pub fn cut(&mut self, a: NodeId, b: NodeId) {
+        self.blocked.insert(ordered(a, b));
+        for (end, other) in [(a, b), (b, a)] {
+            if let Some(member) = self.nodes.get_mut(&end) {
+                member.links.remove(&other);
+            }
+        }
+    }
+
+    /// `a` and `b` can connect again, whether [`Meeting::block`] or [`Meeting::cut`]
+    /// kept them apart.
+    pub fn mend(&mut self, a: NodeId, b: NodeId) {
+        self.blocked.remove(&ordered(a, b));
+    }
+
+    /// Everyone in the roster of the plan `node` holds, in its order.
+    #[must_use]
+    pub fn roster_of(&self, node: NodeId) -> Vec<NodeId> {
+        let Some(plan) = self.plan_of(node) else {
+            return Vec::new();
+        };
+        let ids = plan
+            .roster
+            .iter()
+            .map(|member| FakeVerifier.participant_id(&member.key));
+        ids.filter_map(|id| self.node_of(&id)).collect()
+    }
+
+    /// Every session closed for a protocol error: when, by whom, and why.
+    #[must_use]
+    pub fn closed(&self) -> &[String] {
+        &self.closed
+    }
+
+    /// Who `node` is looking for.
+    #[must_use]
+    pub fn sought_by(&self, node: NodeId) -> Vec<NodeId> {
+        let Some(member) = self.nodes.get(&node) else {
+            return Vec::new();
+        };
+        let sought = member.node.sought();
+        sought.iter().filter_map(|id| self.node_of(id)).collect()
     }
 
     /// Node `node` vanishes now, without a word. Its neighbours notice when its links fall
@@ -702,11 +751,30 @@ impl Meeting {
                 // If both ends dialled at once, the first connection stands.
                 if let std::collections::btree_map::Entry::Vacant(link) = member.links.entry(peer) {
                     link.insert(connection);
+                    // A node that has not yet noticed the last connection to this peer
+                    // fall silent (it was cut) is told it is gone: a new connection
+                    // from the same peer takes the old one's place.
+                    let id = Self::id_of(peer);
+                    if member.node.links().any(|linked| *linked == id) {
+                        member.node.link_down(&id, now);
+                    }
                     if dialled {
                         self.stats.links_made = self.stats.links_made.saturating_add(1);
                     }
                     let role = if dialled { Role::Client } else { Role::Server };
                     member.node.link_up(Self::id_of(peer), role, rtt, None, now);
+                } else {
+                    // This end has a connection to the peer already and closes the
+                    // second, as a node does: the other end, which may have taken it
+                    // (it had just hung the first up), is told it is gone. Left alone,
+                    // each end would hold a connection the other does not, and hear
+                    // nothing over it until it was given up for dead.
+                    let delay = self.link_delay;
+                    let event = Event::LinkDown {
+                        peer: at_node,
+                        connection,
+                    };
+                    self.world.schedule(delay, peer, event);
                 }
             }
             Event::LinkDown { peer, connection } => {
@@ -982,8 +1050,12 @@ impl Meeting {
             }
             // A session that closes itself has met a protocol error. The connection goes
             // down at both ends; the tests check that this never happens.
-            Action::Close { .. } => {
+            Action::Close { code, reason } => {
                 self.stats.sessions_closed = self.stats.sessions_closed.saturating_add(1);
+                let at = self.world.now().as_micros() / 1000;
+                self.closed.push(format!(
+                    "{at} ms: {node} closed its session with {peer}: {code:?}, {reason}"
+                ));
                 for (end, other) in [(node, peer), (peer, node)] {
                     self.world.schedule(
                         Duration::ZERO,

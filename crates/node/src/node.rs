@@ -14,6 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::Duration;
 
+mod seek;
+use seek::{Alone, Sought};
+pub use seek::{SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP};
+
 /// How many control tracks a khef remembers.
 const MAX_CONTROL_TRACKS: usize = 1024;
 
@@ -92,6 +96,8 @@ struct LinkInfo {
     observed: Option<SocketAddr>,
     /// Whether this node is behind a router towards the peer, once that is known.
     hidden: Option<bool>,
+    /// When the link came up.
+    since: Timestamp,
 }
 
 /// How long the khef keeps the latest object of a control track.
@@ -128,6 +134,12 @@ pub struct Node<S, V> {
     unreachable: BTreeSet<ParticipantId>,
     /// Entry points given at join, not yet tried.
     entry_points: VecDeque<ParticipantId>,
+    /// The roster of the plan this node last carried out; and whoever dropped out of
+    /// it lately, who is looked for.
+    roster_was: BTreeSet<ParticipantId>,
+    sought: BTreeMap<ParticipantId, Sought>,
+    /// With no link and everyone tried: since when, and when they are all tried again.
+    alone: Option<Alone>,
     /// The control logic runs: this node created the meeting, or has had a link.
     started: bool,
     /// The node holds a link the plan does not name, kept until the other end is wired.
@@ -178,6 +190,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             dialing: BTreeSet::new(),
             unreachable: BTreeSet::new(),
             entry_points: VecDeque::new(),
+            roster_was: BTreeSet::new(),
+            sought: BTreeMap::new(),
+            alone: None,
             started: false,
             surplus_links: false,
             mic_alias: None,
@@ -250,10 +265,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// When to call [`Node::poll`] next if nothing else happens.
     pub fn next_wake(&self, now: Timestamp) -> Option<Timestamp> {
         let control = self.started.then(|| self.control.next_wake(now));
-        match (control, self.khef.next_wake()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [control, self.khef.next_wake(), self.seek_wake()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     // --- Starting ---
@@ -348,6 +363,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             rtt,
             observed,
             hidden: None,
+            since: now,
         };
         self.links.insert(peer.clone(), info);
         self.khef.link_up(peer, role, now);
@@ -397,8 +413,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         if !self.dialing.remove(peer) {
             return;
         }
-        self.unreachable.insert(peer.clone());
-        self.refresh_view();
+        if !self.was_sought(peer) {
+            self.unreachable.insert(peer.clone());
+            self.refresh_view();
+        }
         self.look_for_the_meeting();
         self.service(now);
     }
@@ -518,6 +536,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// Time has passed: watch the links, and let the control logic send what is due.
     pub fn poll(&mut self, now: Timestamp) {
         self.khef.poll(now);
+        self.seek(now);
         self.service(now);
     }
 
@@ -856,6 +875,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             .iter()
             .map(|member| self.verifier.participant_id(&member.key))
             .collect();
+        self.note_roster(&roster, now);
+        let Some(plan) = self.control.plan() else {
+            return;
+        };
 
         // The lower participant id dials.
         let to_dial: Vec<ParticipantId> = planned
@@ -871,26 +894,41 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         // heard of at all if the plan does not know it yet. How the other end stands is
         // read from its report. (Not "has applied this plan": a node the plan asks nothing
         // new of says so only in its next regular report, and a node holding all its
-        // planned links receives plans over them.)
+        // planned links receives plans over them. But a plan of this term: every node
+        // says at once when it follows another conductor or another term.)
         let all_up = planned.iter().all(|peer| self.links.contains_key(peer));
-        let surplus: Vec<ParticipantId> = self
+        let surplus: Vec<(ParticipantId, LinkInfo)> = self
             .links
-            .keys()
-            .filter(|peer| !planned.contains(*peer))
-            .cloned()
+            .iter()
+            .filter(|(peer, _)| !planned.contains(*peer))
+            .map(|(peer, info)| (peer.clone(), *info))
             .collect();
-        let to_close: Vec<ParticipantId> = if roster.contains(&me) && all_up {
+        // And a node the plan gives no link at all keeps what it has: the plan may be
+        // of a moment when no link of its own could be counted on, and a link the
+        // plan does not name is then its only way to hear the next.
+        let to_close: Vec<ParticipantId> = if roster.contains(&me) && all_up && !planned.is_empty()
+        {
             surplus
                 .iter()
-                .filter(|peer| {
-                    roster.contains(*peer)
-                        && self.control.report_of(peer).is_some_and(|report| {
-                            Self::planned_peers(plan, peer)
-                                .iter()
-                                .all(|other| report.links.iter().any(|link| link.peer == *other))
+                .filter(|(peer, info)| {
+                    // What it says must have been said since this link came up, and
+                    // of this conductor's term. A report from before it was cut off
+                    // lists links it no longer has, and may be the only reason the
+                    // plan lists it at all; and a link closed on its word is closed
+                    // every time it comes up, before the plan has crossed it.
+                    let said = self.control.report_since(peer, info.since);
+                    roster.contains(peer)
+                        && said.is_some_and(|report| {
+                            report.follows.as_ref() == Some(&plan.conductor)
+                                && report
+                                    .applied_plan
+                                    .is_some_and(|applied| applied.term == plan.stamp.term)
+                                && Self::planned_peers(plan, peer).iter().all(|other| {
+                                    report.links.iter().any(|link| link.peer == *other)
+                                })
                         })
                 })
-                .cloned()
+                .map(|(peer, _)| peer.clone())
                 .collect()
         } else {
             Vec::new()

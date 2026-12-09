@@ -261,8 +261,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     }
 
     /// Whether `id`, who says it follows `led`, is another conductor's to plan for:
-    /// someone not of this node's meeting yet, whose conductor is in reach. The two
-    /// meetings are made one by a claim, not by taking the other's members one by one.
+    /// someone not of this node's meeting yet, whose conductor is in reach and still
+    /// conducts (it says it follows itself). The two meetings are made one by a claim,
+    /// not by taking the other's members one by one. Someone who follows a conductor
+    /// that has since taken another's plan follows nobody: it is taken in as any
+    /// newcomer is.
     pub(super) fn is_anothers(
         &self,
         id: &ParticipantId,
@@ -276,7 +279,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .plan
             .as_ref()
             .is_some_and(|held| held.member(id, &self.verifier).is_some());
-        !mine && (led == id || present.contains(led))
+        let conducts = led == id
+            || (present.contains(led)
+                && self
+                    .reports
+                    .get(led)
+                    .is_some_and(|heard| heard.report.follows.as_ref() == Some(led)));
+        !mine && conducts
     }
 
     /// The successors for a plan whose roster is `members`, joined by the `links` that
@@ -750,6 +759,27 @@ mod tests {
             let last = how(&net, *seed).pop().unwrap();
             last.1 == id_of(conductor) && last.0 != id_of(conductor)
         }));
+    }
+
+    #[test]
+    fn one_that_follows_a_conductor_which_has_stood_down_is_taken_in_as_a_newcomer_is() {
+        // 4 is cut off, and holds the plan 1 conducted. 1 hands over to 2 meanwhile.
+        let mut net = Net::of(4);
+        net.cut_off(&[4]);
+        net.run(2000);
+        let now = Timestamp::from_millis(net.now);
+        assert!(net.nodes.get_mut(&1).unwrap().hand_over(now).is_some());
+        net.run(500);
+        assert_eq!(net.conductor(1), 2);
+        assert_eq!(net.conductor(4), 1, "it has heard nothing since");
+        // Back in reach, it says it follows 1: who is here, and follows 2. It is not
+        // another conductor's to plan for, and is not left out for one.
+        net.link(4, 3);
+        net.run(2000);
+        let plan = net.one_meeting(4);
+        assert_eq!(plan.roster.len(), 4);
+        assert_eq!(net.conductor(4), 2);
+        assert_eq!(plan.stamp.term, 2, "no claim was needed for it");
     }
 
     #[test]

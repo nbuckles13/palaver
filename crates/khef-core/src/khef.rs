@@ -679,6 +679,14 @@ impl<N: Ord + Clone> Khef<N> {
             }
             Event::TrackRefused { alias, .. } => {
                 link.announced.remove(&alias);
+                // It was refused by a peer that had stopped asking. If it has asked
+                // again since (the refusal and the asking crossed), the track is
+                // announced again: nothing else would, and the peer would wait for
+                // ever for a track the plan says this link carries.
+                if let Some(mut link) = self.links.remove(peer) {
+                    self.wire_audio(peer, &mut link);
+                    self.links.insert(peer.clone(), link);
+                }
             }
             Event::Object {
                 alias,
