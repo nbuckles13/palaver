@@ -185,6 +185,10 @@ pub struct Node<S, V> {
     rival_since: Option<Timestamp>,
     /// When this node is to claim the next term, if nothing changes before.
     claim_at: Option<Timestamp>,
+    /// Something that who conducts is judged by has changed since it was last looked
+    /// at: a plan, this node's links, or what a report says of links or of whom its
+    /// node follows.
+    unjudged: bool,
     /// How this node wires a meeting when it conducts.
     rule: Rule,
 }
@@ -227,6 +231,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             conductor_lost: None,
             rival_since: None,
             claim_at: None,
+            unjudged: true,
             rule: wire,
         }
     }
@@ -349,6 +354,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         if asks_something_new || led_by_another {
             self.changed = true;
         }
+        self.unjudged = true;
         self.plan = Some(next);
     }
 
@@ -395,6 +401,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         if view != self.view {
             self.view = view;
             self.changed = true;
+            self.unjudged = true;
             self.mark_stale();
         }
     }
@@ -480,6 +487,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                     .is_some_and(|(old, new)| same_for_planning(&old.report, new))
                 {
                     self.mark_stale();
+                    self.unjudged = true;
                 }
                 ReportVerdict::Accepted
             }
