@@ -7,7 +7,7 @@ use crate::check::Finding;
 use crate::history::Path;
 use palaver_media::process::NoiseStrength;
 use palaver_media::video::Prefer;
-use palaver_sdk::{Open, Reach};
+use palaver_sdk::{Open, Passing, Reach};
 use std::time::Duration;
 
 /// The quietest and the loudest level the meter shows, on the scale of
@@ -719,6 +719,71 @@ pub fn stalls_note(burst: usize) -> String {
 
 /// What this machine is called where it is said to conduct the meeting.
 pub const YOUR_CLIENT: &str = "Your client";
+
+/// The same in the middle of a sentence, or the name of someone else.
+fn client_or(name: Option<&str>) -> &str {
+    name.unwrap_or("your client")
+}
+
+/// Who would conduct next, first whoever is first; each by name, or `None` for this
+/// machine. Nothing in a meeting of one, where there is nobody.
+#[must_use]
+pub fn successors_line(next: &[Option<&str>]) -> Option<String> {
+    let (first, rest) = next.split_first()?;
+    let mut line = format!("Next to conduct: {}", client_or(*first));
+    for later in rest {
+        line.push_str(", then ");
+        line.push_str(client_or(*later));
+    }
+    Some(line)
+}
+
+/// What the line of successors is, for whoever rests on it.
+pub const SUCCESSORS_SAID: &str = "Who conducts the meeting if whoever does now leaves or is lost: the first of these, or the next if the first is gone too.";
+
+/// A change of conductor `seconds` after this machine came in: who conducted before
+/// and who after (each by name, or `None` for this machine), and how it came about.
+#[must_use]
+pub fn change_line(seconds: u64, from: Option<&str>, to: Option<&str>, how: Passing) -> String {
+    let at = format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    let (from, to) = (client_or(from), client_or(to));
+    match how {
+        Passing::HandedOver => format!("{at} · {from} handed over to {to}"),
+        Passing::Lost => format!("{at} · {from} was lost, {to} took over"),
+        Passing::Joined => format!("{at} · two parts of the meeting joined, {to} conducts both"),
+    }
+}
+
+/// What is said in the meeting when whoever conducted was lost and another took over:
+/// sound or pictures may have stopped for a moment, and this is why.
+#[must_use]
+pub fn took_over_said(from: Option<&str>, to: Option<&str>) -> String {
+    let from = client_or(from);
+    let to = to.unwrap_or(YOUR_CLIENT);
+    format!("{from}, who conducted the meeting, was lost. {to} conducts it now.")
+}
+
+/// The Lab's way to have another conduct, and what it is for.
+pub const HAND_OVER: &str = "Hand over conducting";
+pub const HAND_OVER_SAID: &str = "Asks whoever is next to conduct the meeting in your client's place. Nothing of the wiring changes and nothing should be heard or seen of it.";
+
+/// What came of asking: who conducts next, if there was anyone.
+#[must_use]
+pub fn handed_over_said(heir: Option<&str>) -> String {
+    heir.map_or_else(
+        || String::from("Not handed over: there is nobody to hand over to."),
+        |heir| format!("Handing over to {heir}."),
+    )
+}
+
+/// What heads the list of changes of conductor, and what it says while there are none.
+pub const CHANGES: &str = "Changes of conductor";
+pub const NO_CHANGES: &str = "None since you came in.";
 
 /// What the plan in force comes to: who conducts, how many are here, and the links.
 #[must_use]
@@ -1539,6 +1604,37 @@ mod tests {
             "Ana conducts · 8 here · 11 links, sound on 7"
         );
         assert_eq!(plan_line(None, 1, 0, 0), "1 here · 0 links, sound on 0");
+        assert_eq!(successors_line(&[]), None);
+        assert_eq!(
+            successors_line(&[Some("Bo")]).unwrap(),
+            "Next to conduct: Bo"
+        );
+        assert_eq!(
+            successors_line(&[None, Some("Cy")]).unwrap(),
+            "Next to conduct: your client, then Cy"
+        );
+        assert_eq!(
+            change_line(3723, Some("Ana"), Some("Bo"), Passing::HandedOver),
+            "01:02:03 · Ana handed over to Bo"
+        );
+        assert_eq!(
+            change_line(5, Some("Ana"), None, Passing::Lost),
+            "00:00:05 · Ana was lost, your client took over"
+        );
+        assert_eq!(
+            change_line(5, None, Some("Bo"), Passing::Joined),
+            "00:00:05 · two parts of the meeting joined, Bo conducts both"
+        );
+        assert_eq!(
+            took_over_said(Some("Ana"), Some("Bo")),
+            "Ana, who conducted the meeting, was lost. Bo conducts it now."
+        );
+        assert_eq!(
+            took_over_said(Some("Ana"), None),
+            "Ana, who conducted the meeting, was lost. Your client conducts it now."
+        );
+        assert_eq!(handed_over_said(Some("Bo")), "Handing over to Bo.");
+        assert!(handed_over_said(None).starts_with("Not handed over"));
         let at = |text: &str| text.parse::<std::net::SocketAddr>().unwrap();
         let public = |ip: std::net::IpAddr| ip == at("203.0.113.7:1").ip();
         assert_eq!(

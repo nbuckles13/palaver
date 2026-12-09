@@ -531,7 +531,6 @@ To do:
   by more than one.
 - How long from a frame's arrival to its being on the screen (the like of a voice's
   "heard after arriving"), with frames lost, late or let go.
-- Who would conduct next is not reported yet (see "Who conducts next").
 - Further off (wanted, 2026-11-23): end-to-end numbers, from a camera or a microphone
   on one machine to the screen or the speaker on another. What is shown today starts
   at a frame's arrival, because two machines' clocks are not compared. Ways to get
@@ -556,11 +555,17 @@ followed when it is gone; two conductors in reach of each other become one.
   conductor crashes; the conductor and its successors crash together; a meeting of
   two whose conductor goes.
 
+In the window (2026-12-09): the Network tab says who conducts and who would next,
+and lists each change of conductor since this machine came in, with how it came
+about: handed over, the conductor lost and another taking over, or two parts of a
+meeting joined. Each node tells them apart as it takes the new conductor's plan:
+lost if the one before is not in the new roster, handed over if the plan it held
+said so, joined otherwise. The meeting window says, for twenty seconds, when a
+conductor was lost, since that may have been heard. The Lab has "Hand over
+conducting".
+
 To build:
 
-- For the window: the Network tab says who conducts and who would next, and lists
-  each change of conductor (handed over, or taken over); the meeting window says so
-  when a conductor was lost; the Lab has "Hand over conducting".
 - Leaving: hand over, then go; three seconds at the most.
 - A meeting cut in two and joined again, whole: the pieces finding each other, and
   one plan made of both without a break. With it a test that cuts, crashes and joins

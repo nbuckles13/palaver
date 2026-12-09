@@ -11,8 +11,8 @@ use palaver_harness::lab::Lab;
 use palaver_harness::live::{Listed, Tuning};
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
-    Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place, SentLine,
-    Session, Stage, View, VoiceLine,
+    Changed, Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place,
+    SentLine, Session, Stage, View, VoiceLine,
 };
 use palaver_harness::settings::Kept;
 use palaver_harness::show::Wall;
@@ -21,7 +21,7 @@ use palaver_harness::words;
 use palaver_media::jitter::Stats;
 use palaver_media::picture::{Pattern, Size};
 use palaver_proto::ParticipantId;
-use palaver_sdk::Reach;
+use palaver_sdk::{Passing, Reach};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -1099,6 +1099,9 @@ fn no_page_of_the_details_is_cut_off_whichever_it_is_come_to_from() {
 #[test]
 fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     let mut desk = Desk::named("Ana");
+    // Tall enough for the whole of the Lab: what is clicked must be in sight.
+    desk.harness
+        .set_size(eframe::egui::Vec2::new(800.0, 1100.0));
     desk.show(in_a_meeting);
     desk.click("Details");
     desk.click("Lab");
@@ -1183,6 +1186,55 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     assert_eq!(said, "Cy, Dee and Eve are being moved nearer the middle.");
     desk.show(|view| view.moved = Some(said.clone()));
     assert!(desk.shows(&said));
+    // And to have whoever is next conduct instead.
+    desk.click(words::HAND_OVER);
+    assert!(matches!(desk.order(), Some(Order::HandOver)));
+}
+
+#[test]
+fn who_conducts_next_and_every_change_of_conductor_are_said_and_a_loss_in_the_meeting() {
+    let mut desk = Desk::named("Ana");
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.details = details_of_two_voices_and_a_link();
+    });
+    desk.click("Details");
+    desk.click("Network");
+    // A meeting whose plan names nobody says nothing of who is next.
+    assert!(!desk.shows("Next to conduct: your client, then Cy"));
+    assert!(desk.shows(words::CHANGES) && desk.shows(words::NO_CHANGES));
+    desk.show(|view| {
+        view.details.map.successors = vec![None, Some(String::from("Cy"))];
+    });
+    assert!(desk.shows("Next to conduct: your client, then Cy"));
+    // Every change is listed: one handed over, and one in which the conductor was lost.
+    let lost = words::took_over_said(Some("Bo"), None);
+    desk.show(|view| {
+        view.details.changes = vec![
+            Changed {
+                at: Duration::from_secs(65),
+                from: Some(String::from("Cy")),
+                to: Some(String::from("Bo")),
+                how: Passing::HandedOver,
+            },
+            Changed {
+                at: Duration::from_secs(130),
+                from: Some(String::from("Bo")),
+                to: None,
+                how: Passing::Lost,
+            },
+        ];
+    });
+    assert!(!desk.shows(words::NO_CHANGES));
+    assert!(desk.shows("00:01:05 · Cy handed over to Bo"));
+    assert!(desk.shows("00:02:10 · Bo was lost, your client took over"));
+    // Only the loss is said in the meeting itself, and only for a while.
+    assert!(!desk.shows(&lost));
+    desk.show(|view| view.took_over = Some((lost.clone(), Instant::now())));
+    assert!(desk.shows(&lost));
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(45)).unwrap();
+    desk.show(|view| view.took_over = Some((lost.clone(), long_ago)));
+    assert!(!desk.shows(&lost));
 }
 
 #[test]
@@ -1196,6 +1248,8 @@ fn what_the_lab_changes_is_kept_for_the_next_run_and_its_tab_says_so() {
         ..Setup::default()
     };
     let mut desk = Desk::with(setup(Tuning::default()));
+    desk.harness
+        .set_size(eframe::egui::Vec2::new(800.0, 1100.0));
     desk.show(in_a_meeting);
     desk.click("Details");
     desk.click("Lab");

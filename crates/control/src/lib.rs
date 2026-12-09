@@ -5,6 +5,7 @@ mod node;
 pub use node::Rule;
 pub use node::{
     AUDIO_TOP_N, CLAIM_STEP, CLAIM_WAIT, Config, DROP_HOLD, FIRST_TERM, HAND_OVER_PATIENCE,
-    LocalView, Node, Output, PlanVerdict, REPORT_MIN_GAP, REPORT_REFRESH, REPORT_TIMEOUT,
-    RIVAL_PATIENCE, RIVAL_WAIT, ReportVerdict, SUCCESSOR_REST, SUCCESSORS,
+    LocalView, Node, Output, Passing, PlanVerdict, REPORT_MIN_GAP, REPORT_REFRESH, REPORT_TIMEOUT,
+    RIVAL_PATIENCE, RIVAL_WAIT, ReportVerdict, SUCCESSIONS_KEPT, SUCCESSOR_REST, SUCCESSORS,
+    Succession,
 };

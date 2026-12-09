@@ -274,6 +274,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         who
     }
 
+    /// The changes of conductor this node has followed. See
+    /// [`palaver_control::Node::successions`].
+    pub fn successions(&self) -> (u64, &[palaver_control::Succession]) {
+        self.control.successions()
+    }
+
     /// As conductor: hand over to the first successor. See
     /// [`palaver_control::Node::hand_over`].
     pub fn hand_over(&mut self, now: Timestamp) -> Option<ParticipantId> {

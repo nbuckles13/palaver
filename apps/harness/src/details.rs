@@ -19,6 +19,7 @@ use eframe::egui::{
 use palaver_media::process::NoiseStrength;
 use palaver_media::video::Prefer;
 use palaver_proto::ParticipantId;
+use palaver_sdk::Passing;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,6 +93,8 @@ pub enum Ask {
     MoveSomeone,
     /// And to rebalance it.
     Rebalance,
+    /// And to have whoever is next conduct in its place.
+    HandOver,
 }
 
 impl Chosen {
@@ -642,10 +645,29 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         map.links.len(),
         map.links.iter().filter(|link| link.2).count(),
     )));
+    let next: Vec<Option<&str>> = map.successors.iter().map(Option::as_deref).collect();
+    if let Some(line) = words::successors_line(&next) {
+        ui.label(number(line)).on_hover_text(words::SUCCESSORS_SAID);
+    }
     let (packets, bytes) = view.details.twice;
     ui.label(number(words::twice_line(packets, bytes)))
         .on_hover_text(words::TWICE_SAID);
     small_map(ui, map);
+
+    heading(ui, words::CHANGES);
+    if view.details.changes.is_empty() {
+        ui.label(dim(words::NO_CHANGES));
+    }
+    for change in &view.details.changes {
+        let (from, to) = (change.from.as_deref(), change.to.as_deref());
+        let line = words::change_line(change.at.as_secs(), from, to, change.how);
+        // One in which the conductor was lost may have been heard: it stands out.
+        if change.how == Passing::Lost {
+            ui.label(RichText::new(line).monospace().small().color(ember::EMBER));
+        } else {
+            ui.label(number(line));
+        }
+    }
 
     heading(ui, "Your links");
     let links = &view.details.links;
@@ -1172,6 +1194,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
                 Ask::MoveSomeone,
             ),
             (words::REBALANCE, words::REBALANCE_SAID, Ask::Rebalance),
+            (words::HAND_OVER, words::HAND_OVER_SAID, Ask::HandOver),
         ];
         for (label, said, ask) in asks {
             let button = ui
