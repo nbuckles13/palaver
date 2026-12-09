@@ -280,6 +280,110 @@ fn a_request_for_tracks_can_be_refused() {
 }
 
 #[test]
+fn tracks_given_up_and_asked_for_again_are_given_though_the_two_arrive_the_other_way_round() {
+    let (mut a, mut b, request) = subscribed();
+    // Given up, and asked for again: each on a stream of its own, and the asking
+    // overtakes the giving up.
+    a.session.unsubscribe_tracks(request);
+    let again = a.session.subscribe_tracks(ns(&["m", "ctl"])).unwrap();
+    let mut wires = a.flush();
+    wires.reverse();
+    for wire in wires {
+        b.receive(wire);
+    }
+    // The one before is over, and the new one is asked of whoever answers.
+    let events = b.take_events();
+    let [
+        Event::TracksUnwanted { .. },
+        Event::TracksWanted { request: at_b, .. },
+    ] = events[..]
+    else {
+        panic!("{events:?}")
+    };
+    b.session.accept_tracks(at_b);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), [Event::TracksAccepted { request: again }]);
+    assert_eq!(
+        b.take_events(),
+        [],
+        "the giving up, when it came, said nothing"
+    );
+    assert_eq!((a.closed, b.closed), (None, None));
+    // And what is announced under it is taken.
+    let alias = publish(&mut b, track(&["m", "ctl", "plan"], "0"));
+    run(&mut a, &mut b);
+    assert!(matches!(
+        a.take_events()[..],
+        [Event::TrackOffered { alias: offered, .. }] if offered == alias
+    ));
+}
+
+#[test]
+fn of_tracks_asked_for_three_times_over_the_last_asking_stands_in_whatever_order_they_come() {
+    let (mut a, mut b, first) = subscribed();
+    // Given up and asked for again, twice over, before anything has crossed.
+    a.session.unsubscribe_tracks(first);
+    let second = a.session.subscribe_tracks(ns(&["m", "ctl"])).unwrap();
+    a.session.unsubscribe_tracks(second);
+    let third = a.session.subscribe_tracks(ns(&["m", "ctl"])).unwrap();
+    let wires = a.flush();
+    assert_eq!(wires.len(), 4);
+    // The last asking comes first, then the one before it, then the two givings up.
+    let mut wires: Vec<_> = wires.into_iter().map(Some).collect();
+    for at in [3, 1, 0, 2] {
+        b.receive(wires[at].take().unwrap());
+    }
+    let events = b.take_events();
+    let [
+        Event::TracksUnwanted { .. },
+        Event::TracksWanted { request: at_b, .. },
+    ] = events[..]
+    else {
+        panic!("{events:?}")
+    };
+    b.session.accept_tracks(at_b);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), [Event::TracksAccepted { request: third }]);
+    assert_eq!(b.take_events(), []);
+    assert_eq!((a.closed, b.closed), (None, None));
+}
+
+#[test]
+fn of_a_track_announced_three_times_over_the_last_stands_in_whatever_order_they_come() {
+    let (mut a, mut b, _) = subscribed();
+    let name = track(&["m", "ctl", "report", "p7"], "0");
+    let alias = publish(&mut b, name.clone());
+    run(&mut a, &mut b);
+    a.take_events();
+    // Ended and announced again, twice over, before anything has crossed.
+    b.session.end_track(alias);
+    publish(&mut b, name.clone());
+    b.session.end_track(alias);
+    publish(&mut b, name.clone());
+    let wires = b.flush();
+    assert_eq!(wires.len(), 4);
+    let mut wires: Vec<_> = wires.into_iter().map(Some).collect();
+    for at in [3, 1, 0, 2] {
+        a.receive(wires[at].take().unwrap());
+    }
+    run(&mut a, &mut b);
+    // The one before ended, and the last was offered: once each.
+    assert_eq!(
+        a.take_events(),
+        [
+            Event::TrackEnded { alias },
+            Event::TrackOffered { track: name, alias }
+        ]
+    );
+    assert_eq!((a.closed, b.closed), (None, None));
+    // The last is the one that stands: it ends when it is ended.
+    b.take_events();
+    b.session.end_track(alias);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), [Event::TrackEnded { alias }]);
+}
+
+#[test]
 fn a_track_announced_under_a_wanted_prefix_is_taken_with_its_alias() {
     let (mut a, mut b, _) = subscribed();
     let plan = track(&["m", "ctl", "plan"], "0");

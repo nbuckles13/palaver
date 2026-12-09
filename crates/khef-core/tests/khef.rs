@@ -254,6 +254,20 @@ impl Net {
     /// Carry everything between the nodes until all are quiet.
     fn settle(&mut self) {
         loop {
+            let wires = self.outgoing();
+            if wires.is_empty() {
+                return;
+            }
+            for (from, to, wire) in wires {
+                self.deliver(from, to, wire);
+            }
+        }
+    }
+
+    /// Everything the nodes have to send now, each with who sends it and to whom: for
+    /// [`Net::deliver`], in whatever order a test would have it arrive.
+    fn outgoing(&mut self) -> Vec<(Id, Id, Wire)> {
+        {
             let mut wires: Vec<(Id, Id, Wire)> = vec![];
             let ids: Vec<Id> = self.nodes.keys().copied().collect();
             for id in ids {
@@ -328,12 +342,7 @@ impl Net {
                     }
                 }
             }
-            if wires.is_empty() {
-                return;
-            }
-            for (from, to, wire) in wires {
-                self.deliver(from, to, wire);
-            }
+            wires
         }
     }
 
@@ -949,6 +958,45 @@ fn a_link_added_to_the_tree_later_starts_carrying_audio() {
     assert_eq!(net.played(3), [(1, 2)]);
     net.speak(3, 9, 100);
     assert_eq!(net.played(1), [(3, 9)]);
+}
+
+#[test]
+fn a_track_refused_by_a_neighbour_that_asks_again_meanwhile_is_announced_again() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    net.audio_tree(&[(1, 2)], 3);
+    assert!(net.khef(2).audio_carried().contains(&1));
+    let plan = |me: Id, links: &[Id], tracks: &[Id]| AudioPlan {
+        links: links.iter().copied().collect(),
+        tracks: tracks.iter().map(|id| (u64::from(*id), mic(*id))).collect(),
+        own: BTreeSet::from([u64::from(me)]),
+        top_n: TopNConfig {
+            n: 3,
+            ..TopNConfig::default()
+        },
+    };
+    let now = net.now;
+    // 2 is told the link is out of the tree, and stops asking for sound over it.
+    net.khef(2).set_audio_plan(plan(2, &[], &[1, 2]), now);
+    let stops_asking = net.outgoing();
+    // 1 has not heard that yet. Its plan has a third voice, which it announces.
+    net.khef(1).set_audio_plan(plan(1, &[2], &[1, 2, 3]), now);
+    for (from, to, wire) in net.outgoing() {
+        net.deliver(from, to, wire);
+    }
+    // 2 refuses it, as it asks for none; and is then told the link is of the tree
+    // after all, with the third voice, and asks again.
+    let refuses = net.outgoing();
+    net.khef(2).set_audio_plan(plan(2, &[1], &[1, 2, 3]), now);
+    let asks_again = net.outgoing();
+    // Each is on a stream of its own. The refusal comes last.
+    for (from, to, wire) in stops_asking.into_iter().chain(asks_again).chain(refuses) {
+        net.deliver(from, to, wire);
+    }
+    net.settle();
+    // The third voice was announced again: the link carries sound both ways.
+    assert!(net.khef(2).audio_carried().contains(&1));
+    assert!(net.khef(1).audio_carried().contains(&2));
 }
 
 // --- Watching links ---

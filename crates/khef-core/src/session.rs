@@ -218,6 +218,16 @@ pub enum DatagramIn<'a> {
     Dropped,
 }
 
+/// What an announcement under an alias in use is, to the one that has the alias.
+enum Again {
+    /// The same track, announced after: it takes the place of the one before.
+    Later,
+    /// The same track, announced before: it is the one that was ended.
+    Earlier,
+    /// Another track: the alias is used twice.
+    Another,
+}
+
 /// A request the peer made, by the stream it arrived on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Incoming {
@@ -290,6 +300,9 @@ pub struct Session {
     their_aliases: BTreeSet<u64>,
     /// What each track the peer announced, and we took, is called: by its alias.
     their_names: BTreeMap<u64, FullTrackName>,
+    /// The id of each request the peer made for tracks, or to announce one, that we
+    /// hold: by its stream. The later of two has the larger.
+    their_ids: BTreeMap<StreamId, u64>,
     /// Those of them taken by SUBSCRIBE: their groups are passed on as they arrive.
     streamed: BTreeSet<u64>,
     /// The group streams we have open, each with the alias of its track.
@@ -326,6 +339,7 @@ impl Session {
             seen_request_ids: BTreeSet::new(),
             their_aliases: BTreeSet::new(),
             their_names: BTreeMap::new(),
+            their_ids: BTreeMap::new(),
             streamed: BTreeSet::new(),
             our_groups: BTreeMap::new(),
             given_up: BTreeSet::new(),
@@ -1216,6 +1230,7 @@ impl Session {
 
     /// The peer gave up on `stream`.
     fn abandoned(&mut self, stream: StreamId) {
+        self.their_ids.remove(&stream);
         match self.incoming.remove(&stream) {
             Some(Incoming::Tracks { .. } | Incoming::TracksPending { .. }) => {
                 self.events
@@ -1258,28 +1273,66 @@ impl Session {
         }
     }
 
+    /// The peer asks for the tracks under `prefix`. If it asked for exactly those
+    /// before, it gave that request up and asked again, and the two crossed on the way
+    /// (each is on a stream of its own): the one before is over, and its being given
+    /// up, when that comes, is of a request no longer held. Asking for a prefix that
+    /// only overlaps one held is still refused.
+    ///
+    /// Which of two requests is the later is told by their ids, which only rise: one
+    /// that arrives after a later one is the one given up, and is left to be refused.
+    fn asked_again(&mut self, prefix: &Namespace, id: u64) {
+        let before = self
+            .incoming
+            .iter()
+            .find_map(|(stream, request)| match request {
+                Incoming::Tracks { prefix: held } | Incoming::TracksPending { prefix: held }
+                    if held == prefix =>
+                {
+                    Some(*stream)
+                }
+                _ => None,
+            });
+        let Some(before) = before else {
+            return;
+        };
+        if self.their_ids.get(&before).is_some_and(|held| *held < id) {
+            self.incoming.remove(&before);
+            self.their_ids.remove(&before);
+            self.events
+                .push_back(Event::TracksUnwanted { request: before });
+        }
+    }
+
     /// The peer announces `track` under `alias`, which a track it announced before
     /// still has. If that is this same track, the peer ended it and announced it again,
     /// and the two crossed on the way (each is on a stream of its own, and streams
     /// overtake each other): the one before is over, and its ending, when it comes, is
-    /// of a request already finished. Says whether that is how it is.
-    fn announced_again(&mut self, track: &FullTrackName, alias: u64) -> bool {
+    /// of a request already finished.
+    ///
+    /// Which of two announcements is the later is told by their ids, which only rise:
+    /// one that arrives after a later one is the one that was ended.
+    fn announced_again(&mut self, track: &FullTrackName, alias: u64, id: u64) -> Again {
         if self.their_names.get(&alias) != Some(track) {
-            return false;
+            return Again::Another;
         }
         let before = self.incoming.iter().find_map(|(stream, request)| {
             matches!(request, Incoming::Track { alias: a } if *a == alias).then_some(*stream)
         });
         let Some(before) = before else {
-            return false;
+            return Again::Another;
         };
+        if self.their_ids.get(&before).is_some_and(|held| *held > id) {
+            return Again::Earlier;
+        }
         self.end_their_track(before, alias);
         self.their_aliases.insert(alias);
-        true
+        Again::Later
     }
 
     fn end_their_track(&mut self, stream: StreamId, alias: u64) {
         self.incoming.insert(stream, Incoming::Done);
+        self.their_ids.remove(&stream);
         self.their_aliases.remove(&alias);
         self.their_names.remove(&alias);
         self.events.push_back(Event::TrackEnded { alias });
@@ -1413,6 +1466,7 @@ impl Session {
                 if !self.their_request_id_is_valid(request.request_id) {
                     return;
                 }
+                self.asked_again(&request.prefix, request.request_id);
                 let clash = self.incoming.values().any(|held| match held {
                     Incoming::Tracks { prefix } | Incoming::TracksPending { prefix } => {
                         overlaps(prefix, &request.prefix)
@@ -1428,6 +1482,7 @@ impl Session {
                         prefix: request.prefix.clone(),
                     },
                 );
+                self.their_ids.insert(stream, request.request_id);
                 self.events.push_back(Event::TracksWanted {
                     request: stream,
                     prefix: request.prefix,
@@ -1437,11 +1492,18 @@ impl Session {
                 if !self.their_request_id_is_valid(publish.request_id) {
                     return;
                 }
-                if !self.their_aliases.insert(publish.track_alias)
-                    && !self.announced_again(&publish.track, publish.track_alias)
-                {
-                    return self
-                        .close(CloseCode::DuplicateTrackAlias, "track alias already in use");
+                if !self.their_aliases.insert(publish.track_alias) {
+                    let (track, alias) = (&publish.track, publish.track_alias);
+                    match self.announced_again(track, alias, publish.request_id) {
+                        Again::Later => {}
+                        Again::Earlier => {
+                            return self.reject(stream, UNINTERESTED, "announced again since");
+                        }
+                        Again::Another => {
+                            let reason = "track alias already in use";
+                            return self.close(CloseCode::DuplicateTrackAlias, reason);
+                        }
+                    }
                 }
                 // Only tracks we asked for are taken.
                 let wanted = self.outgoing.values().any(|request| match request {
@@ -1462,6 +1524,7 @@ impl Session {
                 );
                 self.their_names
                     .insert(publish.track_alias, publish.track.clone());
+                self.their_ids.insert(stream, publish.request_id);
                 let ok = Message::RequestOk(RequestOk {
                     params: Params::default(),
                     track_properties: Vec::new(),

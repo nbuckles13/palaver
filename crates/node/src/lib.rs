@@ -16,8 +16,11 @@
 //!   what the control logic reports.
 //! - **A node that is alone looks for the meeting.** A joiner dials the entry points it was
 //!   given, one after another. A member left with no link at all dials the members of the
-//!   last plan it saw. Nobody else can do this for it: the others cannot tell a node that
-//!   was cut off from one that left.
+//!   last plan it saw, and again after a while if none answers.
+//! - **Those who dropped out are looked for.** Whoever was in the roster and is not any
+//!   more is dialled for two minutes, by whoever conducts and its successors, and once
+//!   by everyone else: a meeting cut in two has no link between its halves, and would
+//!   stay two.
 //! - **A joiner speaks once it is connected.** Its control logic starts when its first link
 //!   is up, so its first report already names that link.
 //!
@@ -25,5 +28,8 @@
 
 mod node;
 
-pub use node::{Config, Counters, Node, Output, VideoTrack};
+pub use node::{
+    Config, Counters, Node, Output, SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER,
+    SEEK_ONCE_STEP, VideoTrack,
+};
 pub use palaver_control::{Passing, Succession};

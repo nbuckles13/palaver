@@ -393,10 +393,36 @@ What follows from them:
 - **Partition**: each connected piece runs with its own conductor. When they meet, a
   conductor does not take the other's members into its roster one by one: the conductor
   more follow claims above both terms with everyone. The "lists the node" condition keeps
-  a small piece with a higher term from taking a large one over. Still to build: the
-  pieces finding each other again (a node dials the members of the plan it holds, and the
-  other piece is no longer in it), and carrying both pieces' wiring and aliases into the
-  one plan without a break.
+  a small piece with a higher term from taking a large one over. A node that says it
+  follows a conductor which has itself since taken another's plan follows nobody, and
+  is taken in as a newcomer is.
+- **The pieces find each other**: two pieces with no link between them would stay two
+  meetings, so each looks for the other.
+  - *Who is looked for*: whoever was in the roster a node followed and is not in the
+    one it follows now, for two minutes. Nothing else is kept of anyone, and nothing of
+    a node that comes back as someone new.
+  - *Who dials*: the conductor and its successors go on dialling each of the missing,
+    after 1 s, 2 s, 4 s… up to every 30 s. Everyone else tries each of them once,
+    5 s on and half a second apart by their place in the roster: the few that keep on
+    may be the very ones that cannot get through (behind one router, say) where
+    another could. A node with no link at all dials on its own account, and tries
+    everyone again, with the same waits, once it has tried them all.
+  - *The link that comes of it* is in neither plan, and is kept: a link to a node the
+    plan does not list is never closed for being surplus. And one to a node the plan
+    does list is closed as surplus only on a report that node made since the link came
+    up, under this plan's conductor and term: what it said before it was cut off may
+    be the only reason the plan lists it, and a link closed on that is closed every
+    time it comes up, before the plan has crossed it. Over it the conductors hear
+    of each other, and the rule above makes one meeting.
+  - *A dial that fails* this way does not count the peer as out of this node's reach:
+    it is only not there yet. And whoever is in the roster again is forgiven the dials
+    that failed while they were out of it: a cut fails every dial across it, and says
+    nothing of whether the two can connect once it is mended.
+  - *The limit*: two nodes that only ever heard of each other through someone now gone
+    cannot find each other. One of them has to be invited again.
+  - Aliases need nothing done: a track's alias is made of its name, whoever conducts.
+    Still to build: carrying the other piece's wiring into the one plan, so that no
+    voice inside either piece is moved when they join.
 - **Successors**: two. Those of the plan held stay while they are here; an empty place goes
   to whoever has the most links up, so the second to join is the first successor. No more
   often than every 30 s, the successor with fewest links gives way to a member with more.
