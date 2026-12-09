@@ -717,6 +717,9 @@ pub fn stalls_note(burst: usize) -> String {
     }
 }
 
+/// What this machine is called where it is said to conduct the meeting.
+pub const YOUR_CLIENT: &str = "Your client";
+
 /// What the plan in force comes to: who conducts, how many are here, and the links.
 #[must_use]
 pub fn plan_line(conductor: Option<&str>, here: usize, links: usize, sound: usize) -> String {

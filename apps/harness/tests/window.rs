@@ -900,6 +900,12 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
+    // Where this machine conducts, it is not called by the name it goes under.
+    desk.show(|view| {
+        view.details.map.places[0].conducts = true;
+        view.details.map.places[1].conducts = false;
+    });
+    assert!(desk.shows("Your client conducts · 2 here · 1 links, sound on 1"));
 
     desk.click("System");
     for cell in [
@@ -982,7 +988,112 @@ fn long_names_do_not_push_the_details_over_the_meeting() {
     );
     desk.click("Audio");
     // A name that was cut is still said whole, where the pointer finds it.
-    assert!(desk.shows("Bartholomew Fit…"));
+    assert!(desk.shows("Bartholomew…"));
+}
+
+/// Details as full as a meeting of six makes them, with every number a long one.
+fn busy(view: &mut View) {
+    in_a_meeting(view);
+    let long = "Microphone Array (Realtek High Definition Audio(SST))";
+    view.microphone = String::from(long);
+    view.speaker = String::from(long);
+    let past = |value: u32| vec![Some(value); 120];
+    view.details.voices = (2..=6)
+        .map(|number| VoiceLine {
+            name: format!("Bartholomew the {number}th"),
+            delay: Duration::from_millis(1260),
+            stats: Stats {
+                played: 500_000,
+                lost: 12_345,
+                late: 12_345,
+                ..Stats::default()
+            },
+            playing: true,
+            rate: 126,
+            pace: 50,
+            delay_past: past(1260),
+            rate_past: past(126),
+            lost_past: past(50),
+            ..VoiceLine::default()
+        })
+        .collect();
+    view.details.links = (2..=6)
+        .map(|number| LinkLine {
+            name: format!("Bartholomew the {number}th"),
+            rtt: Duration::from_millis(1117),
+            sent: 2_000_000,
+            lost: 30_000,
+            up: 12_640,
+            down: 12_686,
+            rtt_past: past(1117),
+            lost_past: past(100),
+            up_past: past(12_640),
+            down_past: past(12_686),
+            ..LinkLine::default()
+        })
+        .collect();
+    view.details.sound_gap_past = past(11);
+    let flowed = Flowed {
+        rate: 2500,
+        pace: 30,
+        cost: Duration::from_millis(12),
+    };
+    view.details.sent = ["1080p", "360p", "180p"]
+        .map(|name| SentLine {
+            name: name.into(),
+            size: Some((1920, 1080)),
+            flowed,
+            watchers: 12,
+            keys: 123,
+            rate_past: past(2500),
+        })
+        .into();
+    view.details.shown = (2..=6)
+        .map(|number| PictureLine {
+            id: ParticipantId::from_key_hash([number; 16]),
+            name: format!("Bartholomew the {number}th"),
+            size: Some((1920, 1080)),
+            flowed,
+            keys: 123,
+            keys_got: 123,
+            rate_past: past(2500),
+            pace_past: past(30),
+        })
+        .collect();
+}
+
+#[test]
+fn no_page_of_the_details_is_cut_off_whichever_it_is_come_to_from() {
+    let tabs = ["Audio", "Video", "Network", "System", "Lab"];
+    // In a window that grew for them, every page fits the room, whichever page was
+    // open before it.
+    let mut desk = Desk::named("Ana");
+    desk.harness
+        .set_size(eframe::egui::Vec2::new(1380.0, 720.0));
+    desk.show(busy);
+    desk.click("Details");
+    for from in tabs {
+        for to in tabs {
+            desk.click(from);
+            desk.click(to);
+            desk.harness.step();
+            let spill = desk.harness.state().details_spill();
+            assert!(spill < 0.5, "{from} to {to}: {spill} too wide");
+        }
+    }
+    // In one too narrow for a page even so, the page can be scrolled across: none of
+    // it is out of reach.
+    let mut desk = Desk::named("Ana");
+    desk.harness.set_size(eframe::egui::Vec2::new(440.0, 720.0));
+    desk.show(busy);
+    desk.click("Details");
+    desk.click("Audio");
+    assert!(desk.harness.state().details_spill() > 10.0);
+    let across = desk
+        .harness
+        .query_all_by_role(Role::ScrollBar)
+        .any(|bar| bar.rect().width() > bar.rect().height());
+    assert!(across, "a bar to scroll across by");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::check::Finding;
 use crate::history::{KEPT, LinkLine, Past, PictureLine, SentLine, VoiceLine, rebuilt};
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
-use crate::session::{Map, View};
+use crate::session::{Map, Place, View};
 use crate::ui::ember;
 use crate::words;
 use crate::words::lab_hint as hint;
@@ -171,8 +171,18 @@ fn table_said(ui: &mut Ui, id: &str, heads: &[(&str, &str)], rows: impl FnOnce(&
     egui::Grid::new(id)
         .num_columns(heads.len())
         .spacing(Vec2::new(10.0, 4.0))
+        // A column is as wide as what is in it: one left empty takes no room.
+        .min_col_width(0.0)
         .show(ui, |ui| {
-            for (head, said) in heads {
+            for (number, (head, said)) in heads.iter().enumerate() {
+                // The last column is a number's past, which goes without when the
+                // row has no room for it: and so does its heading.
+                let edge: Option<f32> = ui.data(|data| data.get_temp(right_edge()));
+                let last = number + 1 == heads.len();
+                if last && edge.is_some_and(|edge| edge - ui.cursor().left() < SPARK_LEAST) {
+                    ui.label("");
+                    continue;
+                }
                 let shown = ui.label(dim(head));
                 if !said.is_empty() {
                     shown.on_hover_text(*said);
@@ -191,7 +201,7 @@ fn name_cell(ui: &mut Ui, name: &str, chosen: bool) -> bool {
 /// The same, with `after` added to the name: a long name is cut short, so that the
 /// table keeps to the room it has, and what is added is kept whole.
 fn named_cell(ui: &mut Ui, name: &str, after: &str, chosen: bool) -> bool {
-    let short = format!("{}{after}", words::shortened(name, 16));
+    let short = format!("{}{after}", words::shortened(name, 12));
     let text = if chosen { strong(short) } else { number(short) };
     ui.add(egui::Label::new(text).sense(Sense::click()))
         .on_hover_text(name)
@@ -231,13 +241,34 @@ fn choosing_hint(ui: &mut Ui, total: bool) {
     ui.label(dim(hint));
 }
 
+/// How wide a number's past is drawn in a cell of a table, and the least it is drawn
+/// at: the width of its heading.
+const SPARK_WIDTH: f32 = 64.0;
+const SPARK_LEAST: f32 = 34.0;
+
+/// Where the details keep how far right they may draw: the edge of the room they have.
+fn right_edge() -> egui::Id {
+    egui::Id::unique("details-right-edge")
+}
+
 /// A number over the last two minutes, small enough for a cell of a table.
 ///
 /// It has no room for a scale, so whoever rests on it is told: `what.0` is what the
 /// number is and `what.1` its unit; the value under the pointer, which is marked; how
 /// it stands now, the most it has been, and what the height of the cell stands for.
+///
+/// It comes last in its row and takes the room the row has left, up to its own width:
+/// in a table that numbers or names have made wide it is narrower, and with no room
+/// worth drawing in it is left out, before anything is pushed out of sight.
 fn spark(ui: &mut Ui, what: (&str, &str), past: &[Option<u32>], least: u32) {
-    let (area, cell) = ui.allocate_exact_size(Vec2::new(64.0, 14.0), Sense::hover());
+    let edge: Option<f32> = ui.data(|data| data.get_temp(right_edge()));
+    let room = edge.map_or(SPARK_WIDTH, |edge| edge - ui.cursor().left());
+    if room < SPARK_LEAST {
+        ui.label("");
+        return;
+    }
+    let size = Vec2::new(room.min(SPARK_WIDTH), 14.0);
+    let (area, cell) = ui.allocate_exact_size(size, Sense::hover());
     let top = words::plot_top(past, least);
     let inner = area.shrink(1.0);
     let pointed = cell.hover_pos().and_then(|at| {
@@ -308,8 +339,11 @@ fn size_cell(size: Option<(u32, u32)>) -> String {
 
 /// Draw the details as things stand.
 pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
-    // Nothing here may be wider than the room it is given: what is, is cut.
+    // Nothing here should be wider than the room it is given: what wraps, wraps there,
+    // and the tables are told where it ends.
     ui.set_max_width(ui.available_width());
+    let edge = ui.max_rect().right();
+    ui.data_mut(|data| data.insert_temp(right_edge(), edge));
     ui.horizontal(|ui| {
         // The Lab is marked while anything in it is not as usual: it is kept, and
         // easily forgotten.
@@ -603,7 +637,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     }
     heading(ui, "Meeting map");
     ui.label(number(words::plan_line(
-        map.conductor(),
+        map.conductor_said(),
         map.places.len(),
         map.links.len(),
         map.links.iter().filter(|link| link.2).count(),
@@ -708,13 +742,10 @@ fn small_map(ui: &mut Ui, map: &Map) {
     }
     for (number, place) in map.places.iter().enumerate() {
         let centre = at(number);
-        if place.me {
-            painter.circle(centre, 6.0, ember::GROUND, Stroke::new(2.0, ember::EMBER));
-        } else if place.conducts {
-            painter.circle_filled(centre, 6.0, ember::TEXT);
-        } else {
-            painter.circle(centre, 6.0, ember::PANEL, Stroke::new(1.5, ember::QUIET));
-        }
+        // Two things are said of a dot, and one of them may be both: its ring says
+        // whether it is this machine, and what it is filled with whether it conducts.
+        let (fill, ring) = dot_of(place);
+        painter.circle(centre, 6.0, fill, ring);
         let name = if place.me { "You" } else { place.name.as_str() };
         painter.text(
             centre + Vec2::new(0.0, 9.0),
@@ -725,6 +756,23 @@ fn small_map(ui: &mut Ui, map: &Map) {
         );
     }
     legend(ui);
+}
+
+/// What a place's dot on the map is filled with, and its ring.
+fn dot_of(place: &Place) -> (egui::Color32, Stroke) {
+    let fill = match (place.conducts, place.me) {
+        (true, _) => ember::TEXT,
+        (false, true) => ember::GROUND,
+        (false, false) => ember::PANEL,
+    };
+    let ring = if place.me {
+        Stroke::new(2.0, ember::EMBER)
+    } else if place.conducts {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.5, ember::QUIET)
+    };
+    (fill, ring)
 }
 
 /// What the lines and dots of the map mean, each beside one drawn as it is there.
@@ -1269,4 +1317,24 @@ fn pointed(ui: &Ui, past: &[Option<u32>], field: Rect, inner: Rect) {
     let at = anchor.anchor_size(Pos2::new(beside, field.top() + 2.0), said.size());
     painter.rect_filled(at.expand(2.0), CornerRadius::same(2), ember::PANEL);
     painter.galley(at.min, said, ember::TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dot_is_ringed_for_this_machine_and_filled_for_whoever_conducts_and_may_be_both() {
+        let place = |me, conducts| Place {
+            name: String::from("Ana"),
+            me,
+            conducts,
+        };
+        let mine = Stroke::new(2.0, ember::EMBER);
+        assert_eq!(dot_of(&place(true, true)), (ember::TEXT, mine));
+        assert_eq!(dot_of(&place(true, false)), (ember::GROUND, mine));
+        assert_eq!(dot_of(&place(false, true)), (ember::TEXT, Stroke::NONE));
+        let other = Stroke::new(1.5, ember::QUIET);
+        assert_eq!(dot_of(&place(false, false)), (ember::PANEL, other));
+    }
 }

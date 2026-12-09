@@ -413,6 +413,8 @@ pub struct Window {
     to_a_page: Option<usize>,
     /// Whether the details stand beside the meeting, and what of them is looked at.
     details: Drawer,
+    /// How much wider what the details drew was than the room they have.
+    details_spill: f32,
     chosen: details::Chosen,
     ticket_file: Option<String>,
     go: Going,
@@ -928,6 +930,7 @@ impl Window {
             chosen: details::Chosen::on(
                 setup.shot.as_ref().map(|shot| shot.tab).unwrap_or_default(),
             ),
+            details_spill: 0.0,
             details: if setup.shot.is_some() {
                 Drawer::Open
             } else {
@@ -1898,7 +1901,7 @@ impl Window {
 /// How wide the window is to begin with: room for a few pictures side by side.
 const WIDTH: f32 = 900.0;
 /// How wide the details are, beside the meeting.
-const DETAILS_WIDTH: f32 = 460.0;
+const DETAILS_WIDTH: f32 = 480.0;
 /// How wide the start screen's form is, the check of camera and microphone beside
 /// it, and the room between them.
 const FORM_WIDTH: f32 = 440.0;
@@ -1997,6 +2000,13 @@ fn fire(ui: &Ui, centre: Pos2, voices: usize, people: usize) {
 
 impl Window {
     /// Draw the window as things stand, and act on what was clicked.
+    /// How much wider what the details last drew was than the room they have: nothing,
+    /// unless they have to be scrolled sideways to be seen whole.
+    #[must_use]
+    pub const fn details_spill(&self) -> f32 {
+        self.details_spill
+    }
+
     pub fn draw(&mut self, ui: &mut Ui) {
         let view = self.session.view();
         self.leave_ticket(&view);
@@ -2065,35 +2075,24 @@ impl Window {
                 .resizable(false)
                 .frame(beside)
                 .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
+                    // Whatever is wider than the room there is can be scrolled to: no
+                    // page of them is ever cut off, however narrow the window.
+                    let room = ui.available_width();
+                    let drawn = egui::ScrollArea::both()
                         .id_salt("details")
+                        .auto_shrink(false)
                         .show(ui, |ui| {
+                            // What wraps, wraps at the room there is, not at no end.
+                            ui.set_max_width(room);
                             if inside {
                                 details::draw(ui, &view, &mut self.chosen, &own);
                             } else {
                                 details::lab_alone(ui, &own);
                             }
                         });
+                    self.details_spill = (drawn.content_size.x - drawn.inner_rect.width()).max(0.0);
                 });
-            if let Some(name) = self.chosen.camera.take() {
-                self.choose_camera(name);
-                // What was chosen is looked at: one's own picture, beside the meeting.
-                self.self_view = SelfView::Shown;
-            }
-            if let Some(name) = self.chosen.microphone.take() {
-                self.choose_microphone(name, Stage::In);
-            }
-            if let Some(name) = self.chosen.speaker.take() {
-                self.choose_speaker(name, Stage::In);
-            }
-            match self.chosen.asked.take() {
-                Some(details::Ask::TrySpeaker) => {
-                    crate::check::try_speaker(self.bench.devices().speaker);
-                }
-                Some(details::Ask::MoveSomeone) => self.session.order(Order::Move),
-                Some(details::Ask::Rebalance) => self.session.order(Order::Rebalance),
-                None => {}
-            }
+            self.do_what_was_chosen();
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match view.stage {
@@ -2103,6 +2102,29 @@ impl Window {
         });
         self.picture(ui.ctx());
         self.go_in(view.stage);
+    }
+
+    /// Do what was chosen or asked for in the details as they were last drawn.
+    fn do_what_was_chosen(&mut self) {
+        if let Some(name) = self.chosen.camera.take() {
+            self.choose_camera(name);
+            // What was chosen is looked at: one's own picture, beside the meeting.
+            self.self_view = SelfView::Shown;
+        }
+        if let Some(name) = self.chosen.microphone.take() {
+            self.choose_microphone(name, Stage::In);
+        }
+        if let Some(name) = self.chosen.speaker.take() {
+            self.choose_speaker(name, Stage::In);
+        }
+        match self.chosen.asked.take() {
+            Some(details::Ask::TrySpeaker) => {
+                crate::check::try_speaker(self.bench.devices().speaker);
+            }
+            Some(details::Ask::MoveSomeone) => self.session.order(Order::Move),
+            Some(details::Ask::Rebalance) => self.session.order(Order::Rebalance),
+            None => {}
+        }
     }
 
     /// Go in without a click, once, if that was asked and there is a name to go in
