@@ -4,7 +4,7 @@
 //! added as fields later.
 
 use crate::fields::{DecodeError, Writer, fields, push};
-use crate::names::PLAN_ALIAS;
+use crate::names::MEDIA_ALIAS_END;
 use crate::sign::{Kind, PublicKey, Sealed, Signer, Verifier, seal};
 use crate::{MediaTrack, MeetingTag, ParticipantId, Redacted, Track};
 use palaver_moq_wire::Value;
@@ -14,8 +14,7 @@ const CONDUCTOR: u64 = 1;
 const STAMP: u64 = 2;
 const MEMBER: u64 = 3;
 const AUDIO_TOP_N: u64 = 4;
-const NEXT_SMALL_ALIAS: u64 = 6;
-const NEXT_WIDE_ALIAS: u64 = 8;
+// 6 and 8 were the next aliases to give, when aliases were given in turn.
 const PEERING: u64 = 5;
 const AUDIO_LINK: u64 = 7;
 const SUCCESSOR: u64 = 9;
@@ -78,11 +77,6 @@ pub struct AssignedTrack {
     pub alias: u64,
 }
 
-/// Aliases below this are the small ones: at most two bytes in a packet, and one byte below
-/// 128. The conductor keeps them for audio, whose packets are small. Other tracks get
-/// aliases from here up.
-pub const WIDE_ALIAS_START: u64 = 1 << 14;
-
 /// A pair of nodes: a planned connection, or a link of the audio overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge(pub ParticipantId, pub ParticipantId);
@@ -108,12 +102,6 @@ pub struct Plan {
     pub audio_placing: Vec<Edge>,
     /// The N of top-N audio selection.
     pub audio_top_n: u64,
-    /// The next small alias and the next wide alias to assign: each one more than any
-    /// given so far, to a member still here or not. An alias is never given twice in a
-    /// meeting, so a late packet of a track that has gone cannot be taken for another's.
-    /// Carried in the plan so that a new conductor carries on from them.
-    pub next_small_alias: u64,
-    pub next_wide_alias: u64,
     /// Who takes over as conductor, in order.
     pub successors: Vec<ParticipantId>,
     /// The conductor is handing over: the first successor is to take the next term now,
@@ -208,8 +196,6 @@ impl Plan {
         w.bytes(CONDUCTOR, self.conductor.as_bytes());
         w.int(STAMP, self.stamp.group_id());
         w.int(AUDIO_TOP_N, self.audio_top_n);
-        w.int(NEXT_SMALL_ALIAS, self.next_small_alias);
-        w.int(NEXT_WIDE_ALIAS, self.next_wide_alias);
         for m in &members {
             w.bytes(MEMBER, m);
         }
@@ -240,10 +226,9 @@ impl Plan {
     ///
     /// Fails if the payload is not well-formed fields, a required field is missing, a field
     /// has a value that is not allowed, a list is over its limit, two tracks share an alias,
-    /// or an alias is not below the next one to give.
+    /// or an alias is too large for a media track.
     pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
         let (mut conductor, mut stamp, mut audio_top_n) = (None, None, None);
-        let (mut next_small_alias, mut next_wide_alias) = (None, None);
         let (mut roster, mut peerings, mut audio_overlay, mut successors) =
             (vec![], vec![], vec![], vec![]);
         let (mut audio_retiring, mut audio_placing) = (vec![], vec![]);
@@ -254,8 +239,6 @@ impl Plan {
                 (CONDUCTOR, Value::Bytes(b)) => conductor = ParticipantId::new(b),
                 (STAMP, Value::Int(v)) => stamp = Some(PlanStamp::from_group_id(v)),
                 (AUDIO_TOP_N, Value::Int(v)) => audio_top_n = Some(v),
-                (NEXT_SMALL_ALIAS, Value::Int(v)) => next_small_alias = Some(v),
-                (NEXT_WIDE_ALIAS, Value::Int(v)) => next_wide_alias = Some(v),
                 (MEMBER, Value::Bytes(b)) => {
                     push(&mut roster, Member::decode(b)?, "too many members")?;
                 }
@@ -283,10 +266,7 @@ impl Plan {
                 _ => {}
             }
         }
-        let next_small_alias = next_small_alias.ok_or(DecodeError::Missing("next small alias"))?;
-        let next_wide_alias = next_wide_alias.ok_or(DecodeError::Missing("next wide alias"))?;
-        // Every alias stands for one track, lies in the range for plan-assigned aliases, and
-        // is below the next one to give.
+        // Every alias stands for one track, and lies in the range for media tracks.
         let mut aliases: Vec<u64> = roster
             .iter()
             .flat_map(|member: &Member| &member.tracks)
@@ -296,15 +276,10 @@ impl Plan {
         if aliases.windows(2).any(|pair| pair.first() == pair.get(1)) {
             return Err(DecodeError::Invalid("two tracks have the same alias"));
         }
-        let in_range = |alias: &u64| {
-            if *alias < WIDE_ALIAS_START {
-                *alias < next_small_alias
-            } else {
-                *alias < next_wide_alias && *alias < PLAN_ALIAS
-            }
-        };
-        if !aliases.iter().all(in_range) {
-            return Err(DecodeError::Invalid("an alias is not below the next one"));
+        if aliases.iter().any(|alias| *alias >= MEDIA_ALIAS_END) {
+            return Err(DecodeError::Invalid(
+                "an alias is too large for a media track",
+            ));
         }
         Ok(Self {
             stamp: stamp.ok_or(DecodeError::Missing("stamp"))?,
@@ -315,8 +290,6 @@ impl Plan {
             audio_retiring,
             audio_placing,
             audio_top_n: audio_top_n.ok_or(DecodeError::Missing("audio top-N"))?,
-            next_small_alias,
-            next_wide_alias,
             successors,
             handing_over,
         })
@@ -462,6 +435,7 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PLAN_ALIAS;
     use crate::sign::fake::{FakeIdentity, FakeVerifier};
 
     fn meeting() -> MeetingTag {
@@ -502,7 +476,7 @@ mod tests {
                 },
                 AssignedTrack {
                     track: camera(),
-                    alias: WIDE_ALIAS_START + u64::from(seed),
+                    alias: (1 << 14) + u64::from(seed),
                 },
             ],
         }
@@ -532,8 +506,6 @@ mod tests {
             audio_retiring: vec![Edge(id_of(1), id_of(4))],
             audio_placing: vec![],
             audio_top_n: 3,
-            next_small_alias: 10,
-            next_wide_alias: WIDE_ALIAS_START + 10,
             successors: vec![id_of(2), id_of(3)],
             handing_over: false,
         }
@@ -568,8 +540,6 @@ mod tests {
         let mut w = Writer::default();
         w.int(STAMP, 1);
         w.int(AUDIO_TOP_N, 3);
-        w.int(NEXT_SMALL_ALIAS, 0);
-        w.int(NEXT_WIDE_ALIAS, WIDE_ALIAS_START);
         assert_eq!(
             Plan::decode(&w.finish()),
             Err(DecodeError::Missing("conductor"))
@@ -578,8 +548,6 @@ mod tests {
         let conductor = id_of(1);
         w.bytes(CONDUCTOR, conductor.as_bytes());
         w.int(AUDIO_TOP_N, 3);
-        w.int(NEXT_SMALL_ALIAS, 0);
-        w.int(NEXT_WIDE_ALIAS, WIDE_ALIAS_START);
         assert_eq!(
             Plan::decode(&w.finish()),
             Err(DecodeError::Missing("stamp"))
@@ -587,10 +555,9 @@ mod tests {
         let mut w = Writer::default();
         w.bytes(CONDUCTOR, conductor.as_bytes());
         w.int(STAMP, 1);
-        w.int(AUDIO_TOP_N, 3);
         assert_eq!(
             Plan::decode(&w.finish()),
-            Err(DecodeError::Missing("next small alias"))
+            Err(DecodeError::Missing("audio top-N"))
         );
     }
 
@@ -745,34 +712,29 @@ mod tests {
     }
 
     #[test]
-    fn aliases_must_be_distinct_and_below_the_next_one_of_their_range() {
+    fn aliases_must_be_distinct_and_in_the_range_for_media_tracks() {
         let mut twice = sample();
         twice.roster[2].tracks[0].alias = twice.roster[0].tracks[0].alias;
         assert_eq!(
             Plan::decode(&twice.encode()),
             Err(DecodeError::Invalid("two tracks have the same alias"))
         );
-        for (member, track, alias) in [
-            (3, 0, 10),                    // a small alias not below the next small one
-            (3, 1, WIDE_ALIAS_START + 10), // a wide one not below the next wide one
-            (3, 1, PLAN_ALIAS + 5),        // in the range kept for control tracks
-        ] {
+        // Five bytes or more in a packet, or in the range kept for control tracks.
+        for alias in [MEDIA_ALIAS_END, PLAN_ALIAS + 5] {
             let mut beyond = sample();
-            beyond.roster[member].tracks[track].alias = alias;
-            beyond.next_wide_alias = beyond.next_wide_alias.max(alias.min(PLAN_ALIAS + 9));
-            if alias == WIDE_ALIAS_START + 10 {
-                beyond.next_wide_alias = WIDE_ALIAS_START + 10;
-            }
+            beyond.roster[3].tracks[1].alias = alias;
             assert_eq!(
                 Plan::decode(&beyond.encode()),
-                Err(DecodeError::Invalid("an alias is not below the next one")),
+                Err(DecodeError::Invalid(
+                    "an alias is too large for a media track"
+                )),
                 "alias {alias}"
             );
         }
-        // Gaps are fine: tracks that went took their aliases with them.
-        let mut gaps = sample();
-        gaps.roster[3].tracks[0].alias = 9;
-        assert_eq!(Plan::decode(&gaps.encode()), Ok(gaps));
+        // The largest there is, is fine.
+        let mut last = sample();
+        last.roster[3].tracks[0].alias = MEDIA_ALIAS_END - 1;
+        assert_eq!(Plan::decode(&last.encode()), Ok(last));
         // A member with no tracks is fine.
         let mut silent = sample();
         silent.roster[1].tracks.clear();
@@ -795,14 +757,10 @@ mod tests {
     #[test]
     fn the_plan_says_which_alias_stands_for_a_track() {
         let plan = sample();
-        assert_eq!(
-            plan.alias_of(&mic().of(id_of(3)), &FakeVerifier),
-            Some(3),
-            "one byte on the wire"
-        );
+        assert_eq!(plan.alias_of(&mic().of(id_of(3)), &FakeVerifier), Some(3));
         assert_eq!(
             plan.alias_of(&camera().of(id_of(3)), &FakeVerifier),
-            Some(WIDE_ALIAS_START + 3)
+            Some((1 << 14) + 3)
         );
         // A node the plan does not list, and a track it does not list, may not be sent.
         assert_eq!(plan.alias_of(&mic().of(id_of(9)), &FakeVerifier), None);

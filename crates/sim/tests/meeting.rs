@@ -394,9 +394,9 @@ fn a_speaker_is_heard_by_everyone_else_over_the_plans_tree() {
     assert_eq!(m.heard_by(3), [], "nobody hears themselves");
     // Each frame crossed each of the seven tree links once.
     assert_eq!(m.stats().audio_sent - before, 50 * 7);
-    // Everyone agrees on the alias, and it is small.
+    // Everyone agrees on the alias, and it is four bytes in a packet at the most.
     let alias = m.microphone_alias(0, 3).unwrap();
-    assert!(alias < 128);
+    assert!(alias < palaver_proto::MEDIA_ALIAS_END);
     assert!((0..8).all(|node| m.microphone_alias(node, 3) == Some(alias)));
     assert_eq!(m.stats().sessions_closed, 0);
 }

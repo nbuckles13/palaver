@@ -126,6 +126,9 @@ pub enum Track {
     Plan,
 }
 
+/// Every alias of a media track is below this: four bytes in a packet at the most.
+pub const MEDIA_ALIAS_END: u64 = 1 << 28;
+
 /// The alias of the plan track.
 pub const PLAN_ALIAS: u64 = 1 << 61;
 /// Set in the alias of every report track.
@@ -171,6 +174,37 @@ pub struct MediaTrack {
 }
 
 impl MediaTrack {
+    /// The alias of this track as `participant`'s: a number made of whose track it
+    /// is and what it is called, and of nothing else.
+    ///
+    /// So whoever conducts gives a track the same alias, with nothing to carry over
+    /// from the conductor before; and two pieces of a meeting that was cut in two,
+    /// each with its conductor, never give one alias to two tracks, which would have
+    /// to be put right when they come together. A track that goes and comes back has
+    /// the alias it had.
+    ///
+    /// Two tracks can still come to one number: one time in some tens of thousands
+    /// of meetings. Whoever conducts then asks again with the next `attempt`, from
+    /// nought, for the one it comes to second.
+    #[must_use]
+    pub fn alias_for(&self, participant: &ParticipantId, attempt: u64) -> u64 {
+        // FNV-1a, over the fields with their lengths, so that no two run together.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut take = |bytes: &[u8]| {
+            let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            for byte in length.to_be_bytes().iter().chain(bytes) {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        take(participant.as_bytes());
+        take(&[u8::from(self.audio)]);
+        take(self.source.as_bytes());
+        take(&self.rendition);
+        take(&attempt.to_be_bytes());
+        (hash ^ (hash >> 28) ^ (hash >> 56)) % MEDIA_ALIAS_END
+    }
+
     /// Whether this is the track `other` is, whatever each says of its shape: a track
     /// is the one its name says.
     #[must_use]
@@ -712,6 +746,54 @@ mod tests {
         assert_eq!(track.participant(), Some(&participant));
         assert_eq!(Track::Plan.media(), None);
         assert_eq!(Track::Plan.participant(), None);
+    }
+
+    #[test]
+    fn a_tracks_alias_is_made_of_whose_it_is_and_what_it_is_called() {
+        let id = |seed: u8| ParticipantId::new(&[seed; 16]).unwrap();
+        let mic = media(true, Source::Main, "opus");
+        let alias = mic.alias_for(&id(1), 0);
+        // The same wherever and whenever it is worked out, and four bytes at the most.
+        assert_eq!(alias, mic.alias_for(&id(1), 0));
+        // (Written out: nodes that made it differently could not share a meeting.)
+        assert_eq!(alias, 50_037_999);
+        // Another's, another track, another source or another try is another.
+        let mut all = vec![
+            alias,
+            mic.alias_for(&id(2), 0),
+            mic.alias_for(&id(1), 1),
+            media(false, Source::Main, "opus").alias_for(&id(1), 0),
+            media(true, Source::Screen, "opus").alias_for(&id(1), 0),
+            media(true, Source::Main, "opus2").alias_for(&id(1), 0),
+        ];
+        assert!(all.iter().all(|alias| *alias < MEDIA_ALIAS_END));
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 6);
+        // A shape is not of the name: the track is the same one whatever its pictures.
+        let shaped = MediaTrack {
+            shape: Some(Shape {
+                width: 640,
+                height: 360,
+                per_second: 30,
+                bitrate: 500_000,
+            }),
+            ..media(false, Source::Main, "360p")
+        };
+        assert_eq!(
+            shaped.alias_for(&id(1), 0),
+            media(false, Source::Main, "360p").alias_for(&id(1), 0)
+        );
+        // Among the tracks of a large meeting, none comes to another's.
+        let mut many: Vec<u64> = (0..=255u8)
+            .flat_map(|seed| {
+                let tracks = [mic.clone(), media(false, Source::Main, "360p")];
+                tracks.map(|track| track.alias_for(&id(seed), 0))
+            })
+            .collect();
+        many.sort_unstable();
+        many.dedup();
+        assert_eq!(many.len(), 512);
     }
 
     #[test]

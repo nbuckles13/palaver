@@ -19,7 +19,7 @@
 
 use palaver_proto::{
     AssignedTrack, DecodeError, Edge, Link, MediaTrack, MeetingTag, Member, ParticipantId, Plan,
-    PlanStamp, Redacted, Report, Signer, Timestamp, Verifier, WIDE_ALIAS_START,
+    PlanStamp, Redacted, Report, Signer, Timestamp, Verifier,
 };
 pub use palaver_topology::Rule;
 use palaver_topology::{Input, ReportedLink, Wiring, a_move, retiring, wire};
@@ -148,6 +148,9 @@ fn same_for_planning(old: &Report, new: &Report) -> bool {
         && old.unreachable == new.unreachable
         && paths(old) == paths(new)
 }
+
+/// How many aliases are tried for a track before it is left without one.
+const ALIAS_TRIES: u64 = 64;
 
 /// One node's control-plane state.
 pub struct Node<S, V> {
@@ -651,16 +654,14 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         changed
     }
 
-    /// Give every track on offer in `roster` an alias, and return the next small and the next
-    /// wide alias to give.
+    /// Give every track on offer in `roster` an alias.
     ///
-    /// A track keeps the alias it has; a new one takes the next: a small alias for audio,
-    /// whose packets are small, a wide one otherwise. An alias is never given twice, even
-    /// after its track or its member has gone.
-    fn assign_aliases(
-        &self,
-        roster: &mut [(ParticipantId, Member, Vec<MediaTrack>)],
-    ) -> (u64, u64) {
+    /// A track keeps the alias it has in the plan held. A new one takes the alias made
+    /// of whose it is and what it is called ([`MediaTrack::alias_for`]): the same
+    /// whoever conducts, so that nothing has to be carried from one conductor to the
+    /// next, or put right when two pieces of a meeting come together. In the rare case
+    /// that it is another track's already, the next try is taken.
+    fn assign_aliases(&self, roster: &mut [(ParticipantId, Member, Vec<MediaTrack>)]) {
         let held_tracks: BTreeMap<ParticipantId, &[AssignedTrack]> = self
             .plan
             .iter()
@@ -672,10 +673,16 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 )
             })
             .collect();
-        let (mut next_small_alias, mut next_wide_alias) = match &self.plan {
-            Some(held) => (held.next_small_alias, held.next_wide_alias),
-            None => (0, WIDE_ALIAS_START),
-        };
+        // What is kept is kept whatever else is offered: those are taken first.
+        let mut taken: BTreeSet<u64> = roster
+            .iter()
+            .flat_map(|(id, _, offered)| {
+                let held = held_tracks.get(id).copied().unwrap_or(&[]);
+                held.iter()
+                    .filter(|held| offered.iter().any(|track| held.track.same_name(track)))
+                    .map(|held| held.alias)
+            })
+            .collect();
         for (id, member, offered) in roster {
             let held = held_tracks.get(id).copied().unwrap_or(&[]);
             for track in offered.iter() {
@@ -686,28 +693,24 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 {
                     continue; // offered twice
                 }
-                let alias =
-                    if let Some(assigned) = held.iter().find(|held| held.track.same_name(track)) {
-                        assigned.alias
-                    } else {
-                        // When the small ones run out, audio takes wide ones too.
-                        let small = track.audio && next_small_alias < WIDE_ALIAS_START;
-                        let next = if small {
-                            &mut next_small_alias
-                        } else {
-                            &mut next_wide_alias
-                        };
-                        let alias = *next;
-                        *next = next.saturating_add(1);
-                        alias
-                    };
+                let kept = held.iter().find(|held| held.track.same_name(track));
+                let fresh = || {
+                    (0..ALIAS_TRIES)
+                        .map(|attempt| track.alias_for(id, attempt))
+                        .find(|alias| !taken.contains(alias))
+                };
+                // A track with no alias after so many tries is not in the plan, and
+                // cannot be sent: it does not happen.
+                let Some(alias) = kept.map(|kept| kept.alias).or_else(fresh) else {
+                    continue;
+                };
+                taken.insert(alias);
                 member.tracks.push(AssignedTrack {
                     track: track.clone(),
                     alias,
                 });
             }
         }
-        (next_small_alias, next_wide_alias)
     }
 
     /// The plan the conductor would issue at `now`, with the stamp left for the caller: the
@@ -778,7 +781,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         unreachable
             .retain(|pair| !self.lost.contains_key(&pair.0) && !self.lost.contains_key(&pair.1));
         roster.sort_by(|a, b| a.0.cmp(&b.0));
-        let (next_small_alias, next_wide_alias) = self.assign_aliases(&mut roster);
+        self.assign_aliases(&mut roster);
         let (previous_peerings, previous_audio_overlay) = match &self.plan {
             Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
             None => (Vec::new(), Vec::new()),
@@ -815,8 +818,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             audio_retiring,
             audio_placing: wiring.placing,
             audio_top_n: AUDIO_TOP_N,
-            next_small_alias,
-            next_wide_alias,
             handing_over: handing && !successors.is_empty(),
             successors,
         }
@@ -1101,8 +1102,6 @@ mod tests {
             audio_retiring: vec![],
             audio_placing: vec![],
             audio_top_n: 3,
-            next_small_alias: 0,
-            next_wide_alias: WIDE_ALIAS_START,
             successors: successors.iter().map(|s| id_of(*s)).collect(),
             handing_over: false,
         };
@@ -1967,8 +1966,6 @@ mod tests {
             audio_retiring: vec![],
             audio_placing: vec![],
             audio_top_n: 3,
-            next_small_alias: 0,
-            next_wide_alias: WIDE_ALIAS_START,
             successors: vec![],
             handing_over: false,
         };
@@ -2063,30 +2060,49 @@ mod tests {
     }
 
     #[test]
-    fn every_track_a_node_offers_gets_an_alias_small_for_audio_and_wide_for_the_rest() {
+    fn every_track_a_node_offers_gets_the_alias_made_of_whose_it_is_and_its_name() {
         let [c, _] = two_with_tracks();
-        let plan = c.plan().unwrap();
-        let mut small = vec![];
-        let mut wide = vec![];
+        let mut all = vec![];
         for seed in [1, 2] {
-            small.push(alias(&c, seed, &mic()).unwrap());
-            wide.push(alias(&c, seed, &video("180p")).unwrap());
-            wide.push(alias(&c, seed, &video("1080p")).unwrap());
+            for track in [mic(), video("180p"), video("1080p")] {
+                let given = alias(&c, seed, &track).unwrap();
+                assert_eq!(given, track.alias_for(&id_of(seed), 0), "{seed}");
+                all.push(given);
+            }
         }
-        small.sort_unstable();
-        wide.sort_unstable();
-        // Microphones take 0 and 1: one byte in every audio packet.
-        assert_eq!(small, [0, 1]);
-        assert_eq!(
-            wide,
-            (WIDE_ALIAS_START..WIDE_ALIAS_START + 4).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            (plan.next_small_alias, plan.next_wide_alias),
-            (2, WIDE_ALIAS_START + 4)
-        );
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 6);
         // A track nobody offered has none.
         assert_eq!(alias(&c, 2, &video("720p")), None);
+    }
+
+    #[test]
+    fn an_alias_that_is_another_tracks_already_gives_way_to_the_next_try() {
+        // The plan held gives 2's microphone the alias 1's camera would come to.
+        let [mut c, mut j] = two_with_tracks();
+        let screen = MediaTrack {
+            source: palaver_proto::Source::Screen,
+            ..video("1080p")
+        };
+        let wanted = screen.alias_for(&id_of(1), 0);
+        let mut held = c.plan().unwrap().clone();
+        held.roster[1].tracks[0].alias = wanted;
+        c.plan = Some(held);
+        let mut offered = c.view().tracks.clone();
+        offered.push(screen.clone());
+        c.set_view(LocalView {
+            tracks: offered,
+            ..c.view().clone()
+        });
+        report(&mut j, &mut c, at(1000));
+        let plan = issued(c.poll(at(1000)));
+        // The one that had it keeps it; the newcomer takes its second try.
+        assert_eq!(plan.roster[1].tracks[0].alias, wanted);
+        assert_eq!(
+            plan.alias_of(&screen.of(id_of(1)), &FakeVerifier),
+            Some(screen.alias_for(&id_of(1), 1))
+        );
     }
 
     #[test]
@@ -2112,7 +2128,7 @@ mod tests {
         let plan = issued(c.poll(at(1000)));
         assert_eq!(
             plan.alias_of(&screen.of(id_of(2)), &FakeVerifier),
-            Some(WIDE_ALIAS_START + 4)
+            Some(screen.alias_for(&id_of(2), 0))
         );
         assert_eq!(aliases(&c), before);
     }
@@ -2142,12 +2158,13 @@ mod tests {
             report(&mut j, &mut c, at(when));
             let plan = issued(c.poll(at(when)));
             assert_eq!(listed(&plan), Some(bitrate));
-            assert_eq!(plan.next_wide_alias, WIDE_ALIAS_START + 4, "no new alias");
+            let tracks = plan.roster.iter().map(|member| member.tracks.len());
+            assert_eq!(tracks.sum::<usize>(), 6, "no new alias");
         }
     }
 
     #[test]
-    fn an_alias_is_not_given_again_after_its_track_or_its_member_has_gone() {
+    fn a_track_or_a_member_that_goes_and_comes_back_has_the_alias_it_had() {
         let [mut c, mut j] = two_with_tracks();
         let old_mic = alias(&c, 2, &mic()).unwrap();
         let old_low = alias(&c, 2, &video("180p")).unwrap();
@@ -2159,11 +2176,10 @@ mod tests {
         offers(&mut j, &[mic(), video("1080p"), video("180p")]);
         report(&mut j, &mut c, at(2000));
         drain(&mut c, at(2000));
-        let new_low = alias(&c, 2, &video("180p")).unwrap();
-        assert!(new_low > old_low);
+        assert_eq!(alias(&c, 2, &video("180p")), Some(old_low));
         assert_eq!(alias(&c, 2, &mic()), Some(old_mic), "untouched");
 
-        // 2 leaves and comes back: all its tracks get new aliases.
+        // 2 leaves and comes back: its tracks are the ones they were.
         let tracks = c.view().tracks.clone();
         c.set_view(LocalView {
             tracks: tracks.clone(),
@@ -2178,9 +2194,8 @@ mod tests {
             ..LocalView::default()
         });
         drain(&mut c, at(9000));
-        let returned = alias(&c, 2, &mic()).unwrap();
-        assert!(returned > old_mic, "{returned}");
-        assert!(alias(&c, 2, &video("180p")).unwrap() > new_low);
+        assert_eq!(alias(&c, 2, &mic()), Some(old_mic));
+        assert_eq!(alias(&c, 2, &video("180p")), Some(old_low));
     }
 
     #[test]
@@ -2191,7 +2206,6 @@ mod tests {
         drain(&mut c, at(0));
         let plan = c.plan().unwrap();
         assert_eq!(plan.roster[0].tracks.len(), 1);
-        assert_eq!(plan.next_small_alias, 1);
     }
 
     #[test]

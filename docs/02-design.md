@@ -284,7 +284,7 @@ catalog track lists each participant's available tracks.
 - **Phase 1 fields**. Report: public key, name, sequence number, links held (peer,
   RTT, the address the peer is seen at), unreachable peers, last plan applied, up to eight addresses. Plan: term and generation, conductor, roster,
   peerings, audio overlay tree and N, successor list, each member's tracks with their
-  aliases, and the next free aliases. Report also: the media tracks the node can send. The rest of the lists above arrives as
+  aliases. Report also: the media tracks the node can send. The rest of the lists above arrives as
   new field numbers.
 - **Everyone holds the whole plan; transit khefs and successors hold all reports.**
 - No gossip library: one conductor means nothing to agree on, and 50 nodes are few enough to
@@ -969,15 +969,23 @@ A **profile** of MoQT, deliberately small:
   - *Offer*: a node's report lists every media track it can send, including those it is
     not sending now (all simulcast renditions, a screen share not yet started); at most 32.
   - *Assign*: the plan gives each offered track an alias, listed under its member. A
-    track keeps its alias for as long as it is offered. A new track takes the next free
-    one; an alias is never given twice in a meeting (the plan carries the next free numbers,
-    so a later conductor carries on from them), so a late packet of a track that has gone
-    cannot be taken for another's.
-  - *Size is the conductor's policy*, since the alias is in every packet: a number up to
-    127 takes one byte, up to 16,383 two. Audio tracks, whose packets are about 80 bytes,
-    are given the small ones (one byte for the first 128 audio tracks of a meeting); every
-    other track takes numbers from 16,384 up (three bytes), which is nothing to a video
-    packet. The policy can change without khefs changing.
+    track keeps its alias for as long as it is offered.
+  - *The alias is made of whose track it is and what it is called*: a 28-bit hash of the
+    participant's id and the track's name. So whoever conducts gives a track the same
+    alias, with nothing to carry from one conductor to the next; and two pieces of a
+    meeting that was cut in two, each with its conductor, cannot give one alias to two
+    tracks. (When aliases were given in turn, 0, 1, 2…, they did, and when the pieces
+    came together an alias changed its meaning under the khefs that held it: sessions
+    closed over it, and a listener could be left hearing nothing.) A track that goes
+    and comes back has the alias it had.
+  - *Two tracks coming to one alias* is one meeting in some tens of thousands (a few
+    hundred tracks against 2^28 numbers). The conductor then gives the second the
+    alias its name makes with a second try, and so on. Nothing else depends on the
+    alias being the one the name makes: a khef takes it from the plan.
+  - *Size*: the alias is in every packet. A 28-bit number takes four bytes, where the
+    first 128 audio tracks used to take one: three bytes more in an audio packet of
+    about 80, some 1.2 kbit/s for each voice on each link. The policy can change
+    without khefs changing.
   - *Khefs do not choose or check*: they look the alias up in the plan when they announce
     a track, and forward. A track that is not in the plan has no alias and cannot be sent,
     so this is also where a cap on what a member may publish will live.
