@@ -736,23 +736,34 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             set(view, |view| view.moved = Some(said));
         }
         Order::Rebalance => {
-            let many = participant.control().rebalance().await;
-            let said = crate::words::rebalanced_said(many);
+            let who = participant.control().rebalance().await;
+            let name_of = name_in(&participant.control().status().borrow());
+            let who: Option<Vec<String>> = who.map(|who| who.iter().map(name_of).collect());
+            let said = crate::words::rebalanced_said(who.as_deref());
             set(view, |view| view.moved = Some(said));
         }
         _ => {}
     }
 }
 
+/// The name `status` has for each of the meeting, or "someone".
+fn name_in(status: &Status) -> impl Fn(&ParticipantId) -> String + use<> {
+    let names: Vec<(ParticipantId, String)> = status
+        .roster
+        .iter()
+        .zip(&status.names)
+        .map(|(id, name)| (id.clone(), name.reveal().clone()))
+        .collect();
+    move |id| {
+        let name = names.iter().find(|(known, _)| known == id);
+        name.map_or_else(|| String::from("someone"), |(_, name)| name.clone())
+    }
+}
+
 /// As conductor, move someone in the meeting's wiring; what to say came of it.
 async fn move_someone(participant: &Participant) -> String {
     let moved = participant.control().move_someone().await;
-    let status = participant.control().status().borrow().clone();
-    let name_of = |id: &ParticipantId| {
-        let place = status.roster.iter().position(|member| member == id);
-        let name = place.and_then(|place| status.names.get(place));
-        name.map_or_else(|| String::from("someone"), |name| name.reveal().clone())
-    };
+    let name_of = name_in(&participant.control().status().borrow());
     moved.map_or_else(
         || String::from(crate::words::NO_MOVE),
         |[who, from, to]| crate::words::moved_said(&name_of(&who), &name_of(&from), &name_of(&to)),

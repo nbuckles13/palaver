@@ -1063,8 +1063,13 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     // And beside it, to have the whole tree put in shape.
     desk.click(words::REBALANCE);
     assert!(matches!(desk.order(), Some(Order::Rebalance)));
-    let said = words::rebalanced_said(Some(2));
-    assert_eq!(said, "2 are being moved nearer the middle.");
+    let who = [String::from("Cy"), String::from("Dee"), String::from("Eve")];
+    assert_eq!(
+        words::rebalanced_said(Some(&who[..1])),
+        "Cy is being moved nearer the middle."
+    );
+    let said = words::rebalanced_said(Some(&who));
+    assert_eq!(said, "Cy, Dee and Eve are being moved nearer the middle.");
     desk.show(|view| view.moved = Some(said.clone()));
     assert!(desk.shows(&said));
 }

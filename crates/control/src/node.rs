@@ -250,9 +250,9 @@ impl<S: Signer, V: Verifier> Node<S, V> {
 
     /// As conductor: rebalance the audio tree. Everyone at its edge is treated as new,
     /// this once: whoever could hang nearer the middle is moved there, as a newcomer
-    /// is, and loses nothing on the way. Says how many are to be moved; `None` if this
-    /// node does not conduct or a move is still under way.
-    pub fn rebalance(&mut self, now: Timestamp) -> Option<usize> {
+    /// is, and loses nothing on the way. Says who is to be moved; `None` if this node
+    /// does not conduct or a move is still under way.
+    pub fn rebalance(&mut self, now: Timestamp) -> Option<Vec<ParticipantId>> {
         let term = self.conducting.as_ref()?.term;
         let held = self.plan.as_ref()?;
         let busy = !held.audio_retiring.is_empty() || !held.audio_placing.is_empty();
@@ -262,16 +262,25 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         self.unsettle = true;
         let draft = self.draft(term, now);
         let tree = &self.plan.as_ref()?.audio_overlay;
-        let moved = draft
+        // Of a new link, the one moved is the end that kept none of its old ones.
+        let kept = |who: &ParticipantId| {
+            let of = |edge: &&Edge| edge.0 == *who || edge.1 == *who;
+            tree.iter()
+                .filter(of)
+                .any(|edge| draft.audio_overlay.contains(edge))
+        };
+        let new = draft
             .audio_overlay
             .iter()
             .filter(|edge| !tree.contains(edge));
-        let many = moved.count().saturating_add(draft.audio_placing.len());
-        self.unsettle = many > 0;
-        if let Some(conducting) = self.conducting.as_mut().filter(|_| many > 0) {
+        let moved = new.map(|Edge(one, other)| if kept(one) { other } else { one });
+        let placed = draft.audio_placing.iter().map(|Edge(who, _)| who);
+        let who: Vec<ParticipantId> = moved.chain(placed).cloned().collect();
+        self.unsettle = !who.is_empty();
+        if let Some(conducting) = self.conducting.as_mut().filter(|_| !who.is_empty()) {
             conducting.stale = true;
         }
-        Some(many)
+        Some(who)
     }
 
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
