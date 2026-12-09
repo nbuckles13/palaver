@@ -706,8 +706,22 @@ fn rebalanced(seed: u64) {
     // Asked, whoever is at the edge is hung nearer the middle: a layer at each asking,
     // until there is nobody left to move.
     let mut asked = 0;
-    while m.rebalance(0) != Some(0) {
+    loop {
+        let before = m.plan_of(0).unwrap().audio_overlay.clone();
+        let moved = m.rebalance(0).unwrap_or_default();
+        if m.plan_of(0).unwrap().audio_overlay == before && moved.is_empty() {
+            break;
+        }
         talk(&mut m, 60);
+        // Whoever was said to be moved was at the edge, and hangs elsewhere now.
+        let after = &m.plan_of(0).unwrap().audio_overlay;
+        for who in moved {
+            let id = Meeting::id_of(who);
+            let of = |edge: &&Edge| edge.0 == id || edge.1 == id;
+            let was: Vec<&Edge> = before.iter().filter(of).collect();
+            assert_eq!(was.len(), 1, "seed {seed}: {who} was not at the edge");
+            assert!(!after.contains(was[0]), "seed {seed}: {who} did not move");
+        }
         asked += 1;
         assert!(asked < 10, "seed {seed}: never done");
     }

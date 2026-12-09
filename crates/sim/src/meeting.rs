@@ -350,13 +350,13 @@ impl Meeting {
             .unwrap_or_default()
     }
 
-    /// Ask `node`, as conductor, to rebalance the audio tree: how many are to be moved,
-    /// or `None` if it does not conduct or a move is under way.
-    pub fn rebalance(&mut self, node: NodeId) -> Option<usize> {
+    /// Ask `node`, as conductor, to rebalance the audio tree: who is to be moved, or
+    /// `None` if it does not conduct or a move is under way.
+    pub fn rebalance(&mut self, node: NodeId) -> Option<Vec<NodeId>> {
         let now = self.world.now();
-        let many = self.nodes.get_mut(&node)?.node.rebalance(now);
+        let who = self.nodes.get_mut(&node)?.node.rebalance(now);
         self.carry_out(node);
-        many
+        who.map(|who| who.iter().filter_map(|who| self.node_of(who)).collect())
     }
 
     /// Ask `node`, as conductor, to move someone in the audio tree: who, from whom and
