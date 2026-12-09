@@ -288,6 +288,8 @@ pub struct Session {
     seen_request_ids: BTreeSet<u64>,
     /// Aliases of the tracks the peer publishes to us.
     their_aliases: BTreeSet<u64>,
+    /// What each track the peer announced, and we took, is called: by its alias.
+    their_names: BTreeMap<u64, FullTrackName>,
     /// Those of them taken by SUBSCRIBE: their groups are passed on as they arrive.
     streamed: BTreeSet<u64>,
     /// The group streams we have open, each with the alias of its track.
@@ -323,6 +325,7 @@ impl Session {
             outgoing: BTreeMap::new(),
             seen_request_ids: BTreeSet::new(),
             their_aliases: BTreeSet::new(),
+            their_names: BTreeMap::new(),
             streamed: BTreeSet::new(),
             our_groups: BTreeMap::new(),
             given_up: BTreeSet::new(),
@@ -1220,6 +1223,7 @@ impl Session {
             }
             Some(Incoming::Track { alias }) => {
                 self.their_aliases.remove(&alias);
+                self.their_names.remove(&alias);
                 self.events.push_back(Event::TrackEnded { alias });
             }
             Some(Incoming::SubscribePending) => {
@@ -1254,9 +1258,30 @@ impl Session {
         }
     }
 
+    /// The peer announces `track` under `alias`, which a track it announced before
+    /// still has. If that is this same track, the peer ended it and announced it again,
+    /// and the two crossed on the way (each is on a stream of its own, and streams
+    /// overtake each other): the one before is over, and its ending, when it comes, is
+    /// of a request already finished. Says whether that is how it is.
+    fn announced_again(&mut self, track: &FullTrackName, alias: u64) -> bool {
+        if self.their_names.get(&alias) != Some(track) {
+            return false;
+        }
+        let before = self.incoming.iter().find_map(|(stream, request)| {
+            matches!(request, Incoming::Track { alias: a } if *a == alias).then_some(*stream)
+        });
+        let Some(before) = before else {
+            return false;
+        };
+        self.end_their_track(before, alias);
+        self.their_aliases.insert(alias);
+        true
+    }
+
     fn end_their_track(&mut self, stream: StreamId, alias: u64) {
         self.incoming.insert(stream, Incoming::Done);
         self.their_aliases.remove(&alias);
+        self.their_names.remove(&alias);
         self.events.push_back(Event::TrackEnded { alias });
     }
 
@@ -1371,7 +1396,10 @@ impl Session {
                 };
                 self.send_message(stream, &answer, false);
             }
-            (_, Message::GoAway(_)) => {}
+            // Going away is noted nowhere. And the publisher may end a track we refused
+            // before it has read that we did, or one it has since announced again: the
+            // two crossed on the way, and nothing is wrong.
+            (_, Message::GoAway(_)) | (Incoming::Done, Message::PublishDone(_)) => {}
             _ => self.close(
                 CloseCode::ProtocolViolation,
                 "unexpected message on a request stream",
@@ -1409,7 +1437,9 @@ impl Session {
                 if !self.their_request_id_is_valid(publish.request_id) {
                     return;
                 }
-                if !self.their_aliases.insert(publish.track_alias) {
+                if !self.their_aliases.insert(publish.track_alias)
+                    && !self.announced_again(&publish.track, publish.track_alias)
+                {
                     return self
                         .close(CloseCode::DuplicateTrackAlias, "track alias already in use");
                 }
@@ -1430,6 +1460,8 @@ impl Session {
                         alias: publish.track_alias,
                     },
                 );
+                self.their_names
+                    .insert(publish.track_alias, publish.track.clone());
                 let ok = Message::RequestOk(RequestOk {
                     params: Params::default(),
                     track_properties: Vec::new(),
