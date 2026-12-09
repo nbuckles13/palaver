@@ -939,6 +939,10 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     assert!(!desk.shows("longest wait, ms · now 12 · most 12"));
     desk.click_first("Encoding a picture");
     assert!(desk.shows("microseconds · now 3100 · most 3100"));
+    desk.show(|view| view.details.stalls_past = vec![Some(0), Some(2)]);
+    desk.click_first("Microphone stalls");
+    assert!(desk.shows("Microphone stalls over two minutes"));
+    assert!(desk.shows("stalls a second · now 2 · most 2"));
     // And they close again.
     desk.click("Details");
     assert!(!desk.shows("Sound thread waits"));

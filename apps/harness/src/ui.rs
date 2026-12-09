@@ -6,6 +6,7 @@
 
 use crate::check::{Finding, Found, Held, MicCheck};
 use crate::details::{self, Own};
+use crate::history::Longest;
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
 use crate::pages::{self, Pages};
@@ -415,6 +416,8 @@ pub struct Window {
     details: Drawer,
     /// How much wider what the details drew was than the room they have.
     details_spill: f32,
+    /// How long drawing this machine's own picture took, over the last two minutes.
+    drawn_past: Longest,
     chosen: details::Chosen,
     ticket_file: Option<String>,
     go: Going,
@@ -931,6 +934,7 @@ impl Window {
                 setup.shot.as_ref().map(|shot| shot.tab).unwrap_or_default(),
             ),
             details_spill: 0.0,
+            drawn_past: Longest::default(),
             details: if setup.shot.is_some() {
                 Drawer::Open
             } else {
@@ -2030,6 +2034,10 @@ impl Window {
         let off = self.camera_is_off();
         self.heard = words::meter_after(self.heard, view.sound.loudest);
         let now = Duration::from_secs_f64(ui.input(|input| input.time).max(0.0));
+        let drawn = self.own.as_ref().and_then(|tile| tile.shown);
+        if let Some((_, _, cost)) = drawn {
+            self.drawn_past.note(Instant::now(), cost);
+        }
         let own = Own {
             heard: self.heard,
             // Held as on the start screen, which a meeting does not share with it.
@@ -2059,7 +2067,8 @@ impl Window {
             microphones: self.microphones.clone(),
             speakers: self.speakers.clone(),
             devices: self.bench.devices(),
-            drawn: self.own.as_ref().and_then(|tile| tile.shown),
+            drawn,
+            drawn_past: self.drawn_past.shown(),
             looped: self.sent.as_ref().map(|(_, coding)| {
                 let cost = coding.cost();
                 cost.failed.map_or_else(

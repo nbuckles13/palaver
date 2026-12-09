@@ -132,6 +132,8 @@ pub struct Details {
     pub network_late_past: Past,
     pub encode_past: Past,
     pub decode_past: Past,
+    /// How often the microphone held frames back in each of the last seconds.
+    pub stalls_past: Past,
     /// This machine's own voice as it is sent.
     pub spoken: SpokenLine,
     /// Every voice played in the last two minutes.
@@ -308,6 +310,14 @@ struct Gauges {
 }
 
 impl Gauges {
+    /// Tell the history how late the network's timers have run since it was last
+    /// told, and of the microphone's `stalls` in all. Returns how late.
+    fn note_machine(&mut self, stalls: u64) -> Duration {
+        let late = std::mem::take(&mut self.late_now);
+        self.history.note_machine(late, stalls);
+        late
+    }
+
     /// Note the changes of conductor `status` has that have not been noted yet, as
     /// of `at`. Says the last of them in which the conductor was lost, if any was.
     fn note_successions(
@@ -755,8 +765,7 @@ fn refresh(
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
     gauges.history.note_spoken(sound.sent, sound.sent_bytes);
-    let late = std::mem::take(&mut gauges.late_now);
-    gauges.history.note_late(late);
+    let late = gauges.note_machine(sound.stalls);
     gauges
         .history
         .note(at, sound.longest_gap, speaker_lead, heard, linked);
@@ -769,6 +778,7 @@ fn refresh(
         network_late_past: gauges.history.network_late(),
         encode_past: gauges.history.coding().0,
         decode_past: gauges.history.coding().1,
+        stalls_past: gauges.history.stalls(),
         spoken: gauges.history.spoken(),
         voices: gauges.history.voices(),
         links: gauges.history.links(),

@@ -10,7 +10,7 @@ use palaver_media::jitter::Stats;
 use palaver_proto::ParticipantId;
 use palaver_sdk::Reach;
 use std::collections::{BTreeMap, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many values are kept of each number: two minutes of them.
 pub const KEPT: usize = 120;
@@ -39,6 +39,34 @@ impl Track {
     /// Whether nothing kept is a value any more.
     fn empty(&self) -> bool {
         self.0.iter().all(Option::is_none)
+    }
+}
+
+/// One length of time as it was at its longest in each second, for whoever is told
+/// of it more often than that: kept as [`History`] keeps its own, in microseconds.
+#[derive(Debug, Clone, Default)]
+pub struct Longest {
+    track: Track,
+    most: Duration,
+    /// When the second being counted began.
+    began: Option<Instant>,
+}
+
+impl Longest {
+    /// It was `span`, `now`.
+    pub fn note(&mut self, now: Instant, span: Duration) {
+        let began = *self.began.get_or_insert(now);
+        if now.saturating_duration_since(began) >= Duration::from_secs(1) {
+            self.track
+                .push(Some(micros(std::mem::take(&mut self.most))));
+            self.began = Some(now);
+        }
+        self.most = self.most.max(span);
+    }
+
+    #[must_use]
+    pub fn shown(&self) -> Past {
+        self.track.shown()
     }
 }
 
@@ -334,6 +362,9 @@ pub struct History {
     /// this machine's picture, and the others', took for each: in microseconds.
     late: Duration,
     network_late: Track,
+    /// How often the microphone has held frames back, and how often in each second.
+    stalls: Since,
+    stalls_past: Track,
     encode: Track,
     decode: Track,
     /// This machine's own voice: the frames and bytes sent on, and what they come to.
@@ -468,6 +499,7 @@ impl History {
             .push(Some(millis(std::mem::take(&mut self.gap))));
         self.network_late
             .push(Some(millis(std::mem::take(&mut self.late))));
+        self.stalls_past.push(Some(count(self.stalls.take())));
         let encode: Duration = self.sent.values().map(|(line, _)| line.flowed.cost).sum();
         let decode: Duration = self.shown.values().map(|(line, _)| line.flowed.cost).sum();
         self.encode.push(Some(micros(encode)));
@@ -514,10 +546,18 @@ impl History {
         self.sound_gap.shown()
     }
 
-    /// How late the network thread's timers ran since the last telling. Told before
-    /// [`note`](Self::note), which takes the latest of each second with the rest.
-    pub fn note_late(&mut self, late: Duration) {
+    /// How late the network thread's timers ran since the last telling, and how often
+    /// the microphone has held frames back in all. Told before [`note`](Self::note),
+    /// which takes what each second came to with the rest.
+    pub fn note_machine(&mut self, late: Duration, stalls: u64) {
         self.late = self.late.max(late);
+        self.stalls.now = stalls;
+    }
+
+    /// How often the microphone held frames back in each second.
+    #[must_use]
+    pub fn stalls(&self) -> Past {
+        self.stalls_past.shown()
     }
 
     /// The latest the network thread's timers ran in each second, in milliseconds.
@@ -739,17 +779,31 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_of_each_second_is_kept_of_what_is_told_at_every_draw() {
+        let mut longest = Longest::default();
+        let start = Instant::now();
+        for tenth in 0..25u64 {
+            let span = if tenth == 3 { ms(9) } else { ms(2) };
+            longest.note(start + ms(tenth * 100), span);
+        }
+        assert_eq!(longest.shown(), [Some(9000), Some(2000)]);
+    }
+
+    #[test]
     fn one_value_a_second_is_kept_however_often_it_is_told() {
         let mut history = History::default();
         // Told five times a second for three seconds; the longest wait in each counts.
         for tenth in 0..15u64 {
             let gap = if tenth == 7 { ms(45) } else { ms(11) };
-            // And the latest the network's timers ran, the same way.
-            history.note_late(if tenth == 2 { ms(13) } else { ms(1) });
+            // And the latest the network's timers ran, the same way; and the stalls
+            // of the microphone, which are counted in all, by how many more.
+            let late = if tenth == 2 { ms(13) } else { ms(1) };
+            history.note_machine(late, tenth / 4);
             history.note(ms(tenth * 200), gap, ms(20), vec![], vec![]);
         }
         assert_eq!(history.sound_gap(), [Some(11), Some(11), Some(45)]);
         assert_eq!(history.network_late(), [Some(1), Some(13), Some(1)]);
+        assert_eq!(history.stalls(), [Some(0), Some(1), Some(1)]);
     }
 
     #[test]

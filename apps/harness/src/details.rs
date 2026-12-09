@@ -94,6 +94,8 @@ enum Load {
     Network,
     Encode,
     Decode,
+    Draw,
+    Stalls,
 }
 
 impl Load {
@@ -103,6 +105,8 @@ impl Load {
             Self::Network => "Network timers late",
             Self::Encode => "Encoding a picture",
             Self::Decode => "Decoding the pictures",
+            Self::Draw => "Drawing your picture",
+            Self::Stalls => "Microphone stalls",
         }
     }
 }
@@ -137,6 +141,8 @@ pub struct Own {
     /// How large it is, and how long one takes to make ready for the screen, if it
     /// has been drawn.
     pub drawn: Option<(u32, u32, Duration)>,
+    /// The longest that took in each of the last seconds, in microseconds.
+    pub drawn_past: Past,
     /// What coding it in a loop on this machine costs, where that is being tried.
     pub looped: Option<String>,
     /// What a real camera is, or why there is none; `None` where no camera was
@@ -338,20 +344,13 @@ fn boxed(ui: &mut Ui, label: &str, value: &str) {
 
 /// A number against the most it may be: a bar, filled as far as it has come.
 ///
-/// With `picked` it can be chosen by a click on its name, which is said: `picked` is
-/// whether it is the one chosen now.
-fn gauge(ui: &mut Ui, label: &str, value: Duration, most: Duration, picked: Option<bool>) -> bool {
-    let text = if picked == Some(true) {
-        strong(label)
-    } else {
-        number(label)
-    };
-    let sense = if picked.is_some() {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let clicked = ui.add(egui::Label::new(text).sense(sense)).clicked();
+/// It is chosen by a click on its name, which is said: `picked` is whether it is the
+/// one chosen now.
+fn gauge(ui: &mut Ui, label: &str, value: Duration, most: Duration, picked: bool) -> bool {
+    let text = if picked { strong(label) } else { number(label) };
+    let clicked = ui
+        .add(egui::Label::new(text).sense(Sense::click()))
+        .clicked();
     ui.label(strong(words::tenths(value)));
     let (area, _) = ui.allocate_exact_size(Vec2::new(90.0, 6.0), Sense::hover());
     let share = words::share(value, most);
@@ -1036,16 +1035,32 @@ fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     ];
     table(ui, "keeping-up", &["", "", "", ""], |ui| {
         for (load, value, most) in rows {
-            if gauge(ui, load.name(), value, most, Some(chosen.load == load)) {
+            if gauge(ui, load.name(), value, most, chosen.load == load) {
                 chosen.load = load;
             }
         }
-        if let Some((_, _, cost)) = own.drawn {
-            gauge(ui, "Drawing your picture", cost, picture, None);
+        if let Some((_, _, cost)) = own.drawn
+            && gauge(
+                ui,
+                Load::Draw.name(),
+                cost,
+                picture,
+                chosen.load == Load::Draw,
+            )
+        {
+            chosen.load = Load::Draw;
         }
         // A count, not a time: how often the microphone has held frames back.
-        ui.label(number("Microphone stalls"))
-            .on_hover_text(words::STALLS_SAID);
+        let name = Load::Stalls.name();
+        let name = if chosen.load == Load::Stalls {
+            strong(name)
+        } else {
+            number(name)
+        };
+        let stalls = ui.add(egui::Label::new(name).sense(Sense::click()));
+        if stalls.on_hover_text(words::STALLS_SAID).clicked() {
+            chosen.load = Load::Stalls;
+        }
         ui.label(strong(view.sound.stalls.to_string()));
         ui.label("");
         ui.label(dim(&words::stalls_note(details.sound_burst)));
@@ -1058,6 +1073,8 @@ fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Load::Network => (&details.network_late_past, "latest, ms", 20),
         Load::Encode => (&details.encode_past, "microseconds", 1000),
         Load::Decode => (&details.decode_past, "microseconds", 1000),
+        Load::Draw => (&own.drawn_past, "longest, microseconds", 1000),
+        Load::Stalls => (&details.stalls_past, "stalls a second", 5),
     };
     heading(ui, &format!("{} over two minutes", chosen.load.name()));
     plot(ui, what, past, least);
