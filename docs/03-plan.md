@@ -604,6 +604,10 @@ section 5, "The pieces find each other").
   for control, sound and pictures: design, section 12, "Asking and announcing".
   Sound and control are now asked for again when what was asked for has not come,
   as pictures already were.
+- To try it by hand, or to show it (2026-12-10): some clients on one machine and
+  some on another, in one meeting; take one machine's network down, watch each piece
+  carry on by itself, and bring the network back. Nothing is built into the app to
+  drop packets: that is not the app's work.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being
