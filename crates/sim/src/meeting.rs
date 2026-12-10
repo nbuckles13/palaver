@@ -1037,7 +1037,14 @@ impl Meeting {
                 );
             }
             Action::Reset { stream } => {
-                let delay = self.delay();
+                // After whatever was sent on the stream before it. (A transport may
+                // bring the reset first, and then throws those bytes away: it never
+                // hands over bytes of a stream after its reset, which a request then
+                // taken for a new one would be.)
+                let key = (node, connection, stream);
+                let earliest = self.stream_clock.remove(&key).unwrap_or(now);
+                let arrival = now.saturating_add(self.delay()).max(earliest);
+                let delay = arrival.saturating_since(now);
                 self.world.schedule(
                     delay,
                     peer,

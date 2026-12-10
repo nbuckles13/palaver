@@ -999,6 +999,65 @@ fn a_track_refused_by_a_neighbour_that_asks_again_meanwhile_is_announced_again()
     assert!(net.khef(1).audio_carried().contains(&2));
 }
 
+#[test]
+fn sound_asked_for_and_not_offered_is_asked_for_again() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    let plan = |me: Id| AudioPlan {
+        links: BTreeSet::from([3 - me]),
+        tracks: [1, 2].iter().map(|id| (u64::from(*id), mic(*id))).collect(),
+        own: BTreeSet::from([u64::from(me)]),
+        top_n: TopNConfig {
+            n: 3,
+            ..TopNConfig::default()
+        },
+    };
+    let now = net.now;
+    // Something goes wrong that nothing here knows how: 1 asks 2 for sound, and the
+    // asking never arrives. 1 goes on as if it had.
+    net.khef(1).set_audio_plan(plan(1), now);
+    let lost = net.outgoing();
+    assert!(lost.iter().all(|(from, to, _)| (*from, *to) == (1, 2)));
+    assert!(!lost.is_empty());
+    net.khef(2).set_audio_plan(plan(2), now);
+    net.settle();
+    // 2 asked, and is offered: it hears 1. 1 is offered nothing, and hears nothing.
+    net.speak(1, 1, 100);
+    assert_eq!(net.played(2), [(1, 1)]);
+    net.speak(2, 1, 100);
+    assert_eq!(net.played(1), []);
+    assert!(!net.khef(1).audio_carried().contains(&2));
+    // Not for long: what it asked for has not come, so it asks afresh.
+    net.run(1500);
+    net.speak(2, 2, 100);
+    assert_eq!(net.played(1), [], "it is given two seconds");
+    net.run(1500);
+    net.speak(2, 3, 100);
+    assert_eq!(net.played(1), [(2, 3)]);
+    assert!(net.khef(1).audio_carried().contains(&2));
+    assert!(net.khef(2).audio_carried().contains(&1));
+}
+
+#[test]
+fn tracks_announced_because_they_were_asked_for_end_when_the_asking_does() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    net.audio_tree(&[(1, 2)], 3);
+    net.speak(1, 1, 100);
+    assert_eq!(net.played(2), [(1, 1)]);
+    // The link leaves the tree and comes back: each end stops asking, and asks again.
+    net.audio_tree(&[], 3);
+    net.speak(1, 2, 100);
+    assert_eq!(net.played(2), [(1, 1)]);
+    net.audio_tree(&[(1, 2)], 3);
+    // What is asked for again is announced again, and sound passes as before.
+    net.speak(1, 3, 100);
+    assert_eq!(net.played(2), [(1, 1), (1, 3)]);
+    net.speak(2, 4, 100);
+    assert_eq!(net.played(1), [(2, 4)]);
+    assert!(net.khef(1).audio_carried().contains(&2));
+}
+
 // --- Watching links ---
 
 #[test]
