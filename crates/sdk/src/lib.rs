@@ -23,7 +23,7 @@ pub use engine::{
     AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, Twice, VideoIn,
     VideoPort,
 };
-pub use palaver_node::{Passing, Succession, VideoTrack};
+pub use palaver_node::{Passing, SEEK_FOR, Succession, VideoTrack};
 pub use palaver_proto::Shape;
 pub use participant::{Offer, Options, Participant, StartError, entry_points};
 pub use pictures::Pictures;
