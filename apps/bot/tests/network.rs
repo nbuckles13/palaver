@@ -43,6 +43,15 @@ async fn a_bot_given_only_a_ticket_joins_and_hears_the_one_who_talks() {
         }
     }
     assert!(bots[0].hears(1), "strength {}", bots[0].strength_of(1));
+    // A voice that has only just begun is a short burst, which sounds a little of the
+    // pitches beside its own: a second more, and the whole second judged is voice.
+    for _ in 0..50 {
+        beat.tick().await;
+        for bot in &mut bots {
+            bot.tick().unwrap();
+        }
+    }
+    assert!(bots[0].hears(1), "strength {}", bots[0].strength_of(1));
     assert!(!bots[0].hears(2));
     assert!(!bots[1].hears(1), "a bot does not hear itself");
     // Each counts what its one link has carried, each way.
