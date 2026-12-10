@@ -37,9 +37,52 @@ use palaver_moq_wire::{
     Datagram, FullTrackName, Kvp, Namespace, ObjectBody, PROPERTY_AUDIO_LEVEL, Setup, Value,
     encode_kvps, int_property,
 };
-use palaver_proto::{MeetingTag, Source, Timestamp, Track, TrackName};
+use palaver_proto::{MEDIA_ALIAS_END, MeetingTag, PLAN_ALIAS, Source, Timestamp, Track, TrackName};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
+
+/// How often every link is looked over: what it should have asked for and has not is
+/// asked for, and what it asked for and has not been given is asked for again.
+const LOOK_OVER: Duration = Duration::from_millis(500);
+/// How long a neighbour is given to offer what it was asked for before it is asked
+/// afresh; twice as long each time after, up to [`ASK_PATIENCE_MOST`]. The same for
+/// asking again after it said no.
+const ASK_PATIENCE: Duration = Duration::from_secs(2);
+const ASK_PATIENCE_MOST: Duration = Duration::from_secs(30);
+
+/// The wait for what a neighbour was asked for.
+#[derive(Debug, Clone, Copy)]
+struct Waiting {
+    /// When it will have had long enough, once the wait has begun.
+    until: Option<Timestamp>,
+    /// How long it is given.
+    given: Duration,
+}
+
+impl Default for Waiting {
+    fn default() -> Self {
+        Self {
+            until: None,
+            given: ASK_PATIENCE,
+        }
+    }
+}
+
+impl Waiting {
+    /// Whether the neighbour has had long enough at `now`; the wait begins the first
+    /// time this is asked.
+    fn over(&mut self, now: Timestamp) -> bool {
+        let given = self.given;
+        let until = *self.until.get_or_insert_with(|| now.saturating_add(given));
+        until <= now
+    }
+
+    /// It is asked afresh, and given twice as long.
+    fn again(&mut self) {
+        self.until = None;
+        self.given = self.given.saturating_mul(2).min(ASK_PATIENCE_MOST);
+    }
+}
 
 /// The loudest audio level a packet can carry.
 const MAX_LEVEL: u64 = 127;
@@ -162,6 +205,23 @@ struct Link {
     /// Whether audio has been found to be carried both ways: see
     /// [`Khef::audio_carried`].
     carried: bool,
+    /// The waits for what was asked of the peer: control tracks, and audio.
+    control_wait: Waiting,
+    audio_wait: Waiting,
+}
+
+/// End every track announced to the peer whose alias `ours` says is of the kind.
+fn end_announced(link: &mut Link, ours: impl Fn(u64) -> bool) {
+    let ended: Vec<u64> = link
+        .announced
+        .iter()
+        .copied()
+        .filter(|a| ours(*a))
+        .collect();
+    for alias in ended {
+        link.announced.remove(&alias);
+        link.session.end_track(alias);
+    }
 }
 
 /// One node's khef.
@@ -178,6 +238,8 @@ pub struct Khef<N> {
     /// Bytes of video that arrived and were not passed on: see [`Khef::twice`].
     video_unused: u64,
     watching: BTreeMap<u64, video::Watched<N>>,
+    /// When every link was last looked over.
+    looked_over: Option<Timestamp>,
     outputs: VecDeque<Output<N>>,
 }
 
@@ -199,6 +261,7 @@ impl<N: Ord + Clone> Khef<N> {
             video: VideoPlan::default(),
             video_unused: 0,
             watching: BTreeMap::new(),
+            looked_over: None,
             outputs: VecDeque::new(),
         }
     }
@@ -248,6 +311,8 @@ impl<N: Ord + Clone> Khef<N> {
             announced: BTreeSet::new(),
             selector: None,
             carried: false,
+            control_wait: Waiting::default(),
+            audio_wait: Waiting::default(),
         };
         self.wire_audio(&peer, &mut link);
         self.links.insert(peer.clone(), link);
@@ -316,6 +381,85 @@ impl<N: Ord + Clone> Khef<N> {
             }
         }
         self.video_poll(now);
+        self.look_over(now);
+    }
+
+    /// Bring every link into line with what it should be, whatever went astray.
+    ///
+    /// Asking and announcing happen as things change: a link comes up, a plan is
+    /// taken, a neighbour asks. That is all there is to it while every message
+    /// arrives and is answered as expected. This is for when one was not: a request
+    /// refused by a neighbour that was a moment behind, or lost to a mistake at
+    /// either end. Whatever a link should have asked for and has not, is asked for;
+    /// and what was asked for and has not come in the time given is given up and
+    /// asked for afresh, with twice as long next time. Video does the same for each
+    /// track it watches.
+    fn look_over(&mut self, now: Timestamp) {
+        let due = self
+            .looked_over
+            .is_none_or(|last| now.saturating_since(last) >= LOOK_OVER);
+        if !due {
+            return;
+        }
+        self.looked_over = Some(now);
+        let peers: Vec<N> = self.links.keys().cloned().collect();
+        for peer in peers {
+            let Some(mut link) = self.links.remove(&peer) else {
+                continue;
+            };
+            self.look_over_control(&mut link, now);
+            self.look_over_audio(&peer, &mut link, now);
+            self.links.insert(peer.clone(), link);
+            self.pump(&peer, now);
+        }
+    }
+
+    /// Control tracks are asked of every neighbour, and every neighbour has some: its
+    /// own report at the least.
+    fn look_over_control(&self, link: &mut Link, now: Timestamp) {
+        let has = link
+            .their_tracks
+            .values()
+            .any(|track| matches!(track, Track::Plan | Track::Report { .. }));
+        if has {
+            link.control_wait = Waiting::default();
+            return;
+        }
+        if !link.control_wait.over(now) {
+            return;
+        }
+        if let Some(request) = link.control_request.take() {
+            link.session.unsubscribe_tracks(request);
+        }
+        link.control_wait.again();
+        link.control_request = self
+            .control_prefix
+            .clone()
+            .and_then(|prefix| link.session.subscribe_tracks(prefix));
+    }
+
+    /// Audio is asked of a neighbour on the tree, which offers every track of the plan.
+    fn look_over_audio(&self, peer: &N, link: &mut Link, now: Timestamp) {
+        if !self.audio.links.contains(peer) {
+            link.audio_wait = Waiting::default();
+            return;
+        }
+        let offered = self
+            .audio
+            .tracks
+            .keys()
+            .all(|alias| matches!(link.their_tracks.get(alias), Some(Track::Audio { .. })));
+        if offered {
+            link.audio_wait = Waiting::default();
+        } else if link.audio_wait.over(now) {
+            if let Some(request) = link.audio_request.take() {
+                link.session.unsubscribe_tracks(request);
+            }
+            link.audio_wait.again();
+        }
+        // Asks if it is not asking, and announces whatever the peer asked for and has
+        // not been told of.
+        self.wire_audio(peer, link);
     }
 
     /// When to call [`Khef::poll`] next if nothing else happens. `None` with no links.
@@ -658,12 +802,16 @@ impl<N: Ord + Clone> Khef<N> {
                         .refuse(request, NOT_SUPPORTED, "not a prefix this khef serves");
                 }
             }
+            // What was announced because the peer asked is over when the asking is: if
+            // it asks again it is told afresh, and need not be assumed to remember.
             Event::TracksUnwanted { request } => {
                 if link.their_control_request == Some(request) {
                     link.their_control_request = None;
                     self.flood.disconnect(peer);
+                    end_announced(link, |alias| alias >= PLAN_ALIAS);
                 } else if link.their_audio_request == Some(request) {
                     link.their_audio_request = None;
+                    end_announced(link, |alias| alias < MEDIA_ALIAS_END);
                 }
             }
             Event::TrackOffered { track, alias } => {

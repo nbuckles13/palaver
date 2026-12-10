@@ -1034,9 +1034,37 @@ A **profile** of MoQT, deliberately small:
   - Cost: about 10 bytes in the plan per track, so 3 to 4 KB more for a 50-person meeting
     with eight tracks each while plans are sent whole. Adding a track mid-meeting takes a
     round trip through the conductor; offering everything up front avoids that.
-  - Considered and dropped: a hash of the track's name (wide enough to be safe, it costs 8
-    bytes in every audio packet), and a formula over a per-member number (every node must
-    then agree on the formula and on a fixed list of renditions).
+  - Considered and dropped: numbers given in turn by whoever conducts (what was built
+    first, and what a meeting cut in two could not live with: see above), and a formula
+    over a per-member number (every node must then agree on the formula and on a fixed
+    list of renditions).
+- **Asking and announcing: one way for control, sound and pictures.** Reviewed after
+  succession and healing (2026-12-10), when a random test of meetings cut apart and
+  joined had found five ways a link could be left carrying nothing for good, all of
+  them between sessions, and all for sound or control, none for pictures. Pictures
+  already did what the others now do:
+  - *What changes is acted on at once*: a link up, a plan taken, a neighbour asking
+    or ceasing to. That is all there is to it while every message arrives and is
+    answered as expected.
+  - *A request repeated takes the place of the one it repeats.* Giving a request up
+    and making it again are on two streams, and streams overtake each other. Whoever
+    receives a request for exactly what it holds a request for (the same tracks; the
+    same track under the same alias) takes it as the later of the two if its request
+    id is the larger, and lets the earlier go; the giving up, when it comes, is of
+    nothing held. A request that is the earlier is refused, and its refusal is of
+    something already given up. Only a different track under an alias in use closes
+    the session.
+  - *What is announced because it was asked for ends when the asking does.* A
+    neighbour that asks again is told again, and need not be held to remember.
+  - *Nothing is taken on trust for long.* Every half second each link is looked
+    over: what it should have asked for and has not is asked for, and what it asked
+    for and has not been offered in two seconds is given up and asked for afresh,
+    with twice as long next time, up to thirty seconds. (For pictures: a track asked
+    for that has begun no group in three seconds, likewise.) Whatever went astray,
+    by a mistake at either end or one nobody has thought of, is put right by asking
+    again, in seconds.
+  - *What is decided about a neighbour is decided on what it has said since the
+    link to it came up.* A report from before says what was so before.
 - **Rules from the khef spike**: group ids count for the life of a track; hold data streams whose
   alias is not known yet; linger before unsubscribing upstream; release an old upstream only once
   the new one delivers a group start; bounded dedupe window.

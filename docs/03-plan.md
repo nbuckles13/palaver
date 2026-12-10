@@ -567,6 +567,13 @@ conducting".
 To build:
 
 - Leaving: hand over, then go; three seconds at the most.
+- A subscription to one track asked for again by the same neighbour while its
+  first asking still stands (the giving up of the first is on its way) is refused,
+  and asked again half a second on: a gap in the picture that the later asking
+  taking the earlier's place, as it does for sound, would spare.
+- Of two connections between the same pair the engine keeps the one the lower id
+  dialled. If that one is dead and not yet noticed, the new one is closed, and the
+  pair waits out the link watch (700 ms) before dialling again.
 - Who dials for a piece, by network: one node for each network a piece's members are
   on, where today it is the conductor, its successors, and everyone else once.
 
@@ -590,6 +597,13 @@ section 5, "The pieces find each other").
   the other piece's wiring as its nodes report it. Two halves, someone talking in
   each from before they can connect until long after they are one: nobody misses a
   frame of the one in their own half (five seeds; it failed on the first before).
+- The random test has people begin and stop watching each other's cameras as the
+  rest happens, and at the end whoever still watches must be shown a picture made
+  then. (40,000 seeds clean.)
+- Asking and announcing were reviewed after all this (2026-12-10) and made one way
+  for control, sound and pictures: design, section 12, "Asking and announcing".
+  Sound and control are now asked for again when what was asked for has not come,
+  as pictures already were.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being
@@ -599,8 +613,9 @@ section 5, "The pieces find each other").
   in; a link to a node that had been cut off was closed as surplus, each time it came
   up, on the word of the report the node made before; dials that failed across a cut
   were held against the pair for good; a node planned no link closed the one it had;
-  and of three requests crossing, an earlier one could take a later one's place. The
-  seeds that showed each are kept as a test.
+  and of three requests crossing, an earlier one could take a later one's place;
+  and a key frame asked for as its track was ended closed the session. The seeds
+  that showed each are kept as a test.
 
 ### The map as it was
 

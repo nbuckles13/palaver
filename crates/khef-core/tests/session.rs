@@ -1067,6 +1067,19 @@ fn giving_up_a_subscription_tells_the_peer_and_stops_its_groups() {
 }
 
 #[test]
+fn a_key_frame_asked_for_as_the_subscription_is_ended_closes_nothing() {
+    let (mut a, mut b, request, at_b, _) = watching();
+    // The publisher ends the track as the subscriber asks for a group to begin: the
+    // two cross.
+    b.session.end_subscription(at_b);
+    a.session.ask_for_group(request, 8);
+    run(&mut a, &mut b);
+    assert_eq!(a.take_events(), [Event::SubscriptionEnded { request }]);
+    assert_eq!(b.take_events(), []);
+    assert_eq!((a.closed, b.closed), (None, None));
+}
+
+#[test]
 fn the_publisher_can_end_a_subscription() {
     let (mut a, mut b, request, at_b, alias) = watching();
     b.session.end_subscription(at_b);

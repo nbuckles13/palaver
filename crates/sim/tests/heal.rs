@@ -320,9 +320,13 @@ struct Run {
     seed: u64,
     m: Meeting,
     dice: Dice,
+    /// The dice for who watches whom.
+    eyes: Dice,
     log: Vec<String>,
     apart: Vec<(u32, u32)>,
     joined: u32,
+    /// Who watches whose camera, as each was last told to.
+    watching: std::collections::BTreeSet<(u32, u32)>,
     /// The plan each node was last seen to hold, where they are said.
     held: std::collections::BTreeMap<u32, (u32, u32)>,
 }
@@ -336,9 +340,11 @@ impl Run {
             seed,
             m,
             dice,
+            eyes: Dice(seed ^ 0x5EE5_5EE5_5EE5_5EE5),
             log: Vec::new(),
             apart: Vec::new(),
             joined: nodes,
+            watching: std::collections::BTreeSet::new(),
             held: std::collections::BTreeMap::new(),
         };
         run.note(&format!("{nodes} gathered"));
@@ -394,6 +400,36 @@ impl Run {
                 );
                 self.note(&line);
             }
+        }
+    }
+
+    /// Now and then someone begins to watch someone's camera, or stops. (By dice of
+    /// its own, so that what else happens to a seed is what always did.)
+    fn look(&mut self) {
+        let live = self.m.live();
+        match self.eyes.below(6) {
+            0 | 1 => {
+                let (Some(watcher), Some(of)) = (self.eyes.pick(&live), self.eyes.pick(&live))
+                else {
+                    return;
+                };
+                if watcher != of && self.m.watch(watcher, of, true) {
+                    self.note(&format!("{watcher} begins to watch {of}"));
+                    self.watching.insert((watcher, of));
+                }
+            }
+            2 => {
+                let pairs: Vec<(u32, u32)> = self.watching.iter().copied().collect();
+                if !pairs.is_empty() {
+                    let at = usize::try_from(self.eyes.below(pairs.len() as u64)).unwrap();
+                    let (watcher, of) = pairs[at];
+                    self.watching.remove(&(watcher, of));
+                    if self.m.watch(watcher, of, false) {
+                        self.note(&format!("{watcher} stops watching {of}"));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -483,6 +519,7 @@ impl Run {
         for _ in 0..events {
             let wait = 200 + self.dice.below(2800);
             self.pass(Duration::from_millis(wait));
+            self.look();
             self.happen();
         }
         let wait = self.dice.below(5000);
@@ -502,6 +539,7 @@ impl Run {
         let took = self.m.now().saturating_since(mended);
         self.note(&format!("one meeting again, {took:?} on"));
         self.a_voice_reaches_everyone();
+        self.pictures_reach_whoever_watches();
         let stamp = self.m.settled().unwrap().stamp;
         self.pass(10 * SECOND);
         match self.m.settled().map(|plan| plan.stamp) {
@@ -565,6 +603,48 @@ impl Run {
         }
     }
 
+    /// Whoever was watching a camera, and is still here with whoever's it is, is shown
+    /// what the camera makes now: the watching went on through all that happened.
+    fn pictures_reach_whoever_watches(&mut self) {
+        let live = self.m.live();
+        let here = |(watcher, of): &(u32, u32)| live.contains(watcher) && live.contains(of);
+        let watching = self.watching.clone().into_iter().filter(here);
+        for (number, (watcher, of)) in watching.enumerate() {
+            // The camera is told somebody watches: by itself, in the time a khef
+            // gives a neighbour before it asks afresh.
+            let start = self.m.now();
+            while !self.m.filming(of) {
+                if self.m.now().saturating_since(start) >= WATCHED_WITHIN {
+                    self.fail(&format!(
+                        "{watcher} watches {of}, whose camera is not told so"
+                    ));
+                }
+                self.m.run_for(Duration::from_millis(50));
+            }
+            let picture = format!("a picture of {of} for {watcher}");
+            // A camera begins a group whenever it is asked for a key frame: here,
+            // one after another until one is seen.
+            let start = self.m.now();
+            for turn in 0_u64..1000 {
+                let group = 1_000_000 + 1000 * number as u64 + turn;
+                if !self.m.film(of, group, &[picture.as_bytes()], true) {
+                    self.fail(&format!("{of} has no camera in the plan"));
+                }
+                self.m.run_for(Duration::from_millis(200));
+                let alias = self.m.camera_alias(watcher, of);
+                let shown = self.m.seen_by(watcher).iter().any(|(a, g, bytes)| {
+                    Some(*a) == alias && *g == group && bytes == picture.as_bytes()
+                });
+                if shown {
+                    break;
+                }
+                if self.m.now().saturating_since(start) >= WATCHED_WITHIN {
+                    self.fail(&format!("{watcher} watches {of} and is shown nothing"));
+                }
+            }
+        }
+    }
+
     fn a_voice_reaches_everyone(&mut self) {
         // The links are as the plan has them; a moment more, and sound is asked for
         // and offered along each.
@@ -596,6 +676,10 @@ impl Run {
 /// How long after everyone can connect again a meeting may take to be one: the
 /// longest wait between two dials for someone looked for, and the claim after it.
 const HEALED_WITHIN: Duration = Duration::from_secs(45);
+
+/// How long a camera may take to be told it is watched, and a picture to be shown to
+/// whoever watches: the longest a khef gives a neighbour before it asks afresh, twice.
+const WATCHED_WITHIN: Duration = Duration::from_secs(8);
 
 /// The name of the variable that asks for one seed, or `from..to` for many.
 const ONE_SEED: &str = "PALAVER_HEAL_SEED";
