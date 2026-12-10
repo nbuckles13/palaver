@@ -580,6 +580,10 @@ section 5, "The pieces find each other").
   tests; `PALAVER_HEAL_SEED=7` runs one and says what happens as it does, and
   `PALAVER_HEAL_SEED=1000..5000` runs many. A run that fails says its seed, all that
   happened, what every node held at the end, and how to see it again.
+- The harness says who is looked for (2026-12-10): Details, Network, "Looking for
+  Cy, Bo · your client keeps dialling · 1:40 left", or "your client tries once,
+  others keep dialling" where it is not one of those that go on. Until leaving is
+  told apart from being lost, someone who simply left is looked for as well.
 - Fixed cases beside it: two halves; three pieces; one cut off alone, and the
   conductor cut off alone; the conductor and both successors gone at once in a
   meeting of nine (which could leave two meetings for good); two halves that only two

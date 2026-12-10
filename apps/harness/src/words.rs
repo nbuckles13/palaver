@@ -788,6 +788,32 @@ pub fn handed_over_said(heir: Option<&str>) -> String {
     )
 }
 
+/// Who dropped out and is looked for: their `names`, whether this machine goes on
+/// dialling them (`dials`), and for how many `seconds` more.
+#[must_use]
+pub fn looking_line(names: &[&str], dials: bool, seconds: u64) -> String {
+    /// How many are named before the rest are counted.
+    const NAMED: usize = 3;
+    let mut who = names
+        .iter()
+        .take(NAMED)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > NAMED {
+        who = format!("{who} and {} more", names.len() - NAMED);
+    }
+    let left = format!("{}:{:02} left", seconds / 60, seconds % 60);
+    if dials {
+        format!("Looking for {who} · your client keeps dialling · {left}")
+    } else {
+        format!("Looking for {who} · your client tries once, others keep dialling · {left}")
+    }
+}
+
+/// What looking for someone is, for whoever rests on the line.
+pub const LOOKING_SAID: &str = "Whoever was in the meeting and is no longer is looked for for two minutes, in case the meeting came apart and they are still there. The client that conducts and those next to conduct keep dialling them, less and less often; every other client tries once. Found, they are in the meeting again. After two minutes they are forgotten, and have to join again.";
+
 /// What heads the list of changes of conductor, and what it says while there are none.
 pub const CHANGES: &str = "Changes of conductor";
 pub const NO_CHANGES: &str = "None since you came in.";
@@ -1635,6 +1661,14 @@ mod tests {
         assert_eq!(
             took_over_said(Some("Ana"), Some("Bo")),
             "Ana, who conducted the meeting, was lost. Bo conducts it now."
+        );
+        assert_eq!(
+            looking_line(&["Cy"], true, 100),
+            "Looking for Cy · your client keeps dialling · 1:40 left"
+        );
+        assert_eq!(
+            looking_line(&["Cy", "Bo", "Di", "Ed", "Flo"], false, 9),
+            "Looking for Cy, Bo, Di and 2 more · your client tries once, others keep dialling · 0:09 left"
         );
         assert_eq!(
             took_over_said(Some("Ana"), None),

@@ -11,8 +11,8 @@ use palaver_harness::lab::Lab;
 use palaver_harness::live::{Listed, Tuning};
 use palaver_harness::picture::Slot;
 use palaver_harness::session::{
-    Changed, Details, Flowed, LinkLine, Map, Order, Path, Person, PictureLine, Pictured, Place,
-    SentLine, Session, Stage, View, VoiceLine,
+    Changed, Details, Flowed, LinkLine, Looking, Map, Order, Path, Person, PictureLine, Pictured,
+    Place, SentLine, Session, Stage, View, VoiceLine,
 };
 use palaver_harness::settings::Kept;
 use palaver_harness::show::Wall;
@@ -1055,6 +1055,13 @@ fn busy(view: &mut View) {
         })
         .collect();
     view.details.sound_gap_past = past(11);
+    view.details.looking = Some(Looking {
+        names: (2..=6)
+            .map(|number| format!("Bartholomew the {number}th"))
+            .collect(),
+        dials: false,
+        left: Duration::from_secs(119),
+    });
     let flowed = Flowed {
         rate: 2500,
         pace: 30,
@@ -1258,6 +1265,17 @@ fn who_conducts_next_and_every_change_of_conductor_are_said_and_a_loss_in_the_me
     assert!(!desk.shows(words::NO_CHANGES));
     assert!(desk.shows("00:01:05 · Cy handed over to Bo"));
     assert!(desk.shows("00:02:10 · Bo was lost, your client took over"));
+    // Whoever dropped out is looked for, and it is said while they are.
+    let looked = "Looking for Cy · your client keeps dialling · 1:40 left";
+    assert!(!desk.shows(looked));
+    desk.show(|view| {
+        view.details.looking = Some(Looking {
+            names: vec![String::from("Cy")],
+            dials: true,
+            left: Duration::from_secs(100),
+        });
+    });
+    assert!(desk.shows(looked));
     // Only the loss is said in the meeting itself, and only for a while.
     assert!(!desk.shows(&lost));
     desk.show(|view| view.took_over = Some((lost.clone(), Instant::now())));

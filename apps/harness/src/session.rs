@@ -21,7 +21,7 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
 use palaver_sdk::{
-    Call, LinkGauge, Offer, Options, Participant, Passing, Status, Twice, entry_points,
+    Call, LinkGauge, Offer, Options, Participant, Passing, SEEK_FOR, Status, Twice, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -151,6 +151,8 @@ pub struct Details {
     pub twice: (u64, u64),
     /// Every change of conductor since this machine came in, oldest first.
     pub changes: Vec<Changed>,
+    /// Who dropped out and is looked for, if anyone is.
+    pub looking: Option<Looking>,
     /// Why the pictures stopped, if they did.
     pub picture_trouble: Option<String>,
     /// Of the sizes of the camera being coded, how many are coded on the graphics
@@ -183,6 +185,17 @@ pub struct Place {
     pub me: bool,
     /// Whether they issued the plan in force.
     pub conducts: bool,
+}
+
+/// Those who dropped out of the meeting and are looked for, in case it came apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Looking {
+    /// Their names, whoever dropped out first first.
+    pub names: Vec<String>,
+    /// Whether this machine goes on dialling them, where most try once.
+    pub dials: bool,
+    /// How long the last of them is still looked for.
+    pub left: Duration,
 }
 
 /// How the meeting is wired, by the plan in force.
@@ -307,6 +320,8 @@ struct Gauges {
     /// How many changes of conductor have been noted, and what they were.
     succeeded: u64,
     changes: Vec<Changed>,
+    /// Who is looked for, and when each was first seen to be.
+    sought: Vec<(ParticipantId, Duration)>,
 }
 
 impl Gauges {
@@ -354,6 +369,31 @@ impl Gauges {
             self.changes.push(changed);
         }
         said
+    }
+
+    /// Who `status` says is looked for, as of `at`: by name, and for how much longer.
+    /// Call it after [`Gauges::note_successions`], which learns the names.
+    fn note_sought(&mut self, status: &Status, at: Duration) -> Option<Looking> {
+        self.sought.retain(|(id, _)| status.sought.contains(id));
+        for id in &status.sought {
+            if !self.sought.iter().any(|(known, _)| known == id) {
+                self.sought.push((id.clone(), at));
+            }
+        }
+        let (_, latest) = self.sought.last()?;
+        let names = self
+            .sought
+            .iter()
+            .map(|(id, _)| {
+                let name = self.names.get(id).cloned();
+                name.unwrap_or_else(|| String::from("someone"))
+            })
+            .collect();
+        Some(Looking {
+            names,
+            dials: status.seeks,
+            left: SEEK_FOR.saturating_sub(at.saturating_sub(*latest)),
+        })
     }
 
     /// The pictures as they stand: each size of this machine's camera the plan lists,
@@ -415,6 +455,7 @@ impl Gauges {
             names: BTreeMap::new(),
             succeeded: 0,
             changes: Vec::new(),
+            sought: Vec::new(),
         }
     }
 }
@@ -707,6 +748,27 @@ fn speaking(sound: &Reading, status: &Status) -> Vec<ParticipantId> {
         .collect()
 }
 
+/// Each link as the history is told of it, with the name of whoever it is to.
+fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> Vec<Linked> {
+    links
+        .into_iter()
+        .map(|link| Linked {
+            name: name_of(&link.peer),
+            peer: link.peer,
+            rtt: link.rtt,
+            sent: link.sent,
+            lost: link.lost,
+            bytes_sent: link.bytes_sent,
+            bytes_received: link.bytes_received,
+            path: Path {
+                reach: link.reach,
+                ipv6: link.ipv6,
+                opened_here: link.opened_here,
+            },
+        })
+        .collect()
+}
+
 /// Bring the view up to date with what the node and the sound report.
 fn refresh(
     view: &Mutex<View>,
@@ -725,23 +787,7 @@ fn refresh(
             .and_then(|place| status.names.get(place))
             .map_or_else(|| String::from("someone"), |name| name.reveal().clone())
     };
-    let linked = links
-        .into_iter()
-        .map(|link| Linked {
-            name: name_of(&link.peer),
-            peer: link.peer,
-            rtt: link.rtt,
-            sent: link.sent,
-            lost: link.lost,
-            bytes_sent: link.bytes_sent,
-            bytes_received: link.bytes_received,
-            path: Path {
-                reach: link.reach,
-                ipv6: link.ipv6,
-                opened_here: link.opened_here,
-            },
-        })
-        .collect();
+    let linked = linked(links, name_of);
     let speaking = speaking(&sound, status);
     // Whose voice each alias is, by the plan.
     let heard = sound
@@ -762,6 +808,7 @@ fn refresh(
     let speaker_lead = gauges.speaker_lead.after(sound.lead);
     let at = gauges.began.elapsed();
     let took_over = gauges.note_successions(status, participant.control().me(), at);
+    let looking = gauges.note_sought(status, at);
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
     gauges.history.note_spoken(sound.sent, sound.sent_bytes);
@@ -787,6 +834,7 @@ fn refresh(
         map: Map::of(status, participant.control().me(), name_of),
         twice: (gauges.twice.audio_packets, gauges.twice.video_bytes),
         changes: gauges.changes.clone(),
+        looking,
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
         on_hardware: gauges
             .meter
@@ -1155,5 +1203,46 @@ mod tests {
         assert_eq!(gauges.changes.len(), 2);
         assert_eq!(gauges.changes[1].to, None);
         assert_eq!(gauges.changes[1].at, at);
+    }
+
+    #[test]
+    fn whoever_dropped_out_is_looked_for_by_name_for_two_minutes_from_when_they_did() {
+        let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+        let named = |names: &[(u8, &str)]| Status {
+            roster: names.iter().map(|(seed, _)| id(*seed)).collect(),
+            names: names
+                .iter()
+                .map(|(_, name)| Redacted::new(String::from(*name)))
+                .collect(),
+            ..Status::default()
+        };
+        let mut gauges = Gauges::new(None);
+        let (me, all) = (id(1), [(1, "Ana"), (2, "Bo"), (3, "Cy")]);
+        let at = Duration::from_secs;
+        gauges.note_successions(&named(&all), &me, at(0));
+        assert_eq!(gauges.note_sought(&named(&all), at(0)), None);
+        // Cy drops out: looked for by name, though the roster no longer has it.
+        let mut status = named(&all[..2]);
+        status.sought = vec![id(3)];
+        let looking = gauges.note_sought(&status, at(10)).unwrap();
+        assert_eq!(looking.names, ["Cy"]);
+        assert!(!looking.dials);
+        assert_eq!(looking.left, SEEK_FOR);
+        // Bo drops out later, and this machine is all there is: it dials, and the
+        // time left is that of the last to drop out.
+        let mut status = named(&all[..1]);
+        status.sought = vec![id(2), id(3)];
+        status.seeks = true;
+        let looking = gauges.note_sought(&status, at(40)).unwrap();
+        assert_eq!(looking.names, ["Cy", "Bo"]);
+        assert!(looking.dials);
+        assert_eq!(looking.left, SEEK_FOR);
+        let looking = gauges.note_sought(&status, at(100)).unwrap();
+        assert_eq!(looking.left, SEEK_FOR.saturating_sub(at(60)));
+        // Cy is back, or given up: only Bo is looked for.
+        status.sought = vec![id(2)];
+        assert_eq!(gauges.note_sought(&status, at(101)).unwrap().names, ["Bo"]);
+        status.sought.clear();
+        assert_eq!(gauges.note_sought(&status, at(102)), None);
     }
 }
