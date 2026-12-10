@@ -1449,10 +1449,12 @@ impl Session {
                 };
                 self.send_message(stream, &answer, false);
             }
-            // Going away is noted nowhere. And the publisher may end a track we refused
-            // before it has read that we did, or one it has since announced again: the
-            // two crossed on the way, and nothing is wrong.
-            (_, Message::GoAway(_)) | (Incoming::Done, Message::PublishDone(_)) => {}
+            // Going away is noted nowhere. And whatever comes on a request we have
+            // finished (refused, or ended) was sent before the peer had read that we
+            // did: the two crossed on the way, and nothing is wrong. So a publisher
+            // ends a track we refused, or one it has since announced again; and a
+            // subscriber asks for a key frame of a track we have just ended.
+            (_, Message::GoAway(_)) | (Incoming::Done, _) => {}
             _ => self.close(
                 CloseCode::ProtocolViolation,
                 "unexpected message on a request stream",
