@@ -685,6 +685,12 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if let Some(line) = words::successors_line(&next) {
         ui.label(number(line)).on_hover_text(words::SUCCESSORS_SAID);
     }
+    if let Some(looking) = &view.details.looking {
+        let names: Vec<&str> = looking.names.iter().map(String::as_str).collect();
+        let line = words::looking_line(&names, looking.dials, looking.left.as_secs());
+        ui.label(RichText::new(line).monospace().small().color(ember::EMBER))
+            .on_hover_text(words::LOOKING_SAID);
+    }
     let (packets, bytes) = view.details.twice;
     ui.label(number(words::twice_line(packets, bytes)))
         .on_hover_text(words::TWICE_SAID);

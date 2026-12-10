@@ -119,7 +119,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// Whether this node is one of those that dial for its piece of the meeting; or
     /// has no link at all, and is all there is of its piece.
-    fn seeks(&self) -> bool {
+    #[must_use]
+    pub fn seeks(&self) -> bool {
         self.links.is_empty()
             || self.control.is_conductor()
             || self

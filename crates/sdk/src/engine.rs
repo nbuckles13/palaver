@@ -105,6 +105,11 @@ pub struct Status {
     /// the latest of them, oldest first.
     pub succeeded: u64,
     pub successions: Vec<Succession>,
+    /// Who dropped out of the meeting and is looked for, in case it came apart; and
+    /// whether this node is one of those that go on dialling them, where the rest
+    /// try once.
+    pub sought: Vec<ParticipantId>,
+    pub seeks: bool,
     /// The connections the plan asks for, each a pair of nodes; and those of them
     /// sound is forwarded along, which make a tree.
     pub peerings: Vec<(ParticipantId, ParticipantId)>,
@@ -1091,6 +1096,8 @@ impl<E: Endpoint> Run<E> {
                 .map_or_else(Vec::new, |plan| plan.successors.clone()),
             succeeded: self.node.successions().0,
             successions: self.node.successions().1.to_vec(),
+            sought: self.node.sought(),
+            seeks: self.node.seeks(),
             peerings: self
                 .node
                 .plan()
