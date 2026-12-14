@@ -1031,11 +1031,52 @@ fn sound_asked_for_and_not_offered_is_asked_for_again() {
     net.run(1500);
     net.speak(2, 2, 100);
     assert_eq!(net.played(1), [], "it is given two seconds");
+    assert_eq!(net.khef(1).asked_afresh().audio, 0);
     net.run(1500);
     net.speak(2, 3, 100);
     assert_eq!(net.played(1), [(2, 3)]);
     assert!(net.khef(1).audio_carried().contains(&2));
     assert!(net.khef(2).audio_carried().contains(&1));
+    // Once, and it is counted; and never again now that it is offered. (Control is
+    // asked for afresh here, where no node is and nothing is ever reported.)
+    assert_eq!(net.khef(1).asked_afresh().audio, 1);
+    assert_eq!(net.khef(2).asked_afresh().audio, 0);
+    net.run(60_000);
+    assert_eq!(net.khef(1).asked_afresh().audio, 1);
+    assert_eq!(net.khef(1).asked_afresh().video, 0);
+}
+
+#[test]
+fn a_neighbour_known_to_follow_another_plan_is_not_asked_afresh_for_sound() {
+    let mut net = Net::new(&[1, 2]);
+    net.link(1, 2);
+    let plan = AudioPlan {
+        links: BTreeSet::from([2]),
+        tracks: [1, 2].iter().map(|id| (u64::from(*id), mic(*id))).collect(),
+        own: BTreeSet::from([1]),
+        top_n: TopNConfig::default(),
+    };
+    let now = net.now;
+    // 1's plan has 2 on the tree; 2 holds another plan, and offers nothing of this.
+    net.khef(1).set_audio_plan(plan, now);
+    net.khef(1).set_elsewhere(BTreeSet::from([2]));
+    net.run(60_000);
+    assert_eq!(net.khef(1).asked_afresh().audio, 0);
+    // No longer known to: it is given two seconds from then, and twice as long each
+    // time after, as anyone is (each from the half second's look after the last).
+    net.khef(1).set_elsewhere(BTreeSet::new());
+    net.run(1500);
+    assert_eq!(net.khef(1).asked_afresh().audio, 0);
+    net.run(1000);
+    assert_eq!(net.khef(1).asked_afresh().audio, 1, "two seconds");
+    net.run(3500);
+    assert_eq!(net.khef(1).asked_afresh().audio, 1);
+    net.run(1500);
+    assert_eq!(net.khef(1).asked_afresh().audio, 2, "then four");
+    net.run(7000);
+    assert_eq!(net.khef(1).asked_afresh().audio, 2);
+    net.run(2000);
+    assert_eq!(net.khef(1).asked_afresh().audio, 3, "then eight");
 }
 
 #[test]

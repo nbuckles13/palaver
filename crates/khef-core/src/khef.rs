@@ -55,9 +55,9 @@ const ASK_PATIENCE_MOST: Duration = Duration::from_secs(30);
 ///
 /// Asking afresh is what keeps a link from carrying nothing for good, whatever went
 /// wrong. It is not how anything is meant to work: where every message arrives, a
-/// neighbour that has cause to answer does so long before the time given. So each
-/// of these is something to look into, and the test of meetings cut apart at random
-/// fails on any that a neighbour had no cause to bring about.
+/// neighbour answers long before the time given. (One known to follow another plan
+/// is not waited for: see [`Khef::set_elsewhere`].) So each of these is a fault to
+/// look into, and the tests that run whole meetings hold control and sound to nought.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Afresh {
     pub control: u64,
@@ -255,10 +255,10 @@ pub struct Khef<N> {
     watching: BTreeMap<u64, video::Watched<N>>,
     /// When every link was last looked over.
     looked_over: Option<Timestamp>,
-    /// How often anything has been asked for afresh; and of whom control (false) or
-    /// sound (true) lately was, until somebody takes that.
+    /// How often anything has been asked for afresh.
     afresh: Afresh,
-    afresh_of: VecDeque<(N, bool)>,
+    /// The neighbours known to follow another plan than this khef was given.
+    elsewhere: BTreeSet<N>,
     outputs: VecDeque<Output<N>>,
 }
 
@@ -282,7 +282,7 @@ impl<N: Ord + Clone> Khef<N> {
             watching: BTreeMap::new(),
             looked_over: None,
             afresh: Afresh::default(),
-            afresh_of: VecDeque::new(),
+            elsewhere: BTreeSet::new(),
             outputs: VecDeque::new(),
         }
     }
@@ -428,7 +428,7 @@ impl<N: Ord + Clone> Khef<N> {
             let Some(mut link) = self.links.remove(&peer) else {
                 continue;
             };
-            self.look_over_control(&peer, &mut link, now);
+            self.look_over_control(&mut link, now);
             self.look_over_audio(&peer, &mut link, now);
             self.links.insert(peer.clone(), link);
             self.pump(&peer, now);
@@ -437,7 +437,7 @@ impl<N: Ord + Clone> Khef<N> {
 
     /// Control tracks are asked of every neighbour, and every neighbour has some: its
     /// own report at the least.
-    fn look_over_control(&mut self, peer: &N, link: &mut Link, now: Timestamp) {
+    fn look_over_control(&mut self, link: &mut Link, now: Timestamp) {
         let has = link
             .their_tracks
             .values()
@@ -454,24 +454,26 @@ impl<N: Ord + Clone> Khef<N> {
         }
         link.control_wait.again();
         self.afresh.control = self.afresh.control.saturating_add(1);
-        self.note_afresh(peer, false);
         link.control_request = self
             .control_prefix
             .clone()
             .and_then(|prefix| link.session.subscribe_tracks(prefix));
     }
 
-    /// Audio is asked of a neighbour on the tree, which offers every track of the plan.
+    /// Audio is asked of a neighbour on the tree, which offers every track of the plan
+    /// once it holds that plan itself: one known to follow another is asked, and not
+    /// held to have answered.
     fn look_over_audio(&mut self, peer: &N, link: &mut Link, now: Timestamp) {
         if !self.audio.links.contains(peer) {
             link.audio_wait = Waiting::default();
             return;
         }
-        let offered = self
-            .audio
-            .tracks
-            .keys()
-            .all(|alias| matches!(link.their_tracks.get(alias), Some(Track::Audio { .. })));
+        let offered = self.elsewhere.contains(peer)
+            || self
+                .audio
+                .tracks
+                .keys()
+                .all(|alias| matches!(link.their_tracks.get(alias), Some(Track::Audio { .. })));
         if offered {
             link.audio_wait = Waiting::default();
         } else if link.audio_wait.over(now) {
@@ -480,27 +482,10 @@ impl<N: Ord + Clone> Khef<N> {
             }
             link.audio_wait.again();
             self.afresh.audio = self.afresh.audio.saturating_add(1);
-            self.note_afresh(peer, true);
         }
         // Asks if it is not asking, and announces whatever the peer asked for and has
         // not been told of.
         self.wire_audio(peer, link);
-    }
-
-    /// Remember, for whoever asks, that `peer` was asked afresh: the last few.
-    fn note_afresh(&mut self, peer: &N, audio: bool) {
-        /// How many are remembered if nobody takes them.
-        const KEPT: usize = 16;
-        if self.afresh_of.len() >= KEPT {
-            self.afresh_of.pop_front();
-        }
-        self.afresh_of.push_back((peer.clone(), audio));
-    }
-
-    /// Of whom control (false) or sound (true) was asked afresh since this was last
-    /// called: for a test, which knows whether the neighbour had cause not to answer.
-    pub fn take_asked_afresh(&mut self) -> Vec<(N, bool)> {
-        self.afresh_of.drain(..).collect()
     }
 
     /// How often anything has been given up and asked for afresh. See [`Afresh`].
@@ -571,6 +556,13 @@ impl<N: Ord + Clone> Khef<N> {
     }
 
     // --- Audio ---
+
+    /// The neighbours known to follow another plan than the one this khef was last
+    /// given: by what each has said of itself. Such a neighbour rightly offers nothing
+    /// of this plan, and is not asked afresh for want of it. Nobody, until told.
+    pub fn set_elsewhere(&mut self, elsewhere: BTreeSet<N>) {
+        self.elsewhere = elsewhere;
+    }
 
     /// The plan changed what this khef does with audio.
     pub fn set_audio_plan(&mut self, plan: AudioPlan<N>, now: Timestamp) {

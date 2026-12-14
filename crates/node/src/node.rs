@@ -296,10 +296,22 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.khef.asked_afresh()
     }
 
-    /// Of whom control (false) or sound (true) was asked afresh since last asked. See
-    /// [`Khef::take_asked_afresh`].
-    pub fn take_asked_afresh(&mut self) -> Vec<(ParticipantId, bool)> {
-        self.khef.take_asked_afresh()
+    /// The neighbours on the audio tree that say, in a report made since the link to
+    /// them came up, that they follow another conductor or hold another plan than
+    /// this node does: they will offer no sound of this plan until they hold it.
+    fn elsewhere(&self) -> BTreeSet<ParticipantId> {
+        let Some(plan) = self.control.plan() else {
+            return BTreeSet::new();
+        };
+        let other = |peer: &&ParticipantId| {
+            let since = self.links.get(*peer).map(|info| info.since);
+            let said = since.and_then(|since| self.control.report_since(peer, since));
+            said.is_some_and(|report| {
+                report.follows.as_ref() != Some(&plan.conductor)
+                    || report.applied_plan != Some(plan.stamp)
+            })
+        };
+        self.audio.links.iter().filter(other).cloned().collect()
     }
 
     /// The changes of conductor this node has followed. See
@@ -548,6 +560,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// Time has passed: watch the links, and let the control logic send what is due.
     pub fn poll(&mut self, now: Timestamp) {
+        self.khef.set_elsewhere(self.elsewhere());
         self.khef.poll(now);
         self.seek(now);
         self.service(now);

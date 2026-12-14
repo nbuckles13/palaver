@@ -597,8 +597,8 @@ section 5, "The pieces find each other").
   rest happens, and at the end whoever still watches must be shown a picture made
   then. (48,000 seeds clean.)
 - Asking afresh is a net, and what falls into it is counted
-  (`Khef::asked_afresh`). The random test fails if control is asked for afresh,
-  or sound of a neighbour that had held the same plan for a second and more.
+  (`Khef::asked_afresh`). The random test fails if control or sound is asked for
+  afresh even once; a neighbour that says it holds another plan is not waited for.
   To do: show the count in the harness, where it is the only sign the net was used.
 - Asking and announcing were reviewed after all this (2026-12-10) and made one way
   for control, sound and pictures: design, section 12, "Asking and announcing".
