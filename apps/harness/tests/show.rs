@@ -213,6 +213,30 @@ async fn what_the_lab_says_is_followed_while_the_meeting_lasts() {
         clock.step(&mut [&mut ana], &mut [&mut bo]).await;
     }
     assert_eq!(across(&seat), Some(320));
+    assert_eq!(ana.screen.meter.failed(), None);
+    assert_eq!(bo.screen.meter.failed(), None);
+}
+
+// A test of its own, and not the end of the one above: together they took the best
+// part of five seconds on the slowest machine that runs them.
+#[tokio::test(start_paused = true)]
+async fn an_encoder_made_again_as_the_lab_says_goes_on_with_the_picture() {
+    let network = MemoryNetwork::new();
+    let mut ana = machine(&network, "Ana", true);
+    let mut bo = machine(&network, "Bo", false);
+    ana.participant.create_meeting().await;
+    bo.participant
+        .join(vec![ana.participant.address().clone()])
+        .await;
+    until_tracks(bo.participant.control().status(), 3).await;
+    let seat = bo.screen.wall.of(&id(&ana));
+    let across = |seat: &Seat| seat.slot.newer_than(0).map(|(_, p)| p.size().width());
+    let mut clock = Clock::new();
+    bo.screen.wall.set_tall(150);
+    for _ in 0..20 {
+        clock.step(&mut [&mut ana], &mut [&mut bo]).await;
+    }
+    assert_eq!(across(&seat), Some(320));
 
     // Ana's encoder is made again for another rate and another spacing of key frames,
     // and the picture goes on, its groups numbered on from where they were.
