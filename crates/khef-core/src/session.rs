@@ -300,9 +300,11 @@ pub struct Session {
     their_aliases: BTreeSet<u64>,
     /// What each track the peer announced, and we took, is called: by its alias.
     their_names: BTreeMap<u64, FullTrackName>,
-    /// The id of each request the peer made for tracks, or to announce one, that we
-    /// hold: by its stream. The later of two has the larger.
+    /// The id of each request the peer made for tracks, for one track, or to announce
+    /// one, that we hold: by its stream. The later of two has the larger.
     their_ids: BTreeMap<StreamId, u64>,
+    /// The track each request the peer made for one track asks for: by its stream.
+    their_wants: BTreeMap<StreamId, FullTrackName>,
     /// Those of them taken by SUBSCRIBE: their groups are passed on as they arrive.
     streamed: BTreeSet<u64>,
     /// The group streams we have open, each with the alias of its track.
@@ -340,6 +342,7 @@ impl Session {
             their_aliases: BTreeSet::new(),
             their_names: BTreeMap::new(),
             their_ids: BTreeMap::new(),
+            their_wants: BTreeMap::new(),
             streamed: BTreeSet::new(),
             our_groups: BTreeMap::new(),
             given_up: BTreeSet::new(),
@@ -1304,6 +1307,40 @@ impl Session {
         }
     }
 
+    /// The peer asks for `track`. If it asked for that very track before, it gave that
+    /// request up and asked again, and the two crossed on the way, as for
+    /// [`Session::asked_again`]: the one before is over, as if its giving up had come
+    /// first. One that arrives after a later one is the one given up, and is left to
+    /// be refused.
+    ///
+    /// The stream of the one before is kept as finished, not forgotten: a key frame
+    /// asked for on it may still be on its way.
+    fn wanted_again(&mut self, track: &FullTrackName, id: u64) {
+        let incoming = &self.incoming;
+        self.their_wants.retain(|stream, _| {
+            let held = incoming.get(stream);
+            matches!(
+                held,
+                Some(Incoming::SubscribePending | Incoming::Subscription { .. })
+            )
+        });
+        let held = |(stream, name): (&StreamId, &FullTrackName)| (name == track).then_some(*stream);
+        let Some(before) = self.their_wants.iter().find_map(held) else {
+            return;
+        };
+        if self.their_ids.get(&before).is_none_or(|held| *held > id) {
+            return;
+        }
+        if let Some(Incoming::Subscription { alias }) = self.incoming.get(&before) {
+            let alias = *alias;
+            self.reset_our_groups(alias);
+        }
+        self.incoming.insert(before, Incoming::Done);
+        self.their_ids.remove(&before);
+        self.their_wants.remove(&before);
+        self.events.push_back(Event::Unwanted { request: before });
+    }
+
     /// The peer announces `track` under `alias`, which a track it announced before
     /// still has. If that is this same track, the peer ended it and announced it again,
     /// and the two crossed on the way (each is on a stream of its own, and streams
@@ -1542,6 +1579,9 @@ impl Session {
                 if !self.their_request_id_is_valid(request.request_id) {
                     return;
                 }
+                self.wanted_again(&request.track, request.request_id);
+                self.their_ids.insert(stream, request.request_id);
+                self.their_wants.insert(stream, request.track.clone());
                 self.incoming.insert(stream, Incoming::SubscribePending);
                 self.events.push_back(Event::Wanted {
                     request: stream,

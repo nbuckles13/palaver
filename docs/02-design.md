@@ -1048,8 +1048,9 @@ A **profile** of MoQT, deliberately small:
     answered as expected.
   - *A request repeated takes the place of the one it repeats.* Giving a request up
     and making it again are on two streams, and streams overtake each other. Whoever
-    receives a request for exactly what it holds a request for (the same tracks; the
-    same track under the same alias) takes it as the later of the two if its request
+    receives a request for exactly what it holds a request for (the same tracks to be
+    announced; the same track to be sent; the same track announced under the same
+    alias) takes it as the later of the two if its request
     id is the larger, and lets the earlier go; the giving up, when it comes, is of
     nothing held. A request that is the earlier is refused, and its refusal is of
     something already given up. Only a different track under an alias in use closes
@@ -1062,7 +1063,13 @@ A **profile** of MoQT, deliberately small:
     with twice as long next time, up to thirty seconds. (For pictures: a track asked
     for that has begun no group in three seconds, likewise.) Whatever went astray,
     by a mistake at either end or one nobody has thought of, is put right by asking
-    again, in seconds.
+    again, in seconds. This is a net, and what falls into it is a fault to be found:
+    where every message arrives, a neighbour answers long before the time given. So
+    each asking afresh is counted (`Khef::asked_afresh`), and the test of meetings
+    cut apart and joined at random fails if control is ever asked for afresh in it,
+    or sound of a neighbour that had held the same plan for a second and more. (A
+    neighbour following another conductor rightly offers nothing; and pictures are
+    asked for afresh there, for its cameras make nothing unless told to.)
   - *What is decided about a neighbour is decided on what it has said since the
     link to it came up.* A report from before says what was so before.
 - **Rules from the khef spike**: group ids count for the life of a track; hold data streams whose

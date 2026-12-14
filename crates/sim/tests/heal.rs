@@ -320,8 +320,6 @@ struct Run {
     seed: u64,
     m: Meeting,
     dice: Dice,
-    /// The dice for who watches whom.
-    eyes: Dice,
     log: Vec<String>,
     apart: Vec<(u32, u32)>,
     joined: u32,
@@ -329,6 +327,8 @@ struct Run {
     watching: std::collections::BTreeSet<(u32, u32)>,
     /// The plan each node was last seen to hold, where they are said.
     held: std::collections::BTreeMap<u32, (u32, u32)>,
+    /// How often each node was last seen to have asked afresh, where that is said.
+    afresh: std::collections::BTreeMap<u32, (u64, u64, u64)>,
 }
 
 impl Run {
@@ -340,12 +340,12 @@ impl Run {
             seed,
             m,
             dice,
-            eyes: Dice(seed ^ 0x5EE5_5EE5_5EE5_5EE5),
             log: Vec::new(),
             apart: Vec::new(),
             joined: nodes,
             watching: std::collections::BTreeSet::new(),
             held: std::collections::BTreeMap::new(),
+            afresh: std::collections::BTreeMap::new(),
         };
         run.note(&format!("{nodes} gathered"));
         run
@@ -375,6 +375,16 @@ impl Run {
             let left = until.saturating_since(self.m.now());
             self.m.run_for(left.min(Duration::from_millis(10)));
             for node in self.m.live() {
+                let afresh = self.m.asked_afresh(node);
+                if self
+                    .afresh
+                    .insert(node, afresh)
+                    .is_some_and(|was| was != afresh)
+                {
+                    self.note(&format!(
+                        "{node} asks afresh (control, audio, video): {afresh:?}"
+                    ));
+                }
                 let Some(plan) = self.m.plan_of(node) else {
                     continue;
                 };
@@ -403,13 +413,12 @@ impl Run {
         }
     }
 
-    /// Now and then someone begins to watch someone's camera, or stops. (By dice of
-    /// its own, so that what else happens to a seed is what always did.)
+    /// Now and then someone begins to watch someone's camera, or stops.
     fn look(&mut self) {
         let live = self.m.live();
-        match self.eyes.below(6) {
+        match self.dice.below(6) {
             0 | 1 => {
-                let (Some(watcher), Some(of)) = (self.eyes.pick(&live), self.eyes.pick(&live))
+                let (Some(watcher), Some(of)) = (self.dice.pick(&live), self.dice.pick(&live))
                 else {
                     return;
                 };
@@ -421,7 +430,7 @@ impl Run {
             2 => {
                 let pairs: Vec<(u32, u32)> = self.watching.iter().copied().collect();
                 if !pairs.is_empty() {
-                    let at = usize::try_from(self.eyes.below(pairs.len() as u64)).unwrap();
+                    let at = usize::try_from(self.dice.below(pairs.len() as u64)).unwrap();
                     let (watcher, of) = pairs[at];
                     self.watching.remove(&(watcher, of));
                     if self.m.watch(watcher, of, false) {
@@ -546,6 +555,12 @@ impl Run {
             Ok(now) if now.term == stamp.term => {}
             Ok(now) => self.fail(&format!("the term went from {stamp:?} to {now:?}")),
             Err(why) => self.fail(&format!("it did not stay one meeting: {why}")),
+        }
+        if !self.m.unanswered().is_empty() {
+            let unanswered = self.m.unanswered().join("; ");
+            self.fail(&format!(
+                "asked afresh of a neighbour that should have answered: {unanswered}"
+            ));
         }
         if self.m.stats().sessions_closed != 0 {
             let closed = self.m.closed().join("; ");
@@ -715,31 +730,6 @@ random_lots! {
     random_meetings_come_together_again_7: 70..80,
     random_meetings_come_together_again_8: 80..90,
     random_meetings_come_together_again_9: 90..100,
-}
-
-/// Seeds that went wrong once, each for a reason of its own, in the tens of thousands
-/// tried while this was built. (What a seed makes happen changes with the dice above:
-/// whoever changes those should try many seeds again, and may let these go.)
-///
-/// - 1: a node that followed a conductor which had stood down was never taken in.
-/// - 20: a track's ending crossed its refusal, and the session closed.
-/// - 98, 1023: a track ended and announced again under its alias, the wrong way round.
-/// - 998, 1975, 4267, 5011: a track refused by a neighbour that asked again meanwhile
-///   was never announced again; no sound, or wiring round the link and back for ever.
-/// - 9649: sound given up and asked for again, the asking first, was refused.
-/// - 12167, 14998, 38671: a link to a node that had been cut off was closed as surplus
-///   on the word of the report it made before, each time it came up.
-/// - 7050: dials that failed while a node was cut off were held against it for good,
-///   and whoever conducted was planned no link at all, and closed the one it had.
-/// - 41172: of sound asked for three times over, the second asking came after the
-///   third and took its place; then its giving up came.
-#[test]
-fn seeds_that_once_went_wrong_come_together_again() {
-    for seed in [
-        1, 20, 98, 998, 1023, 1975, 4267, 5011, 7050, 9649, 12167, 14998, 38671, 41172,
-    ] {
-        Run::new(seed).through();
-    }
 }
 
 /// For whoever has a seed that failed, or wants many more tried: `PALAVER_HEAL_SEED=7`

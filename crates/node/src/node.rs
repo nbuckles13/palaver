@@ -289,6 +289,19 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         who
     }
 
+    /// How often this node's khef has given up something asked of a neighbour and
+    /// asked for it afresh. See [`palaver_khef_core::Afresh`].
+    #[must_use]
+    pub const fn asked_afresh(&self) -> palaver_khef_core::Afresh {
+        self.khef.asked_afresh()
+    }
+
+    /// Of whom control (false) or sound (true) was asked afresh since last asked. See
+    /// [`Khef::take_asked_afresh`].
+    pub fn take_asked_afresh(&mut self) -> Vec<(ParticipantId, bool)> {
+        self.khef.take_asked_afresh()
+    }
+
     /// The changes of conductor this node has followed. See
     /// [`palaver_control::Node::successions`].
     pub fn successions(&self) -> (u64, &[palaver_control::Succession]) {

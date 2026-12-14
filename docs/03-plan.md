@@ -567,10 +567,6 @@ conducting".
 To build:
 
 - Leaving: hand over, then go; three seconds at the most.
-- A subscription to one track asked for again by the same neighbour while its
-  first asking still stands (the giving up of the first is on its way) is refused,
-  and asked again half a second on: a gap in the picture that the later asking
-  taking the earlier's place, as it does for sound, would spare.
 - Of two connections between the same pair the engine keeps the one the lower id
   dialled. If that one is dead and not yet noticed, the new one is closed, and the
   pair waits out the link watch (700 ms) before dialling again.
@@ -599,7 +595,11 @@ section 5, "The pieces find each other").
   frame of the one in their own half (five seeds; it failed on the first before).
 - The random test has people begin and stop watching each other's cameras as the
   rest happens, and at the end whoever still watches must be shown a picture made
-  then. (40,000 seeds clean.)
+  then. (48,000 seeds clean.)
+- Asking afresh is a net, and what falls into it is counted
+  (`Khef::asked_afresh`). The random test fails if control is asked for afresh,
+  or sound of a neighbour that had held the same plan for a second and more.
+  To do: show the count in the harness, where it is the only sign the net was used.
 - Asking and announcing were reviewed after all this (2026-12-10) and made one way
   for control, sound and pictures: design, section 12, "Asking and announcing".
   Sound and control are now asked for again when what was asked for has not come,
@@ -618,8 +618,9 @@ section 5, "The pieces find each other").
   up, on the word of the report the node made before; dials that failed across a cut
   were held against the pair for good; a node planned no link closed the one it had;
   and of three requests crossing, an earlier one could take a later one's place;
-  and a key frame asked for as its track was ended closed the session. The seeds
-  that showed each are kept as a test.
+  and a key frame asked for as its track was ended closed the session. Each has
+  a test of its own; the seeds that showed them are not kept, for what a seed makes
+  happen changes whenever the test learns something new to do.
 
 ### The map as it was
 
