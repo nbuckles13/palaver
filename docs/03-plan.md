@@ -603,7 +603,7 @@ section 5, "The pieces find each other").
 - Asking afresh is a net, and what falls into it is counted
   (`Khef::asked_afresh`). The random test fails if control or sound is asked for
   afresh even once; a neighbour that says it holds another plan is not waited for.
-  The harness shows the count: Details, Network, "Asked again: control 0 · audio 0
+  The harness shows the count: Details, Network, "Requests retried: control 0 · audio 0
   · video 2", in the colour of trouble when control or audio is not 0.
 - Asking and announcing were reviewed after all this (2026-12-10) and made one way
   for control, sound and pictures: design, section 12, "Asking and announcing".
