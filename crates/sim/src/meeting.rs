@@ -89,8 +89,6 @@ struct Member {
     video: Video,
     /// What the node had counted when last looked at.
     counted: Counters,
-    /// The plan the node holds, by who conducts and its stamp, and since when.
-    plan_since: Option<((ParticipantId, palaver_proto::PlanStamp), Timestamp)>,
     /// The earliest wake already scheduled, so each call does not schedule another.
     wake_at: Option<Timestamp>,
 }
@@ -187,8 +185,6 @@ pub struct Meeting {
     connections: u64,
     /// Every session closed for a protocol error: when, by whom, and why.
     closed: Vec<String>,
-    /// Every asking afresh a neighbour had no cause to bring about.
-    unanswered: Vec<String>,
     /// When the last bytes sent on each stream will arrive, so that later ones do not
     /// arrive first: by sender, connection and the sender's name for the stream.
     stream_clock: BTreeMap<(NodeId, u64, StreamId), Timestamp>,
@@ -234,7 +230,6 @@ impl Meeting {
             by_id: BTreeMap::new(),
             blocked: BTreeSet::new(),
             closed: Vec::new(),
-            unanswered: Vec::new(),
             connections: 0,
             stream_clock: BTreeMap::new(),
             stats: Stats::default(),
@@ -329,7 +324,6 @@ impl Meeting {
                 heard: Vec::new(),
                 video: Video::default(),
                 counted: Counters::default(),
-                plan_since: None,
                 wake_at: None,
             },
         );
@@ -473,53 +467,6 @@ impl Meeting {
             let afresh = member.node.asked_afresh();
             (afresh.control, afresh.audio, afresh.video)
         })
-    }
-
-    /// Every time a node gave up what it had asked of a neighbour and asked afresh,
-    /// though the neighbour had no cause not to answer: control at any time, and
-    /// sound when both had held the same plan for a second and more. Asking afresh
-    /// is a net (see `palaver_khef_core::Afresh`); what falls into it between two
-    /// that agree, with every message delivered, is a fault somewhere.
-    #[must_use]
-    pub fn unanswered(&self) -> &[String] {
-        &self.unanswered
-    }
-
-    /// Keep up since when `node` has held its plan, and judge what it asked afresh.
-    fn note_asked_afresh(&mut self, node: NodeId, now: Timestamp) {
-        /// How long two must have agreed for one to be held to have answered.
-        const AGREED: Duration = Duration::from_secs(1);
-        let Some(member) = self.nodes.get_mut(&node) else {
-            return;
-        };
-        let holds = member
-            .node
-            .plan()
-            .map(|plan| (plan.conductor.clone(), plan.stamp));
-        if member.plan_since.as_ref().map(|(held, _)| held) != holds.as_ref() {
-            member.plan_since = holds.map(|held| (held, now));
-        }
-        let asked = member.node.take_asked_afresh();
-        let mine = member.plan_since.clone();
-        for (peer, audio) in asked {
-            let Some(peer) = self.node_of(&peer) else {
-                continue;
-            };
-            let theirs = self.nodes.get(&peer).and_then(|m| m.plan_since.clone());
-            let agreed = match (&mine, &theirs) {
-                (Some((plan, mine)), Some((other, theirs))) => {
-                    plan == other && now.saturating_since((*mine).max(*theirs)) >= AGREED
-                }
-                _ => false,
-            };
-            if !audio || agreed {
-                let what = if audio { "sound" } else { "control" };
-                self.unanswered.push(format!(
-                    "{} ms: {node} asked {peer} afresh for {what}",
-                    now.as_micros() / 1000
-                ));
-            }
-        }
     }
 
     /// Who `node` is looking for.
@@ -1010,7 +957,6 @@ impl Meeting {
             }
         }
 
-        self.note_asked_afresh(node, now);
         let Some(member) = self.nodes.get_mut(&node) else {
             return;
         };

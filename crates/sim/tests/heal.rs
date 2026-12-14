@@ -556,10 +556,15 @@ impl Run {
             Ok(now) => self.fail(&format!("the term went from {stamp:?} to {now:?}")),
             Err(why) => self.fail(&format!("it did not stay one meeting: {why}")),
         }
-        if !self.m.unanswered().is_empty() {
-            let unanswered = self.m.unanswered().join("; ");
+        // Asking afresh is a net: with every message delivered, nothing falls into it
+        // but by a fault. (Pictures do here: these cameras make nothing unless told.)
+        let asked: Vec<(u32, (u64, u64, u64))> = (self.m.live().into_iter())
+            .map(|node| (node, self.m.asked_afresh(node)))
+            .filter(|(_, (control, audio, _))| (*control, *audio) != (0, 0))
+            .collect();
+        if !asked.is_empty() {
             self.fail(&format!(
-                "asked afresh of a neighbour that should have answered: {unanswered}"
+                "asked afresh, by node (control, audio, video): {asked:?}"
             ));
         }
         if self.m.stats().sessions_closed != 0 {

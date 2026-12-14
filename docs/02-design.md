@@ -1066,10 +1066,12 @@ A **profile** of MoQT, deliberately small:
     again, in seconds. This is a net, and what falls into it is a fault to be found:
     where every message arrives, a neighbour answers long before the time given. So
     each asking afresh is counted (`Khef::asked_afresh`), and the test of meetings
-    cut apart and joined at random fails if control is ever asked for afresh in it,
-    or sound of a neighbour that had held the same plan for a second and more. (A
-    neighbour following another conductor rightly offers nothing; and pictures are
-    asked for afresh there, for its cameras make nothing unless told to.)
+    cut apart and joined at random fails if control or sound is asked for afresh in
+    it even once. One case would be no fault, and is kept out of the count: a
+    neighbour that says, in a report since the link came up, that it follows another
+    conductor or holds another plan rightly offers no sound of this one. It is asked,
+    and not waited for. (Pictures are asked for afresh in that test, whose cameras
+    make nothing unless told to.)
   - *What is decided about a neighbour is decided on what it has said since the
     link to it came up.* A report from before says what was so before.
 - **Rules from the khef spike**: group ids count for the life of a track; hold data streams whose
