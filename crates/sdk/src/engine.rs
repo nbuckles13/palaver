@@ -25,8 +25,8 @@
 //! holders of the meeting secret get that far.
 
 use bytes::Bytes;
-pub use palaver_khef_core::Twice;
 use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind};
+pub use palaver_khef_core::{Afresh, Twice};
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_net::identity::{Ed25519, Identity, participant_id};
 use palaver_net::reach::is_public;
@@ -131,6 +131,9 @@ pub struct Status {
     /// trying. This is the moment to give the person who invited it a ticket with this
     /// node in it, for them to [`Engine::reach`].
     pub nobody_answers: bool,
+    /// How often this node gave up something it had asked of a neighbour and asked
+    /// for it afresh. For control and sound each is a fault somewhere.
+    pub asked_afresh: Afresh,
 }
 
 /// How one connection is faring, as its transport measures it.
@@ -1085,8 +1088,14 @@ impl<E: Endpoint> Run<E> {
         self.answer_dials();
         self.knock();
         self.find_hidden();
+        self.tell_status();
+    }
+
+    /// Say what the node knows of the meeting now, if that has changed.
+    fn tell_status(&self) {
         let status = Status {
             nobody_answers: self.nobody_answers,
+            asked_afresh: self.node.asked_afresh(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),
             conducts: self.node.plan().map(|plan| plan.conductor.clone()),

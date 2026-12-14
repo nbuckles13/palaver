@@ -20,8 +20,8 @@ pub mod video;
 
 pub use call::{Call, VoiceGauge};
 pub use engine::{
-    AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, Twice, VideoIn,
-    VideoPort,
+    Afresh, AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, Twice,
+    VideoIn, VideoPort,
 };
 pub use palaver_node::{Passing, SEEK_FOR, Succession, VideoTrack};
 pub use palaver_proto::Shape;

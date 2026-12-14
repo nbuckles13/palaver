@@ -666,6 +666,24 @@ fn picture_plots(ui: &mut Ui, line: &PictureLine) {
     plot(ui, "frames per second", &line.pace_past, 30);
 }
 
+/// Every change of conductor since this machine came in.
+fn changes(ui: &mut Ui, view: &View) {
+    heading(ui, words::CHANGES);
+    if view.details.changes.is_empty() {
+        ui.label(dim(words::NO_CHANGES));
+    }
+    for change in &view.details.changes {
+        let (from, to) = (change.from.as_deref(), change.to.as_deref());
+        let line = words::change_line(change.at.as_secs(), from, to, change.how);
+        // One in which the conductor was lost may have been heard: it stands out.
+        if change.how == Passing::Lost {
+            ui.label(RichText::new(line).monospace().small().color(ember::EMBER));
+        } else {
+            ui.label(number(line));
+        }
+    }
+}
+
 fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let map = &view.details.map;
     heading(ui, "Local network");
@@ -694,22 +712,17 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let (packets, bytes) = view.details.twice;
     ui.label(number(words::twice_line(packets, bytes)))
         .on_hover_text(words::TWICE_SAID);
+    let (control, sound, pictures) = view.details.afresh;
+    let line = words::afresh_line(control, sound, pictures);
+    let line = if words::afresh_is_trouble(control, sound) {
+        RichText::new(line).monospace().small().color(ember::EMBER)
+    } else {
+        number(line)
+    };
+    ui.label(line).on_hover_text(words::AFRESH_SAID);
     small_map(ui, map);
 
-    heading(ui, words::CHANGES);
-    if view.details.changes.is_empty() {
-        ui.label(dim(words::NO_CHANGES));
-    }
-    for change in &view.details.changes {
-        let (from, to) = (change.from.as_deref(), change.to.as_deref());
-        let line = words::change_line(change.at.as_secs(), from, to, change.how);
-        // One in which the conductor was lost may have been heard: it stands out.
-        if change.how == Passing::Lost {
-            ui.label(RichText::new(line).monospace().small().color(ember::EMBER));
-        } else {
-            ui.label(number(line));
-        }
-    }
+    changes(ui, view);
 
     heading(ui, "Your links");
     let links = &view.details.links;

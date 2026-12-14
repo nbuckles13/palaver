@@ -1265,6 +1265,10 @@ fn who_conducts_next_and_every_change_of_conductor_are_said_and_a_loss_in_the_me
     assert!(!desk.shows(words::NO_CHANGES));
     assert!(desk.shows("00:01:05 · Cy handed over to Bo"));
     assert!(desk.shows("00:02:10 · Bo was lost, your client took over"));
+    // What was asked of a neighbour again is counted.
+    assert!(desk.shows("Asked again: control 0 · audio 0 · video 0"));
+    desk.show(|view| view.details.afresh = (0, 1, 2));
+    assert!(desk.shows("Asked again: control 0 · audio 1 · video 2"));
     // Whoever dropped out is looked for, and it is said while they are.
     let looked = "Looking for Cy · your client keeps dialling · 1:40 left";
     assert!(!desk.shows(looked));
