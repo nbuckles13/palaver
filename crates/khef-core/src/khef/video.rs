@@ -1350,6 +1350,7 @@ impl<N: Ord + Clone> Khef<N> {
             given: overdue.given.saturating_mul(2).min(most),
             reminded: false,
         });
+        self.afresh.video = self.afresh.video.saturating_add(1);
         if let Some(link) = self.links.get_mut(&up) {
             link.session.unsubscribe(request);
         }

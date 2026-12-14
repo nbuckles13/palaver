@@ -1079,6 +1079,100 @@ fn a_key_frame_asked_for_as_the_subscription_is_ended_closes_nothing() {
     assert_eq!((a.closed, b.closed), (None, None));
 }
 
+/// The stream something on the wire is of.
+const fn stream_of(wire: &Wire) -> StreamId {
+    match wire {
+        Wire::Data { stream, .. } | Wire::Reset { stream } => *stream,
+    }
+}
+
+#[test]
+fn a_track_given_up_and_asked_for_again_is_sent_though_the_two_arrive_the_other_way_round() {
+    let (mut a, mut b, request, at_b, alias) = watching();
+    let wanted = track(&["m", "video", "p12"], "360p");
+    // Given up and asked for again, with a key frame asked for meanwhile on the
+    // request given up: the asking overtakes the rest.
+    a.session.ask_for_group(request, 8);
+    a.session.unsubscribe(request);
+    let again = a.session.subscribe(wanted, Some(9)).unwrap();
+    let (late, soon): (Vec<Wire>, Vec<Wire>) =
+        (a.flush().into_iter()).partition(|wire| stream_of(wire) == at_b);
+    for wire in soon.into_iter().chain(late) {
+        b.receive(wire);
+    }
+    // The one before is over, and the new one is asked of whoever answers.
+    let events = b.take_events();
+    let [
+        Event::Unwanted { request: before },
+        Event::Wanted {
+            request: now_at_b, ..
+        },
+    ] = events[..]
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(before, at_b);
+    assert!(b.session.open_group(alias).is_none(), "nobody is sent it");
+    assert!(b.session.accept_subscription(now_at_b, alias));
+    run(&mut a, &mut b);
+    assert_eq!(
+        a.take_events(),
+        [Event::Subscribed {
+            request: again,
+            alias
+        }]
+    );
+    assert_eq!(
+        b.take_events(),
+        [],
+        "the giving up, when it came, said nothing"
+    );
+    assert_eq!((a.closed, b.closed), (None, None));
+    assert!(b.session.open_group(alias).is_some());
+}
+
+#[test]
+fn of_a_track_asked_for_twice_the_earlier_asking_that_comes_later_is_left_to_be_refused() {
+    let (mut a, mut b) = pair();
+    let wanted = track(&["m", "video", "p12"], "360p");
+    // Asked for, given up, and asked for again before anything has crossed; the
+    // second asking arrives first, and is answered.
+    let first = a.session.subscribe(wanted.clone(), Some(0)).unwrap();
+    a.session.unsubscribe(first);
+    let second = a.session.subscribe(wanted, Some(0)).unwrap();
+    let StreamId::Ours(number) = first else {
+        panic!("{first:?}")
+    };
+    let (late, soon): (Vec<Wire>, Vec<Wire>) =
+        (a.flush().into_iter()).partition(|wire| stream_of(wire) == StreamId::Theirs(number));
+    for wire in soon {
+        b.receive(wire);
+    }
+    let events = b.take_events();
+    let [Event::Wanted { request: at_b, .. }] = events[..] else {
+        panic!("{events:?}")
+    };
+    assert!(b.session.accept_subscription(at_b, 20_000));
+    // Then the first, and its giving up: the one that stands is not let go for it.
+    for wire in late {
+        b.receive(wire);
+    }
+    run(&mut a, &mut b);
+    let events = b.take_events();
+    assert!(
+        !events.contains(&Event::Unwanted { request: at_b }),
+        "{events:?}"
+    );
+    let events = a.take_events();
+    let subscribed = Event::Subscribed {
+        request: second,
+        alias: 20_000,
+    };
+    assert!(events.contains(&subscribed), "{events:?}");
+    assert_eq!((a.closed, b.closed), (None, None));
+    assert!(b.session.open_group(20_000).is_some());
+}
+
 #[test]
 fn the_publisher_can_end_a_subscription() {
     let (mut a, mut b, request, at_b, alias) = watching();
