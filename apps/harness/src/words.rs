@@ -1001,7 +1001,7 @@ pub fn twice_line(packets: u64, bytes: u64) -> String {
 /// asked for it afresh: for control, for sound and for pictures.
 #[must_use]
 pub fn afresh_line(control: u64, sound: u64, pictures: u64) -> String {
-    format!("Asked again: control {control} · audio {sound} · video {pictures}")
+    format!("Requests retried: control {control} · audio {sound} · video {pictures}")
 }
 
 /// Whether what was asked again points to a fault: control and sound never should be.
@@ -1723,7 +1723,7 @@ mod tests {
         );
         assert_eq!(
             afresh_line(0, 1, 12),
-            "Asked again: control 0 · audio 1 · video 12"
+            "Requests retried: control 0 · audio 1 · video 12"
         );
         assert!(!afresh_is_trouble(0, 0));
         assert!(afresh_is_trouble(1, 0) && afresh_is_trouble(0, 1));
