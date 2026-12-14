@@ -997,6 +997,22 @@ pub fn twice_line(packets: u64, bytes: u64) -> String {
     format!("Duplicate data: audio {packets} packets ({millis} ms) · video {pictures}")
 }
 
+/// How often this machine gave up waiting for what it had asked of a neighbour and
+/// asked for it afresh: for control, for sound and for pictures.
+#[must_use]
+pub fn afresh_line(control: u64, sound: u64, pictures: u64) -> String {
+    format!("Asked again: control {control} · audio {sound} · video {pictures}")
+}
+
+/// Whether what was asked again points to a fault: control and sound never should be.
+#[must_use]
+pub const fn afresh_is_trouble(control: u64, sound: u64) -> bool {
+    control != 0 || sound != 0
+}
+
+/// What asking again is, for whoever rests on the line.
+pub const AFRESH_SAID: &str = "How often your client gave up waiting for something a neighbour should have sent, and asked for it again. That puts right whatever went wrong, within seconds. Control and audio should stay at 0: anything else is a fault in the program, and worth reporting. Video is asked for again whenever a camera sends nothing for three seconds, which can happen for ordinary reasons.";
+
 /// What is known of where this machine is on the network, a line for each thing.
 ///
 /// Its address on its own network, the address others outside see it at, and what
@@ -1705,6 +1721,12 @@ mod tests {
             twice_line(7, 312),
             "Duplicate data: audio 7 packets (140 ms) · video 312 B"
         );
+        assert_eq!(
+            afresh_line(0, 1, 12),
+            "Asked again: control 0 · audio 1 · video 12"
+        );
+        assert!(!afresh_is_trouble(0, 0));
+        assert!(afresh_is_trouble(1, 0) && afresh_is_trouble(0, 1));
     }
 
     #[test]

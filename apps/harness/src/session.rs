@@ -149,6 +149,9 @@ pub struct Details {
     /// What has come to this machine that it already had, since it got in: packets of
     /// sound, and bytes of pictures. None while the wiring stands still.
     pub twice: (u64, u64),
+    /// How often this machine gave up what it had asked of a neighbour and asked for
+    /// it afresh: control, sound, pictures.
+    pub afresh: (u64, u64, u64),
     /// Every change of conductor since this machine came in, oldest first.
     pub changes: Vec<Changed>,
     /// Who dropped out and is looked for, if anyone is.
@@ -833,6 +836,11 @@ fn refresh(
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of),
         twice: (gauges.twice.audio_packets, gauges.twice.video_bytes),
+        afresh: (
+            status.asked_afresh.control,
+            status.asked_afresh.audio,
+            status.asked_afresh.video,
+        ),
         changes: gauges.changes.clone(),
         looking,
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
