@@ -66,3 +66,5 @@ jobs:
       - run: cargo build --locked -p palaver-bot
       - run: sudo scripts/nat-test.sh cone
       - run: sudo scripts/nat-test.sh symmetric
+      # A meeting on two machines, the cable to one pulled out and put back.
+      - run: sudo scripts/heal-test.sh
