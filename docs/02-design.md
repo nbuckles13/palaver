@@ -368,8 +368,11 @@ that has them all work out the same order of succession cannot be relied on.
    - when the conductor has been out of its reach for its wait. The plan's successors, then
      the rest of the roster by id, stand in a line; the first waits 500 ms, and each one
      further down a second more for each node ahead of it that it can still reach. The line
-     only orders the waits. A node that reaches nobody, or is not yet in the roster, does
-     not claim;
+     only orders the waits. A node that reaches nobody does not claim. Nor does one
+     that is not in the roster, unless neither the conductor nor anyone the plan lists
+     has been in its reach for five seconds while someone else is: a node cut off as a
+     plan that left it out reached it, and whoever joined through it since, would
+     otherwise follow a meeting nobody is left of (lower ids first, a second apart);
    - when it conducts and another conductor is in its reach. Every report says whose plan
      its node follows, which is how conductors learn of each other: neither takes the
      other's plan, so neither passes it on. Whoever more follow (the lower id if as many)

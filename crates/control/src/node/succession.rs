@@ -27,6 +27,9 @@ pub const CLAIM_WAIT: Duration = Duration::from_millis(500);
 /// How much longer each one further down the line waits, for each still in reach ahead
 /// of it.
 pub const CLAIM_STEP: Duration = Duration::from_secs(1);
+/// How long a node the plan does not list waits, with nobody the plan does list in
+/// reach, before it claims: long enough for a joiner to have been taken in.
+pub const UNLISTED_WAIT: Duration = Duration::from_secs(5);
 /// How long two conductors must have been in reach of each other before the one more
 /// follow claims above both; and how long the other waits before it does so itself.
 pub const RIVAL_WAIT: Duration = Duration::from_secs(1);
@@ -124,9 +127,12 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             return None;
         }
         let held = self.plan.as_ref()?;
-        // Only a member claims: a joiner not yet in the roster has no reports to judge
-        // by, and would take a conductor it has not heard of yet for one that is gone.
-        held.member(&self.me, &self.verifier)?;
+        // A member claims. A joiner not yet in the roster has no reports to judge by,
+        // and would take a conductor it has not heard of yet for one that is gone:
+        // it claims only when nobody the plan lists is in reach at all.
+        if held.member(&self.me, &self.verifier).is_none() {
+            return self.watch_as_unlisted(now);
+        }
         if held.handing_over && held.successors.first() == Some(&self.me) {
             return Some(now);
         }
@@ -148,6 +154,31 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             return None;
         }
         let wait = CLAIM_WAIT.saturating_add(CLAIM_STEP.saturating_mul(ahead));
+        Some(since.saturating_add(wait))
+    }
+
+    /// As a node the plan it holds does not list: when to claim, if the plan is one
+    /// nobody is left of.
+    ///
+    /// A node cut off as a plan that left it out reached it, or one that joined
+    /// through such a node, follows a conductor it cannot reach; and where the
+    /// conductor and everyone the plan lists are gone for good, nobody who could
+    /// claim is left. So with someone in reach, and neither the conductor nor anyone
+    /// of the roster among them for [`UNLISTED_WAIT`], it claims: those with lower
+    /// ids in reach first, each a step apart.
+    fn watch_as_unlisted(&mut self, now: Timestamp) -> Option<Timestamp> {
+        let held = self.plan.as_ref()?;
+        let reachable = self.reachable(now);
+        let listed =
+            |id: &ParticipantId| *id == held.conductor || held.member(id, &self.verifier).is_some();
+        if reachable.is_empty() || reachable.iter().any(listed) {
+            self.conductor_lost = None;
+            return None;
+        }
+        let ahead = reachable.iter().filter(|id| **id < self.me).count();
+        let ahead = u32::try_from(ahead).unwrap_or(u32::MAX);
+        let since = *self.conductor_lost.get_or_insert(now);
+        let wait = UNLISTED_WAIT.saturating_add(CLAIM_STEP.saturating_mul(ahead));
         Some(since.saturating_add(wait))
     }
 

@@ -736,7 +736,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// comes to one that is on its own side. The first to answer is a way in; a link
     /// that comes of another is kept or let go as the plan says, as any is.
     fn look_for_the_meeting(&mut self) {
-        if !self.links.is_empty() {
+        // Whoever is leaving looks for nobody.
+        if !self.links.is_empty() || self.leaving.is_some() {
             return;
         }
         while self.dialing.len() < LOOK_AT_ONCE {
@@ -758,7 +759,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             if peer == *self.me() || self.dialing.contains(&peer) {
                 continue;
             }
+            let before = self.dialing.len();
             self.dial(peer);
+            // Whatever keeps a dial from being made, it is not asked for for ever.
+            if self.dialing.len() == before {
+                return;
+            }
         }
     }
 

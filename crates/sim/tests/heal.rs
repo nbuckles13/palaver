@@ -111,6 +111,31 @@ fn those_cut_off_together_with_no_link_between_them_find_each_other_at_once() {
 }
 
 #[test]
+fn one_left_holding_a_plan_that_lists_nobody_still_here_conducts_whoever_joins() {
+    let mut m = gathered(3, 71);
+    // 1 is cut off, and dropped. It finds 2 again, and is cut off once more just as
+    // the plan that left it out has reached it, before the one that takes it back.
+    part(&mut m, &[1], true);
+    m.run_for(3 * SECOND);
+    m.mend(1, 2);
+    let mut left_out = false;
+    for _ in 0..12_000 {
+        m.run_for(Duration::from_millis(5));
+        if !m.links_of(1).is_empty() && !m.roster_of(1).contains(&1) {
+            left_out = true;
+            break;
+        }
+    }
+    assert!(left_out, "{}", described(&m));
+    // Everyone that plan lists goes for good; someone new joins through 1.
+    m.crash(0);
+    m.crash(2);
+    assert!(m.join(3, 1));
+    settle(&mut m, 12 * SECOND);
+    assert_eq!(m.settled().unwrap().roster.len(), 2);
+}
+
+#[test]
 fn one_cut_off_alone_goes_on_trying_and_is_back_when_it_can_be() {
     let mut m = gathered(6, 51);
     part(&mut m, &[4], true);
