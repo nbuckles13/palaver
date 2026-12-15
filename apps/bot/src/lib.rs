@@ -295,6 +295,15 @@ impl Bot {
         speakers.into_iter().filter(|s| self.hears(*s)).collect()
     }
 
+    /// Leave the meeting as a client does, so that nobody who stays loses anything
+    /// or looks for this bot after: it says it is leaving, stays while the meeting is
+    /// wired round it, and stops.
+    pub async fn leave(self) {
+        self.participant.leave().await;
+        self.call.stop().await;
+    }
+
+    /// Stop at once, without a word: to the meeting, a bot that is lost.
     pub async fn stop(self) {
         self.call.stop().await;
     }

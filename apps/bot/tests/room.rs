@@ -142,8 +142,13 @@ async fn a_bot_that_leaves_is_dropped_and_the_rest_carry_on() {
     let mut bots = room(&scripts).await;
     run(&mut bots, 2).await;
     assert_eq!(bots[0].hears_among(0..4), [1, 3]);
-    bots.pop().unwrap().stop().await;
+    bots.pop().unwrap().leave().await;
     run(&mut bots, 3).await;
+    // Nobody looks for a bot that said it was leaving.
+    for bot in &bots {
+        let status = bot.participant().control().status();
+        assert!(status.borrow().sought.is_empty());
+    }
     assert_eq!(bots[0].hears_among(0..4), [1]);
     assert_eq!(bots[2].hears_among(0..4), [1]);
     assert_eq!(

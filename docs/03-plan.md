@@ -596,8 +596,9 @@ section 5, "The pieces find each other").
   the microphone go at once and shows "Handing over your connections…" with what
   that means, how long at most, and "Go now"; then the start screen, where the
   camera and the microphone stay off until a meeting is gone into or "Turn them on"
-  is clicked. The random test has people leave. Left to do: a bot that leaves so
-  (it is stopped, as before), and the test over a real network.
+  is clicked. The random test has people leave. The waiting is the SDK's
+  (`Controller::leave`), and a bot on the network leaves by it too when its time is
+  up. Left to do: the test over a real network.
 - Fixed cases beside it: two halves; three pieces; one cut off alone, and the
   conductor cut off alone; the conductor and both successors gone at once in a
   meeting of nine (which could leave two meetings for good); two halves that only two
