@@ -79,16 +79,21 @@ fn a_joiner_says_nothing_and_cannot_speak_until_it_is_connected() {
 }
 
 #[test]
-fn a_joiner_tries_its_entry_points_in_order() {
+fn a_joiner_dials_its_entry_points_together_sixteen_at_a_time() {
     let mut n = node(5);
     n.join(vec![id_of(1), id_of(2), id_of(3)], at(0));
-    assert_eq!(outputs(&mut n), [dial(1)], "one at a time");
-    n.dial_failed(&id_of(1), at(500));
-    assert_eq!(outputs(&mut n), [dial(2)]);
-    n.dial_failed(&id_of(2), at(1000));
-    assert_eq!(outputs(&mut n), [dial(3)]);
-    n.dial_failed(&id_of(3), at(1500));
-    assert_eq!(outputs(&mut n), [], "nowhere left to try");
+    assert_eq!(outputs(&mut n), [dial(1), dial(2), dial(3)], "at once");
+    for (peer, ms) in [(1, 500), (2, 1000), (3, 1500)] {
+        n.dial_failed(&id_of(peer), at(ms));
+        assert_eq!(outputs(&mut n), [], "nowhere left to try");
+    }
+    // With more than sixteen, the next is dialled as one gives up.
+    let mut n = node(5);
+    n.join((10..30).map(id_of).collect(), at(0));
+    let first: Vec<Output> = (10..26).map(dial).collect();
+    assert_eq!(outputs(&mut n), first);
+    n.dial_failed(&id_of(12), at(500));
+    assert_eq!(outputs(&mut n), [dial(26)]);
     // A failure it did not ask about changes nothing.
     n.dial_failed(&id_of(9), at(1600));
     assert_eq!(outputs(&mut n), []);
@@ -121,9 +126,9 @@ fn once_connected_a_joiner_opens_a_session_and_stops_dialling() {
 }
 
 #[test]
-fn a_joiner_whose_only_link_goes_silent_hangs_up_and_tries_the_next_entry_point() {
+fn a_joiner_whose_only_link_goes_silent_hangs_up() {
     let mut n = node(5);
-    n.join(vec![id_of(1), id_of(2)], at(0));
+    n.join(vec![id_of(1)], at(0));
     n.link_up(
         id_of(1),
         Role::Client,
@@ -147,6 +152,6 @@ fn a_joiner_whose_only_link_goes_silent_hangs_up_and_tries_the_next_entry_point(
         .iter()
         .filter(|o| !matches!(o, Output::Datagram { .. }))
         .collect();
-    assert_eq!(rest, [&Output::Hangup { peer: id_of(1) }, &dial(2)]);
+    assert_eq!(rest, [&Output::Hangup { peer: id_of(1) }]);
     assert_eq!(n.links().count(), 0);
 }

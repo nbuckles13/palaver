@@ -406,8 +406,11 @@ What follows from them:
     after 1 s, 2 s, 4 s… up to every 30 s. Everyone else tries each of them once,
     5 s on and half a second apart by their place in the roster: the few that keep on
     may be the very ones that cannot get through (behind one router, say) where
-    another could. A node with no link at all dials on its own account, and tries
-    everyone again, with the same waits, once it has tried them all.
+    another could. A node with no link at all dials on its own account, sixteen at
+    a time of those it knew of (a dial nobody answers takes ten seconds to give up,
+    and one at a time it could be a minute before it came to someone on its own
+    side of a cut), and tries everyone again, with the same waits, once it has tried
+    them all.
   - *The link that comes of it* is in neither plan, and is kept: a link to a node the
     plan does not list is never closed for being surplus. And one to a node the plan
     does list is closed as surplus only on a report that node made since the link came

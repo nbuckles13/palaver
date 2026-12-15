@@ -23,6 +23,8 @@ pub use seek::{SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP}
 
 /// How many control tracks a khef remembers.
 const MAX_CONTROL_TRACKS: usize = 1024;
+/// How many a node with no link dials at a time, looking for the meeting.
+pub const LOOK_AT_ONCE: usize = 16;
 
 /// What a node is told once, at start.
 #[derive(Debug, Clone)]
@@ -726,24 +728,36 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         }
     }
 
-    /// With no link and no dial under way, find a way in: the entry points given at join,
-    /// then the members of the last plan seen.
+    /// With no link, find a way in: dial the entry points given at join, then the
+    /// members of the last plan seen, up to [`LOOK_AT_ONCE`] of them at a time.
+    ///
+    /// Not one at a time: a dial that nobody answers takes seconds to give up, and a
+    /// node cut off with some of the meeting may have known a dozen others before it
+    /// comes to one that is on its own side. The first to answer is a way in; a link
+    /// that comes of another is kept or let go as the plan says, as any is.
     fn look_for_the_meeting(&mut self) {
-        if !self.links.is_empty() || !self.dialing.is_empty() {
+        if !self.links.is_empty() {
             return;
         }
-        if let Some(entry) = self.entry_points.pop_front() {
-            return self.dial(entry);
-        }
-        let Some(plan) = self.control.plan() else {
-            return;
-        };
-        let next = plan
-            .roster
-            .iter()
-            .map(|member| self.verifier.participant_id(&member.key))
-            .find(|peer| peer != self.control.me() && !self.unreachable.contains(peer));
-        if let Some(peer) = next {
+        while self.dialing.len() < LOOK_AT_ONCE {
+            let next = self.entry_points.pop_front().or_else(|| {
+                let roster = &self.control.plan()?.roster;
+                let mut members = roster
+                    .iter()
+                    .map(|member| self.verifier.participant_id(&member.key));
+                members.find(|peer| {
+                    peer != self.control.me()
+                        && !self.unreachable.contains(peer)
+                        && !self.dialing.contains(peer)
+                })
+            });
+            let Some(peer) = next else {
+                return;
+            };
+            // An entry point that is this node itself, or being dialled already.
+            if peer == *self.me() || self.dialing.contains(&peer) {
+                continue;
+            }
             self.dial(peer);
         }
     }
