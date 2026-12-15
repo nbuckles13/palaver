@@ -21,8 +21,8 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
 use palaver_sdk::{
-    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Parting, Passing, SEEK_FOR, Status,
-    Twice, entry_points,
+    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, SEEK_FOR, Status, Twice,
+    entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -1197,24 +1197,18 @@ async fn linger(
     orders: &mut UnboundedReceiver<Order>,
     view: &Mutex<View>,
 ) {
-    participant.leave().await;
     set(view, |view| {
         view.stage = Stage::Leaving;
         view.going_by = Some(Instant::now() + LEAVE_MOST);
     });
-    let mut status = participant.control().status();
-    // The node goes by itself when the time is up; this is in case it does not say.
-    let late = tokio::time::sleep(LEAVE_MOST + Duration::from_secs(1));
-    tokio::pin!(late);
-    while status.borrow().parting != Parting::Left {
+    let gone = participant.leave();
+    tokio::pin!(gone);
+    loop {
         tokio::select! {
-            changed = status.changed() => if changed.is_err() {
-                return;
-            },
+            () = &mut gone => return,
             order = orders.recv() => if matches!(order, Some(Order::Leave) | None) {
                 return;
             },
-            () = &mut late => return,
         }
     }
 }

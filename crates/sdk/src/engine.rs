@@ -33,7 +33,7 @@ use palaver_net::reach::is_public;
 use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
 };
-use palaver_node::{Config as NodeConfig, Node, Output, Succession, VideoTrack};
+use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Succession, VideoTrack};
 use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -653,13 +653,30 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
-    /// Leave the meeting without taking anything from those who stay. The node
-    /// offers nothing more and watches nothing; it goes on passing along what crosses
-    /// it until the meeting is wired round it, which [`Status::parting`] says, and is
-    /// then to be [stopped](Controller::stop). Whoever calls this has stopped the
-    /// microphone and the camera, or does now.
+    /// Leave the meeting without taking anything from those who stay, and wait until
+    /// the node may be [stopped](Controller::stop).
+    ///
+    /// The node offers nothing more and watches nothing; it goes on passing along
+    /// what crosses it until the meeting is wired round it, three seconds at the most
+    /// ([`Status::parting`] says how far it has got). Whoever calls this has stopped
+    /// the microphone and the camera, or does now. Whoever will not wait drops this
+    /// and stops the node.
     pub async fn leave(&self) {
-        let _ = self.commands.send(Command::Leave).await;
+        if self.commands.send(Command::Leave).await.is_err() {
+            return;
+        }
+        let mut status = self.status();
+        // The node goes by itself when the time is up; this is in case it does not say.
+        let late = tokio::time::sleep(LEAVE_MOST + Duration::from_secs(1));
+        tokio::pin!(late);
+        while status.borrow().parting != Parting::Left {
+            tokio::select! {
+                changed = status.changed() => if changed.is_err() {
+                    return;
+                },
+                () = &mut late => return,
+            }
+        }
     }
 
     /// Stop the node: close its endpoint and every connection.

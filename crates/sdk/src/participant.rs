@@ -344,7 +344,8 @@ impl Participant {
         self.control.set_tracks(tracks).await;
     }
 
-    /// Leave the meeting: see [`Controller::leave`].
+    /// Leave the meeting, and wait until the node may be stopped: see
+    /// [`Controller::leave`].
     pub async fn leave(&self) {
         self.control.leave().await;
     }

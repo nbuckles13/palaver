@@ -267,7 +267,7 @@ async fn networked(ticket: Option<Ticket>, options: Options) -> Result<(), BotEr
         }
         frame = frame.saturating_add(1);
     }
-    bot.stop().await;
+    bot.leave().await;
     Ok(())
 }
 
