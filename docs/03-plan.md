@@ -640,6 +640,12 @@ section 5, "The pieces find each other").
   cut. Seen there too, before and after this, and not looked into: once the two
   sides are one meeting again every bot holds a link to every other, where each
   held two before the cut.
+- Found by the random test with leaving and this together (2026-12-14): a node cut
+  off just as a plan that left it out reached it, and two that joined through it
+  after everyone that plan listed had gone, followed that plan for good: only a
+  member claimed. Such a node now claims after five seconds with nobody the plan
+  lists in reach. And a node that was leaving, with no link, asked for dials that
+  are not made for ever: it looks for nobody now.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being
