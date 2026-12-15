@@ -119,6 +119,10 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// As a member: when to claim the conductor's place, if it is out of reach or has
     /// named this node its heir.
     fn watch_conductor(&mut self, now: Timestamp) -> Option<Timestamp> {
+        // Whoever is leaving takes nobody's place.
+        if self.is_leaving() {
+            return None;
+        }
         let held = self.plan.as_ref()?;
         // Only a member claims: a joiner not yet in the roster has no reports to judge
         // by, and would take a conductor it has not heard of yet for one that is gone.
@@ -152,6 +156,9 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// Whoever more follow claims first, with everyone in its roster; the other only
     /// if that brings nothing.
     fn watch_rivals(&mut self, now: Timestamp) -> Option<Timestamp> {
+        if self.is_leaving() {
+            return None;
+        }
         let reachable = self.reachable(now);
         let follows: BTreeMap<&ParticipantId, &ParticipantId> = self
             .fresh(now)

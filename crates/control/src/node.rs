@@ -145,6 +145,7 @@ fn same_for_planning(old: &Report, new: &Report) -> bool {
         && old.name == new.name
         && old.tracks == new.tracks
         && old.follows == new.follows
+        && old.leaving == new.leaving
         && old.unreachable == new.unreachable
         && paths(old) == paths(new)
 }
@@ -198,6 +199,18 @@ pub struct Node<S, V> {
     succeeded: u64,
     /// How this node wires a meeting when it conducts.
     rule: Rule,
+    /// Whether this node is leaving the meeting.
+    parting: Parting,
+}
+
+/// Whether a node is leaving the meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Parting {
+    Staying,
+    /// It is; and whether its last report said so.
+    Leaving {
+        said: bool,
+    },
 }
 
 /// The conductor's own state.
@@ -242,6 +255,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             successions: Vec::new(),
             succeeded: 0,
             rule: wire,
+            parting: Parting::Staying,
         }
     }
 
@@ -339,6 +353,41 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             swapped: None,
         });
         true
+    }
+
+    /// Leave the meeting: from now on this node's reports say that it is leaving, and
+    /// the conductor wires the meeting round it. A conductor first hands over, and
+    /// says so only once another conducts, or when there is nobody to hand over to.
+    pub fn leave(&mut self, now: Timestamp) {
+        if self.is_leaving() {
+            return;
+        }
+        self.parting = Parting::Leaving { said: false };
+        self.claim_at = None;
+        self.unjudged = true;
+        self.hand_over(now);
+    }
+
+    /// Whether this node is leaving.
+    pub const fn is_leaving(&self) -> bool {
+        matches!(self.parting, Parting::Leaving { .. })
+    }
+
+    /// Whether this node's report is to say that it is leaving: it is, and is not in
+    /// the middle of handing the meeting over.
+    fn says_leaving(&self) -> bool {
+        self.is_leaving()
+            && self
+                .conducting
+                .is_none_or(|conducting| conducting.handing.is_none())
+    }
+
+    /// Those in the meeting who say they are leaving it.
+    fn leavers(&self, now: Timestamp) -> BTreeSet<ParticipantId> {
+        self.fresh(now)
+            .filter(|(_, report)| report.leaving)
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Whether this node is the conductor.
@@ -447,9 +496,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             Some(held) if !held.may_replace(&next) => return PlanVerdict::NotAllowed,
             // A later term is taken only by those it lists: a few nodes cut off from a
             // meeting, with a conductor of their own, do not take the meeting over when
-            // they find it again.
+            // they find it again. (But a node that is leaving takes it: it is how it
+            // learns that the meeting has been wired round it.)
             Some(held)
                 if held.stamp.term != next.stamp.term
+                    && !self.is_leaving()
                     && next.member(&self.me, &self.verifier).is_none() =>
             {
                 return PlanVerdict::NotAllowed;
@@ -748,6 +799,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         see(&self.me, &self.view.links, &self.view.unreachable);
         let present = self.present(now);
         let everyone = self.begins_term(term);
+        let mut leaving: BTreeSet<&ParticipantId> = BTreeSet::new();
         for (id, report) in self.fresh(now) {
             if !present.contains(id) {
                 continue;
@@ -756,6 +808,12 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 continue;
             }
             see(id, &report.links, &report.unreachable);
+            // Whoever is leaving is not of the meeting any more. Its links are still
+            // seen: those of the tree carry audio until what replaces them does.
+            if report.leaving {
+                leaving.insert(id);
+                continue;
+            }
             roster.push((
                 id.clone(),
                 Member {
@@ -766,26 +824,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 report.tracks.clone(),
             ));
         }
-        // A link is up only while both ends list it; one end's word is a link that is coming
-        // up or has just gone.
-        let listed: BTreeSet<(ParticipantId, ParticipantId)> = links
-            .iter()
-            .map(|link| (link.from.clone(), link.to.clone()))
-            .collect();
-        links.retain(|link| listed.contains(&(link.to.clone(), link.from.clone())));
-        // A link found not to carry audio is as good as one that cannot be made, for a
-        // while: the tree is wired round it.
-        let barred = |a: &ParticipantId, b: &ParticipantId| {
-            self.barred.contains_key(&(a.clone(), b.clone()))
-                || self.barred.contains_key(&(b.clone(), a.clone()))
-        };
-        links.retain(|link| !barred(&link.from, &link.to));
-        unreachable.extend(self.barred.keys().map(|(a, b)| Edge(a.clone(), b.clone())));
-        // A node that has just dropped out of reach is kept as it was until its hold runs
-        // out: its neighbours failing to reach it is the same news again, not a reason to
-        // wire around it.
-        unreachable
-            .retain(|pair| !self.lost.contains_key(&pair.0) && !self.lost.contains_key(&pair.1));
+        let listed = self.usable(&mut links, &mut unreachable, &leaving);
         roster.sort_by(|a, b| a.0.cmp(&b.0));
         self.assign_aliases(&mut roster);
         let (previous_peerings, previous_audio_overlay) =
@@ -825,6 +864,42 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             handing_over: handing && !successors.is_empty(),
             successors,
         }
+    }
+
+    /// Leave of what the reports say only what the rule is to wire by, and give the
+    /// links each node says it holds, as (who says so, to whom).
+    fn usable(
+        &self,
+        links: &mut Vec<ReportedLink>,
+        unreachable: &mut Vec<Edge>,
+        leaving: &BTreeSet<&ParticipantId>,
+    ) -> BTreeSet<(ParticipantId, ParticipantId)> {
+        // A link is up only while both ends list it; one end's word is a link that is coming
+        // up or has just gone.
+        let listed: BTreeSet<(ParticipantId, ParticipantId)> = links
+            .iter()
+            .map(|link| (link.from.clone(), link.to.clone()))
+            .collect();
+        links.retain(|link| listed.contains(&(link.to.clone(), link.from.clone())));
+        // The rule wires those who stay.
+        let stays =
+            |a: &ParticipantId, b: &ParticipantId| !leaving.contains(a) && !leaving.contains(b);
+        links.retain(|link| stays(&link.from, &link.to));
+        unreachable.retain(|pair| stays(&pair.0, &pair.1));
+        // A link found not to carry audio is as good as one that cannot be made, for a
+        // while: the tree is wired round it.
+        let barred = |a: &ParticipantId, b: &ParticipantId| {
+            self.barred.contains_key(&(a.clone(), b.clone()))
+                || self.barred.contains_key(&(b.clone(), a.clone()))
+        };
+        links.retain(|link| !barred(&link.from, &link.to));
+        unreachable.extend(self.barred.keys().map(|(a, b)| Edge(a.clone(), b.clone())));
+        // A node that has just dropped out of reach is kept as it was until its hold runs
+        // out: its neighbours failing to reach it is the same news again, not a reason to
+        // wire around it.
+        unreachable
+            .retain(|pair| !self.lost.contains_key(&pair.0) && !self.lost.contains_key(&pair.1));
+        listed
     }
 
     /// The wiring a plan is drafted from: the links, and the tree, of the plan held.
@@ -917,12 +992,15 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         (peerings, going)
     }
 
-    /// Whether the roster of the plan held is exactly the nodes present at `now`.
+    /// Whether the roster of the plan held is exactly the nodes present at `now`, less
+    /// those that are leaving.
     fn roster_is_current(&self, now: Timestamp) -> bool {
         let Some(held) = &self.plan else {
             return false;
         };
+        let leaving = self.leavers(now);
         let mut present = self.present(now);
+        present.retain(|id| !leaving.contains(id));
         let mut roster: Vec<ParticipantId> = held
             .roster
             .iter()
@@ -987,8 +1065,17 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// second after the last. Call again until it returns `None`.
     pub fn poll(&mut self, now: Timestamp) -> Option<Output> {
         self.poll_succession(now);
+        // A conductor that is leaving hands over, and again if its heir did not take it.
+        if self.is_leaving() {
+            self.hand_over(now);
+        }
         if let Some(plan) = self.poll_plan(now) {
             return Some(plan);
+        }
+        if let Parting::Leaving { said } = self.parting
+            && said != self.says_leaving()
+        {
+            self.changed = true;
         }
         let wait = if self.changed {
             REPORT_MIN_GAP
@@ -1012,7 +1099,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             addresses: self.view.addresses.clone(),
             tracks: self.view.tracks.clone(),
             watching: self.view.watching.clone(),
+            leaving: self.says_leaving(),
         };
+        if let Parting::Leaving { said } = &mut self.parting {
+            *said = report.leaving;
+        }
         let object = report.seal(&self.config.meeting, &self.signer);
         self.next_sequence = self.next_sequence.saturating_add(1);
         self.last_sent = Some(now);

@@ -446,7 +446,10 @@ impl Run {
     fn happen(&mut self) {
         let live = self.m.live();
         let someone = self.dice.pick(&live).unwrap();
-        match self.dice.below(8) {
+        // Those who are not on their way out: nobody goes who would leave fewer
+        // than two of them.
+        let staying = live.iter().filter(|node| !self.m.leaving(**node)).count();
+        match self.dice.below(9) {
             0 => {
                 if let Some(peer) = self.dice.pick(&self.m.links_of(someone)) {
                     self.note(&format!("the link between {someone} and {peer} is cut"));
@@ -471,7 +474,7 @@ impl Run {
                 }
             }
             3 => {
-                if live.len() > 2 {
+                if staying > 2 {
                     self.note(&format!("{someone} crashes"));
                     self.m.crash(someone);
                 }
@@ -486,6 +489,12 @@ impl Run {
                 if let Some(conductor) = self.m.conductor_of(someone) {
                     let heir = self.m.hand_over(conductor);
                     self.note(&format!("{conductor} hands over: to {heir:?}"));
+                }
+            }
+            7 => {
+                if staying > 2 && !self.m.leaving(someone) {
+                    self.note(&format!("{someone} leaves"));
+                    self.m.leave(someone);
                 }
             }
             6 => {
@@ -537,9 +546,14 @@ impl Run {
         for (a, b) in std::mem::take(&mut self.apart) {
             self.m.mend(a, b);
         }
+        // Whoever is on their way out goes first: someone who knew the rest only
+        // through them knows nobody then.
+        while self.m.live().iter().any(|node| self.m.leaving(*node)) {
+            self.pass(Duration::from_millis(50));
+        }
         self.those_nobody_knows_join_again();
         let mended = self.m.now();
-        while let Err(why) = self.m.settled() {
+        while let Err(why) = self.one_meeting() {
             if self.m.now().saturating_since(mended) >= HEALED_WITHIN {
                 self.fail(&format!("not one meeting {HEALED_WITHIN:?} on: {why}"));
             }
@@ -573,6 +587,15 @@ impl Run {
                 "a session was closed for a protocol error: {closed}"
             ));
         }
+    }
+
+    /// Whether the meeting has settled, with nobody still on their way out of it.
+    fn one_meeting(&self) -> Result<(), String> {
+        let live = self.m.live();
+        if let Some(node) = live.into_iter().find(|node| self.m.leaving(*node)) {
+            return Err(format!("{node} is still leaving"));
+        }
+        self.m.settled().map(|_| ())
     }
 
     /// Whoever is left knowing nobody else that is left, and known to none of them,

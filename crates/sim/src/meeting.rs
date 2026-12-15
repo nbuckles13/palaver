@@ -485,6 +485,24 @@ impl Meeting {
         self.nodes.remove(&node);
     }
 
+    /// Node `node` leaves the meeting, as a client does that is told to: it says so,
+    /// stays while the meeting is wired round it, and then closes its connections
+    /// and is gone ([`Meeting::live`] no longer lists it).
+    pub fn leave(&mut self, node: NodeId) {
+        let now = self.world.now();
+        if let Some(member) = self.nodes.get_mut(&node) {
+            member.node.leave(now);
+        }
+        self.carry_out(node);
+    }
+
+    /// Whether `node` is leaving, and still here.
+    #[must_use]
+    pub fn leaving(&self, node: NodeId) -> bool {
+        let member = self.nodes.get(&node);
+        member.is_some_and(|member| member.node.is_leaving())
+    }
+
     /// Node `node`'s microphone produces frame `frame` at loudness `level`. `false` if the
     /// plan has not given its microphone an alias yet.
     pub fn speak(&mut self, node: NodeId, frame: u64, level: u8) -> bool {
@@ -960,6 +978,20 @@ impl Meeting {
         let Some(member) = self.nodes.get_mut(&node) else {
             return;
         };
+        // A node that has left closes its connections, which the other ends see at
+        // once, and is gone.
+        if member.node.has_left() {
+            let delay = self.link_delay;
+            for (peer, connection) in core::mem::take(&mut member.links) {
+                let event = Event::LinkDown {
+                    peer: node,
+                    connection,
+                };
+                self.world.schedule(delay, peer, event);
+            }
+            self.nodes.remove(&node);
+            return;
+        }
         let counted = member.node.counters();
         let before = core::mem::replace(&mut member.counted, counted);
         let add = |total: &mut u64, now: u64, before: u64| {

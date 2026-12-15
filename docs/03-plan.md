@@ -586,7 +586,18 @@ section 5, "The pieces find each other").
 - The harness says who is looked for (2026-12-10): Details, Network, "Looking for
   Cy, Bo · your client keeps dialling · 1:40 left", or "your client tries once,
   others keep dialling" where it is not one of those that go on. Until leaving is
-  told apart from being lost, someone who simply left is looked for as well.
+  told apart from being lost, someone who simply left is looked for as well. (It
+  is, since 2026-12-14: see leaving, below.)
+- Leaving (2026-12-14, design §9): a node told to leave says so in its report, stays
+  as a khef while the conductor wires the meeting round it, and goes: at the edge of
+  the tree half a second on, otherwise a second after the plan has no more use for
+  it, three seconds at the most. A conductor hands over first. Nobody looks for it.
+  In the harness, Leave (and closing the window in a meeting) lets the camera and
+  the microphone go at once and shows "Handing over your connections…" with what
+  that means, how long at most, and "Go now"; then the start screen, where the
+  camera and the microphone stay off until a meeting is gone into or "Turn them on"
+  is clicked. The random test has people leave. Left to do: a bot that leaves so
+  (it is stopped, as before), and the test over a real network.
 - Fixed cases beside it: two halves; three pieces; one cut off alone, and the
   conductor cut off alone; the conductor and both successors gone at once in a
   meeting of nine (which could leave two meetings for good); two halves that only two

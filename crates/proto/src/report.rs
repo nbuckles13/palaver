@@ -31,6 +31,7 @@ const ADDRESS: u64 = 9;
 const TRACK: u64 = 13;
 const WATCHING: u64 = 6;
 const FOLLOWS: u64 = 15;
+const LEAVING: u64 = 8;
 
 const LINK_PEER: u64 = 1;
 const LINK_OBSERVED: u64 = 3;
@@ -89,6 +90,9 @@ pub struct Report {
     /// them, at most [`MAX_WATCHING`]: what its user has on the screen, not what it
     /// passes on for others. From everyone's, anyone can count who watches a track.
     pub watching: Vec<u64>,
+    /// It is leaving the meeting: it offers nothing more, and passes on what crosses
+    /// it only until the meeting is wired round it. Nobody looks for it once it is gone.
+    pub leaving: bool,
 }
 
 /// An address on the wire: the IP's 4 or 16 bytes, then the port, big-endian.
@@ -212,6 +216,9 @@ impl Report {
         for link in &links {
             w.bytes(LINK, link);
         }
+        if self.leaving {
+            w.int(LEAVING, 1);
+        }
         for alias in self.watching.iter().take(MAX_WATCHING) {
             w.int(WATCHING, *alias);
         }
@@ -238,7 +245,7 @@ impl Report {
         let (mut key, mut sequence, mut name, mut applied_plan) = (None, None, None, None);
         let (mut links, mut unreachable, mut addresses) = (vec![], vec![], vec![]);
         let (mut tracks, mut watching) = (vec![], vec![]);
-        let mut follows = None;
+        let (mut follows, mut leaving) = (None, false);
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -256,6 +263,7 @@ impl Report {
                 }
                 (APPLIED_PLAN, Value::Int(v)) => applied_plan = Some(PlanStamp::from_group_id(v)),
                 (FOLLOWS, Value::Bytes(b)) => follows = ParticipantId::new(b),
+                (LEAVING, Value::Int(v)) => leaving = v != 0,
                 (LINK, Value::Bytes(b)) => push(&mut links, Link::decode(b)?, "too many links")?,
                 (UNREACHABLE, Value::Bytes(b)) => {
                     let peer =
@@ -295,6 +303,7 @@ impl Report {
             addresses,
             tracks,
             watching,
+            leaving,
         })
     }
 
@@ -391,6 +400,7 @@ mod tests {
                 },
             ],
             watching: vec![16_384, 16_390],
+            leaving: true,
         }
     }
 
@@ -409,6 +419,7 @@ mod tests {
             addresses: vec![],
             tracks: vec![],
             watching: vec![],
+            leaving: false,
             ..sample()
         };
         assert_eq!(Report::decode(&minimal.encode()), Ok(minimal));

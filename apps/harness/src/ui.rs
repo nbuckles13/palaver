@@ -347,6 +347,18 @@ struct Keeping {
     tuned: bool,
 }
 
+/// Whether the camera and the microphone are at rest after a meeting was left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    /// They are in use, or free to be: nothing was left.
+    Awake,
+    /// Let go on leaving a meeting, and not opened again until a meeting is gone
+    /// into or they are asked for.
+    Resting,
+    /// The same, and the window was asked to close: it does once the meeting is left.
+    Closing,
+}
+
 /// The window's own state: what has been typed, and what is being listened to.
 pub struct Window {
     session: Session,
@@ -384,6 +396,8 @@ pub struct Window {
     opening: Option<Receiver<CameraFound>>,
     /// Why the camera would not be turned on again, if it would not.
     camera_trouble: Option<String>,
+    /// Whether the camera and the microphone were let go on leaving a meeting.
+    rest: Rest,
     /// The cameras the system has, by name, and the one chosen: `None` for its first.
     cameras: Vec<String>,
     picked: Option<String>,
@@ -682,6 +696,72 @@ impl Window {
         self.camera_off.load(Ordering::Relaxed)
     }
 
+    /// Leave the meeting. The camera and the microphone are let go at once, so
+    /// that the camera's light goes out, and stay so until [`Window::wake`]: what the
+    /// camera is set to is not changed. The node stays a moment more by itself.
+    fn leave(&mut self, context: &egui::Context, muted: bool) {
+        if self.rest != Rest::Awake {
+            return;
+        }
+        if self.details != Drawer::Shut {
+            self.toggle_details(context);
+        }
+        self.session.order(Order::Leave);
+        // Whoever leaves muted comes into the next meeting muted.
+        self.entering = if muted { Mic::Muted } else { Mic::Heard };
+        self.copied = None;
+        self.rest = Rest::Resting;
+        self.check = None;
+        self.meter = 0.0;
+        self.feed = None;
+        self.opening = None;
+        self.camera_trouble = None;
+        let sent = self.sent.iter_mut().map(|sent| &mut sent.0);
+        for tile in self.own.iter_mut().chain(sent) {
+            tile.clear();
+        }
+    }
+
+    /// Open the camera and listen to the microphone again, after a meeting was left:
+    /// the camera only if it is not turned off.
+    fn wake(&mut self, listen: bool) {
+        if core::mem::replace(&mut self.rest, Rest::Awake) == Rest::Awake {
+            return;
+        }
+        if self.own.is_some() && !self.camera_is_off() {
+            self.turn_camera(false);
+        }
+        if listen {
+            self.check = Some(MicCheck::start(self.bench.devices().microphone));
+        }
+    }
+
+    /// The window was asked to close, or was while in a meeting. In a meeting it
+    /// leaves first, and closes when that is done; asked again meanwhile, it closes.
+    fn mind_closing(&mut self, context: &egui::Context, view: &View) {
+        // A picture taken by itself closes the window when it has it.
+        if self.shot.is_some() {
+            return;
+        }
+        let asked = context.input(|input| input.viewport().close_requested());
+        let stay = || context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        match (view.stage, asked) {
+            (Stage::In, true) => {
+                stay();
+                self.leave(context, view.muted);
+                self.rest = Rest::Closing;
+            }
+            (Stage::Leaving, true) if self.rest != Rest::Closing => {
+                stay();
+                self.rest = Rest::Closing;
+            }
+            (Stage::Out, false) if self.rest == Rest::Closing => {
+                context.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => {}
+        }
+    }
+
     /// Turn the camera off: nothing of it is offered to the meeting, its pictures
     /// are taken down here, and the camera itself is let go, so that its light goes
     /// out. Or turn it on again, which a real camera takes a moment over.
@@ -923,6 +1003,7 @@ impl Window {
             },
             opening: None,
             camera_trouble: None,
+            rest: Rest::Awake,
             cameras: Vec::new(),
             picked: None,
             microphones: Listed::default(),
@@ -1059,16 +1140,58 @@ impl Window {
                 ui.allocate_ui_with_layout(form, down, |ui| self.entering(ui, view));
                 ui.add_space(CHECK_GAP);
                 let check = Vec2::new(CHECK_WIDTH, 0.0);
-                ui.allocate_ui_with_layout(check, down, |ui| {
-                    self.camera_check(ui);
-                    self.microphone_check(ui);
-                });
+                ui.allocate_ui_with_layout(check, down, |ui| self.checks(ui));
             });
         } else {
             self.entering(ui, view);
             ui.add_space(12.0);
+            self.checks(ui);
+        }
+    }
+
+    /// The start screen's camera and microphone; or, after a meeting was left, that
+    /// they are off, and a button to have them again.
+    fn checks(&mut self, ui: &mut Ui) {
+        if self.rest == Rest::Awake {
             self.camera_check(ui);
             self.microphone_check(ui);
+            return;
+        }
+        ui.label(
+            RichText::new("CAMERA AND MICROPHONE")
+                .small()
+                .color(ember::DIM),
+        );
+        ui.label(RichText::new(words::RESTING_SAID).color(ember::QUIET));
+        if ui.button(words::RESTING_BUTTON).clicked() {
+            self.wake(true);
+        }
+    }
+
+    /// What is shown while a meeting is being left: that nothing of this machine is
+    /// sent any more, why the program is still at work, and for how long at most.
+    fn leaving(&self, ui: &mut Ui, view: &View) {
+        ui.add_space(8.0);
+        let title = RichText::new(words::LEAVING_TITLE).size(26.0).strong();
+        ui.label(title.color(ember::TEXT));
+        ui.add_space(12.0);
+        ui.label(RichText::new(words::LEAVING_OFF).color(ember::TEXT));
+        ui.add_space(6.0);
+        ui.label(RichText::new(words::LEAVING_SAID).color(ember::QUIET));
+        ui.add_space(6.0);
+        let left = view
+            .going_by
+            .map(|by| by.saturating_duration_since(Instant::now()));
+        if let Some(left) = left {
+            let said = words::leaving_left(left.as_secs().saturating_add(1));
+            ui.label(RichText::new(said).small().color(ember::DIM));
+        }
+        ui.add_space(12.0);
+        let now = ui
+            .button(words::LEAVE_NOW)
+            .on_hover_text(words::LEAVE_NOW_SAID);
+        if now.clicked() {
+            self.session.order(Order::Leave);
         }
     }
 
@@ -1331,6 +1454,7 @@ impl Window {
             Came::Started
         };
         // The meeting opens the microphone for itself.
+        self.wake(false);
         self.check = None;
         self.meter = 0.0;
         self.session.order(Order::Start {
@@ -1384,14 +1508,7 @@ impl Window {
                 ui.add(leave)
             };
             if left.clicked() {
-                if self.details != Drawer::Shut {
-                    self.toggle_details(ui.ctx());
-                }
-                self.session.order(Order::Leave);
-                // Whoever leaves muted comes into the next meeting muted.
-                self.entering = if view.muted { Mic::Muted } else { Mic::Heard };
-                self.copied = None;
-                self.check = Some(MicCheck::start(self.bench.devices().microphone));
+                self.leave(ui.ctx(), view.muted);
             }
         };
         if apart {
@@ -2114,8 +2231,10 @@ impl Window {
             egui::ScrollArea::vertical().show(ui, |ui| match view.stage {
                 Stage::Out | Stage::Starting => self.outside(ui, &view),
                 Stage::In => self.inside(ui, &view),
+                Stage::Leaving => self.leaving(ui, &view),
             });
         });
+        self.mind_closing(ui.ctx(), &view);
         self.picture(ui.ctx());
         self.go_in(view.stage);
     }

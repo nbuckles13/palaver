@@ -344,6 +344,11 @@ impl Participant {
         self.control.set_tracks(tracks).await;
     }
 
+    /// Leave the meeting: see [`Controller::leave`].
+    pub async fn leave(&self) {
+        self.control.leave().await;
+    }
+
     /// Stop the node: close its endpoint and every connection.
     pub async fn stop(&self) {
         self.control.stop().await;

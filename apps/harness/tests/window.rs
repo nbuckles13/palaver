@@ -249,6 +249,45 @@ fn in_a_meeting_the_buttons_ask_for_what_they_say() {
 }
 
 #[test]
+fn leaving_is_said_while_it_lasts_and_the_camera_and_microphone_rest_after() {
+    let mut desk = Desk::named("Ana");
+    desk.show(in_a_meeting);
+    desk.click("Leave");
+    assert!(matches!(desk.order(), Some(Order::Leave)));
+    // Clicked again before the session has said it is leaving, nothing more is asked:
+    // that would be to go at once.
+    desk.click("Leave");
+    assert!(desk.order().is_none());
+
+    desk.show(|view| {
+        view.stage = Stage::Leaving;
+        view.going_by = Some(Instant::now() + Duration::from_secs(3));
+    });
+    assert!(!desk.shows("Leave") && !desk.shows("Start a meeting"));
+    for said in [
+        words::LEAVING_TITLE,
+        words::LEAVING_OFF,
+        words::LEAVING_SAID,
+    ] {
+        assert!(desk.shows(said), "{said}");
+    }
+    assert!(desk.shows("At most 3 s more."));
+    // Whoever will not wait says so.
+    desk.click(words::LEAVE_NOW);
+    assert!(matches!(desk.order(), Some(Order::Leave)));
+
+    // Out of it, the camera and the microphone are not opened again unasked.
+    desk.show(|view| *view = View::default());
+    assert!(desk.shows(words::RESTING_SAID) && desk.shows(words::RESTING_BUTTON));
+    assert!(!desk.shows("MICROPHONE") && !desk.shows("CAMERA"));
+    // Going into a meeting is asking.
+    desk.click("Start a meeting");
+    assert!(matches!(desk.order(), Some(Order::Start { .. })));
+    desk.show(|_| {});
+    assert!(!desk.shows(words::RESTING_SAID) && desk.shows("MICROPHONE"));
+}
+
+#[test]
 fn in_a_meeting_a_microphone_that_gives_nothing_usable_is_said_under_the_meter() {
     let mut desk = Desk::named("Ana");
     desk.show(in_a_meeting);

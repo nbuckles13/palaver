@@ -21,7 +21,8 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
 use palaver_sdk::{
-    Call, LinkGauge, Offer, Options, Participant, Passing, SEEK_FOR, Status, Twice, entry_points,
+    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Parting, Passing, SEEK_FOR, Status,
+    Twice, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -70,6 +71,10 @@ pub enum Stage {
     Out,
     Starting,
     In,
+    /// Told to leave: the camera and the microphone are let go and nothing of this
+    /// machine is sent, but its node passes along what crosses it for a moment
+    /// more, while the meeting is wired round it.
+    Leaving,
 }
 
 /// One of the people in the meeting.
@@ -494,6 +499,8 @@ pub struct View {
     pub pictures: Vec<Pictured>,
     /// When this node got in.
     pub since: Option<Instant>,
+    /// While leaving: when the node goes at the latest, whatever the meeting does.
+    pub going_by: Option<Instant>,
     pub details: Details,
 }
 
@@ -1063,7 +1070,7 @@ async fn meeting<W: World>(
     let playout = Channels::Stereo;
     let (mut participant, call) = world.node(&secret, asked.options(playout))?;
     // Dropped when the meeting ends, which stops its thread.
-    let _show = asked.show(&mut participant);
+    let show = asked.show(&mut participant);
     let mut muted = asked.muted;
     let mut live = sound_on(world, call, playout, muted).await?;
     let names = asked.servers();
@@ -1122,7 +1129,10 @@ async fn meeting<W: World>(
                     set(view, |view| (view.microphone, view.speaker) = live.devices());
                 }
                 Some(Order::Start { .. }) => {}
-                Some(Order::Leave) | None => break Ok(()),
+                // Asked to leave, the node stays a moment for the others' sake; with
+                // nobody left to ask anything, there is nobody to stay for it.
+                Some(Order::Leave) => break Ok(true),
+                None => break Ok(false),
                 // Whatever else is asked is asked of the meeting.
                 Some(order) => asked_of_the_meeting(&participant, order, view).await,
             },
@@ -1154,11 +1164,59 @@ async fn meeting<W: World>(
             &mut gauges,
         );
     };
-    if let Some(call) = live.stop() {
+    // The camera's pictures and the sound end here, whatever comes after.
+    drop(show);
+    let call = live.stop();
+    part(call, &participant, ended == Ok(true), orders, view).await;
+    ended.map(|_| ())
+}
+
+/// Stop the node, and the call on it if it was not lost; after staying a moment for
+/// the others' sake, if it is to (`stay`).
+async fn part(
+    call: Option<Call>,
+    participant: &Participant,
+    stay: bool,
+    orders: &mut UnboundedReceiver<Order>,
+    view: &Mutex<View>,
+) {
+    if stay {
+        linger(participant, orders, view).await;
+    }
+    if let Some(call) = call {
         call.stop().await;
     }
     participant.stop().await;
-    ended
+}
+
+/// Leave the meeting `participant` is in, and wait until it may go: the meeting is
+/// wired round it, it has waited as long as it will, or it is told to leave again,
+/// which is to go now.
+async fn linger(
+    participant: &Participant,
+    orders: &mut UnboundedReceiver<Order>,
+    view: &Mutex<View>,
+) {
+    participant.leave().await;
+    set(view, |view| {
+        view.stage = Stage::Leaving;
+        view.going_by = Some(Instant::now() + LEAVE_MOST);
+    });
+    let mut status = participant.control().status();
+    // The node goes by itself when the time is up; this is in case it does not say.
+    let late = tokio::time::sleep(LEAVE_MOST + Duration::from_secs(1));
+    tokio::pin!(late);
+    while status.borrow().parting != Parting::Left {
+        tokio::select! {
+            changed = status.changed() => if changed.is_err() {
+                return;
+            },
+            order = orders.recv() => if matches!(order, Some(Order::Leave) | None) {
+                return;
+            },
+            () = &mut late => return,
+        }
+    }
 }
 
 #[cfg(test)]
