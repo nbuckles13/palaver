@@ -411,3 +411,53 @@ fn moved_about_with_nothing_lost(seed: u64) {
     }
     assert_eq!(m.stats().sessions_closed, 0);
 }
+
+#[test]
+fn someone_the_pictures_cross_leaves_and_no_frame_is_lost_nor_a_key_frame_asked() {
+    for seed in [21, 22, 23] {
+        let mut m = gathered(8, seed);
+        // Whoever has most links of the tree, other than the conductor, leaves; two
+        // of its neighbours watch each other across it.
+        let leaver = (1..8).max_by_key(|node| beside(&m, *node).len()).unwrap();
+        let near = beside(&m, leaver);
+        assert!(near.len() > 1, "seed {seed}: someone is inside the tree");
+        let (a, b) = (near[0], near[1]);
+        for (watcher, of) in [(a, b), (b, a)] {
+            assert!(m.watch(watcher, of, true));
+        }
+        m.run_for(SECOND);
+        let mut cameras = [Camera::of(a), Camera::of(b)];
+        let mut groups_before = Vec::new();
+        for tick in 0..240u64 {
+            if tick == 29 {
+                groups_before = cameras.iter().map(|camera| camera.group).collect();
+            }
+            if tick == 30 {
+                m.leave(leaver);
+            }
+            for camera in &mut cameras {
+                camera.roll(&mut m);
+            }
+            m.run_for(TICK);
+        }
+        m.run_for(SECOND);
+        settle(&mut m);
+        assert!(!m.live().contains(&leaver), "seed {seed}");
+        let groups: Vec<u64> = cameras.iter().map(|camera| camera.group).collect();
+        assert_eq!(groups, groups_before, "seed {seed}: a key frame was asked");
+        for (watcher, of) in [(a, b), (b, a)] {
+            let camera = cameras.iter().find(|camera| camera.node == of).unwrap();
+            let mut got = shown(&m, watcher, of);
+            got.sort();
+            let mut filmed = camera.filmed.clone();
+            filmed.sort();
+            assert!(
+                got == filmed,
+                "seed {seed}: {watcher} watching {of}: {} of {}",
+                got.len(),
+                filmed.len()
+            );
+        }
+        assert_eq!(m.stats().sessions_closed, 0);
+    }
+}

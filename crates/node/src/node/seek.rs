@@ -100,7 +100,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 .saturating_add(SEEK_ONCE_STEP.saturating_mul(turn)),
         };
         for gone in self.roster_was.difference(roster) {
-            if gone != self.control.me() {
+            if gone != self.control.me() && !self.said_leaving(gone) {
                 self.sought.entry(gone.clone()).or_insert(first);
             }
         }
@@ -115,6 +115,13 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         if forgiven {
             self.refresh_view();
         }
+    }
+
+    /// Whether `peer` said, in the last report this node has of it, that it was leaving.
+    fn said_leaving(&self, peer: &ParticipantId) -> bool {
+        self.control
+            .report_of(peer)
+            .is_some_and(|report| report.leaving)
     }
 
     /// Whether this node is one of those that dial for its piece of the meeting; or
@@ -132,6 +139,20 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// Dial whoever is looked for and due, if this node is one of those that do; and
     /// with no link at all and everyone tried, begin again.
     pub(super) fn seek(&mut self, now: Timestamp) {
+        if self.leaving.is_some() {
+            return;
+        }
+        // Whoever said it was leaving is not looked for, though the plan that left
+        // it out came before its saying so did.
+        let said: Vec<ParticipantId> = self
+            .sought
+            .keys()
+            .filter(|id| self.said_leaving(id))
+            .cloned()
+            .collect();
+        for id in said {
+            self.sought.remove(&id);
+        }
         self.sought
             .retain(|_, sought| now.saturating_since(sought.since) < SEEK_FOR);
         let keeps_on = self.seeks();
@@ -202,6 +223,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// When [`Node::seek`] next has something to do.
     pub(super) fn seek_wake(&self) -> Option<Timestamp> {
+        if self.leaving.is_some() {
+            return None;
+        }
         let keeps_on = self.seeks();
         let dials = self
             .sought

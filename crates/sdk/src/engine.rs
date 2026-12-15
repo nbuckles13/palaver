@@ -134,6 +134,20 @@ pub struct Status {
     /// How often this node gave up something it had asked of a neighbour and asked
     /// for it afresh. For control and sound each is a fault somewhere.
     pub asked_afresh: Afresh,
+    /// Whether the node was told to leave, and may be stopped.
+    pub parting: Parting,
+}
+
+/// Whether a node has been told to leave its meeting, and how far that has got.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Parting {
+    #[default]
+    Staying,
+    /// It sends nothing of its own, and passes along what crosses it while the
+    /// meeting is wired round it.
+    Leaving,
+    /// That is done, or it has waited as long as it will: the node may be stopped.
+    Left,
 }
 
 /// How one connection is faring, as its transport measures it.
@@ -223,6 +237,7 @@ enum Command {
     Addresses(Vec<SocketAddr>),
     Tracks(Vec<MediaTrack>),
     Reach(Vec<Peer>),
+    Leave,
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
@@ -638,6 +653,15 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
+    /// Leave the meeting without taking anything from those who stay. The node
+    /// offers nothing more and watches nothing; it goes on passing along what crosses
+    /// it until the meeting is wired round it, which [`Status::parting`] says, and is
+    /// then to be [stopped](Controller::stop). Whoever calls this has stopped the
+    /// microphone and the camera, or does now.
+    pub async fn leave(&self) {
+        let _ = self.commands.send(Command::Leave).await;
+    }
+
     /// Stop the node: close its endpoint and every connection.
     pub async fn stop(&self) {
         let _ = self.commands.send(Command::Stop).await;
@@ -797,6 +821,7 @@ impl<E: Endpoint> Run<E> {
             Command::Create => self.node.create_meeting(now),
             // Taken before it gets here: it ends the loop.
             Command::Stop => {}
+            Command::Leave => self.node.leave(now),
             Command::Twice(answer) => {
                 let _ = answer.send(self.node.twice());
             }
@@ -1096,6 +1121,11 @@ impl<E: Endpoint> Run<E> {
         let status = Status {
             nobody_answers: self.nobody_answers,
             asked_afresh: self.node.asked_afresh(),
+            parting: match (self.node.is_leaving(), self.node.has_left()) {
+                (_, true) => Parting::Left,
+                (true, false) => Parting::Leaving,
+                (false, false) => Parting::Staying,
+            },
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),
             conducts: self.node.plan().map(|plan| plan.conductor.clone()),

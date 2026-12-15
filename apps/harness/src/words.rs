@@ -609,6 +609,26 @@ pub const TRY_SPEAKER_SAID: &str = "Heard only here, not by the meeting.";
 /// What a chooser of cameras calls the moving pattern that can stand in for one.
 pub const PATTERN: &str = "A moving pattern";
 
+/// What the window says while a meeting is being left.
+pub const LEAVING_TITLE: &str = "Handing over your connections…";
+pub const LEAVING_OFF: &str =
+    "Your camera and microphone are off. Nothing more of you is sent, and nothing is played.";
+pub const LEAVING_SAID: &str = "You have left the meeting. For a moment this program still passes along what the others say and show, while the meeting is wired round you, so that nobody loses anything by your going. Then it stops.";
+pub const LEAVE_NOW: &str = "Go now";
+pub const LEAVE_NOW_SAID: &str =
+    "Stop passing things along at once. Someone may miss a moment of someone else.";
+
+/// How much longer leaving takes at most.
+#[must_use]
+pub fn leaving_left(seconds: u64) -> String {
+    format!("At most {seconds} s more.")
+}
+
+/// What the start screen says of the camera and the microphone after a meeting was
+/// left, and the button to have them again.
+pub const RESTING_SAID: &str = "Off since you left the meeting. They come on again when you start or join one, or now if you ask.";
+pub const RESTING_BUTTON: &str = "Turn them on";
+
 /// What the button says that turns this machine's camera off, or on again.
 #[must_use]
 pub const fn camera_button(off: bool) -> &'static str {

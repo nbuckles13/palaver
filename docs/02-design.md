@@ -400,7 +400,8 @@ What follows from them:
   meetings, so each looks for the other.
   - *Who is looked for*: whoever was in the roster a node followed and is not in the
     one it follows now, for two minutes. Nothing else is kept of anyone, and nothing of
-    a node that comes back as someone new.
+    a node that comes back as someone new. Not whoever said, in its last report, that
+    it was leaving (§9): that one is gone on purpose.
   - *Who dials*: the conductor and its successors go on dialling each of the missing,
     after 1 s, 2 s, 4 s… up to every 30 s. Everyone else tries each of them once,
     5 s on and half a second apart by their place in the roster: the few that keep on
@@ -830,6 +831,33 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   track resumes at the next group from the alternate path.
 - **A node leaves or crashes**: its client and edge khef go together and its tracks end.
 - **Conductor**: §5.
+
+As built (2026-12-14), for a node that is told to leave:
+
+- **It says so**, in its report (`leaving`), and from then on offers no track, watches
+  none, dials nobody and claims nothing. Its client has stopped its microphone, its
+  speaker and its camera: only the khef stays.
+- **The conductor takes it out of the roster at once** and wires those who stay. The
+  links of the tree that crossed the leaver are *retiring* links like any the tree has
+  no more use for: they carry audio until every link of the new tree does. Pictures
+  follow the tree, and the leaver, which is in no tree any more, finds the way to a
+  track over the tree and the retiring links together, so that it goes on serving
+  those who still take the track from it.
+- **It goes** when nothing crosses it:
+  - with at most one link that carries audio (at the edge of the tree), 500 ms on:
+    long enough for its report to be out;
+  - otherwise a second after a plan that neither lists it nor names a link of its;
+  - with no link, at once; and in any case after three seconds.
+  It closes its own links: nobody closes a link to a node the plan does not list.
+- **A conductor hands over first**, and says it is leaving only once another conducts
+  (a conductor is unseated only by a later term that lists it). With nobody to hand to
+  it says so at once. Whoever is leaving takes a later term though it is not listed,
+  never claims, and is nobody's successor once the conductor knows.
+- **Nobody looks for it** (§5), and nothing is asked for afresh on its account.
+- In the simulator: someone inside the tree leaves while another talks across it, and
+  the conductor leaves, and nobody who stays loses a frame; pictures watched across
+  the leaver lose no frame and cost no key frame; and the random test (§17) has
+  people leave among everything else that happens.
 
 ## 10. Congestion and rate control
 

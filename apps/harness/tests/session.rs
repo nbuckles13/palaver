@@ -259,6 +259,49 @@ async fn what_cannot_be_started_is_said_and_the_window_is_back_outside() {
     );
 }
 
+/// Ana's meeting, with Bo in it.
+async fn two(network: &MemoryNetwork) -> (Seat, Seat) {
+    let (ana, bo) = (Seat::at(network), Seat::at(network));
+    ana.start("Ana", None);
+    let alone = ana.until(5, "in", |view| view.ticket.is_some()).await;
+    bo.start("Bo", alone.ticket);
+    for seat in [&ana, &bo] {
+        seat.until(10, "two", |view| view.people.len() == 2).await;
+    }
+    (ana, bo)
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_leaves_stays_a_moment_as_a_khef_and_is_not_looked_for_after() {
+    let network = MemoryNetwork::new();
+    let (ana, bo) = two(&network).await;
+    bo.orders.send(Order::Leave).unwrap();
+    // The sound is stopped at once; the node is not, yet.
+    let leaving = bo
+        .until(5, "leaving", |view| view.stage == Stage::Leaving)
+        .await;
+    assert!(leaving.going_by.is_some());
+    // The meeting has no more use for it: it goes by itself.
+    bo.until(5, "out", |view| view.stage == Stage::Out).await;
+    let alone = ana.until(5, "alone", |view| view.people.len() == 1).await;
+    assert_eq!(alone.stage, Stage::In);
+    // Nobody looks for someone who said they were leaving.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(ana.view().details.looking.is_none());
+    assert_eq!(ana.names(), ["Ana"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn told_to_leave_again_while_it_stays_it_goes_at_once() {
+    let network = MemoryNetwork::new();
+    let (_ana, bo) = two(&network).await;
+    bo.orders.send(Order::Leave).unwrap();
+    bo.orders.send(Order::Leave).unwrap();
+    let asked = tokio::time::Instant::now();
+    bo.until(5, "out", |view| view.stage == Stage::Out).await;
+    assert!(asked.elapsed() < Duration::from_millis(300));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_meeting_entered_muted_is_muted_from_the_first() {
     let network = MemoryNetwork::new();

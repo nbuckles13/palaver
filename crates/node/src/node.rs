@@ -14,7 +14,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::Duration;
 
+mod leave;
 mod seek;
+use leave::Leaving;
+pub use leave::{LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD};
 use seek::{Alone, Sought};
 pub use seek::{SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP};
 
@@ -140,6 +143,8 @@ pub struct Node<S, V> {
     sought: BTreeMap<ParticipantId, Sought>,
     /// With no link and everyone tried: since when, and when they are all tried again.
     alone: Option<Alone>,
+    /// This node is leaving the meeting.
+    leaving: Option<Leaving>,
     /// The control logic runs: this node created the meeting, or has had a link.
     started: bool,
     /// The node holds a link the plan does not name, kept until the other end is wired.
@@ -193,6 +198,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             roster_was: BTreeSet::new(),
             sought: BTreeMap::new(),
             alone: None,
+            leaving: None,
             started: false,
             surplus_links: false,
             mic_alias: None,
@@ -265,10 +271,15 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// When to call [`Node::poll`] next if nothing else happens.
     pub fn next_wake(&self, now: Timestamp) -> Option<Timestamp> {
         let control = self.started.then(|| self.control.next_wake(now));
-        [control, self.khef.next_wake(), self.seek_wake()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            control,
+            self.khef.next_wake(),
+            self.seek_wake(),
+            self.leave_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     // --- Starting ---
@@ -592,6 +603,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// Carry things between the khef and the control logic until both are quiet.
     fn service(&mut self, now: Timestamp) {
+        self.note_leaving(now);
         loop {
             let mut busy = false;
             while let Some(output) = self.khef.poll_output() {
@@ -704,7 +716,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     }
 
     fn dial(&mut self, peer: ParticipantId) {
-        if peer != *self.me()
+        // Whoever is leaving makes no new link.
+        if self.leaving.is_none()
+            && peer != *self.me()
             && !self.links.contains_key(&peer)
             && self.dialing.insert(peer.clone())
         {
@@ -846,7 +860,15 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         plan: &Plan,
         me: &ParticipantId,
     ) -> (VideoPlan<ParticipantId>, Vec<VideoTrack>) {
-        let hops = Self::first_hops(&plan.audio_overlay, me);
+        // A node that is leaving is not of the tree: what crossed it goes on crossing
+        // it by the links on their way out, until the plan names none.
+        let hops = if plan.member(me, &self.verifier).is_some() {
+            Self::first_hops(&plan.audio_overlay, me)
+        } else {
+            let mut ways = plan.audio_overlay.clone();
+            ways.extend(plan.audio_retiring.iter().cloned());
+            Self::first_hops(&ways, me)
+        };
         let mut video = VideoPlan::default();
         let mut listed = Vec::new();
         for member in &plan.roster {

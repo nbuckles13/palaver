@@ -29,7 +29,7 @@
 mod node;
 
 pub use node::{
-    Config, Counters, Node, Output, SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER,
-    SEEK_ONCE_STEP, VideoTrack,
+    Config, Counters, LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD, Node, Output, SEEK_FIRST, SEEK_FOR,
+    SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack,
 };
 pub use palaver_control::{Passing, Succession};
