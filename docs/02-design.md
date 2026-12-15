@@ -953,6 +953,11 @@ A **profile** of MoQT, deliberately small:
     keep a node's port (most home routers) the two behind them must end up connected to
     each other; with routers that pick a port per destination they cannot, and must still
     hear each other through the third. It runs as its own CI job.
+  - **A meeting cut in two** (`scripts/heal-test.sh`): bots on two machines, which are
+    namespaces again, in one meeting, with a voice on each side. The cable to one
+    machine is pulled out for twelve seconds and put back. Before, and again after,
+    everyone must be in one roster and hear both voices; while apart nobody may hear
+    the other side's. It runs in the same CI job.
 - **The node** (`palaver_node::Node`) owns the khef and the control logic, which do not know
   of each other. Control objects go up from the khef to be checked and come down to be
   flooded; an adopted plan is carried out (dial planned peers, tell the khef where audio

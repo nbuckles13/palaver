@@ -625,6 +625,13 @@ section 5, "The pieces find each other").
   some on another, in one meeting; take one machine's network down, watch each piece
   carry on by itself, and bring the network back. Nothing is built into the app to
   drop packets: that is not the app's work.
+- The same by itself (2026-12-14): `scripts/heal-test.sh [left] [right]`, bots on two
+  machines made of network namespaces, the cable to one pulled out for twelve seconds.
+  In CI beside the NAT tests, and run locally the same way. Found by it, and not
+  put right yet: a node whose links all crossed the cut is alone, and finds those on
+  its own side by dialling everyone it knew of one at a time, ten seconds for each
+  that does not answer. With four on each side the cut-off side had not made a
+  meeting of itself twelve seconds on. They all came together once the cable was back.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being
