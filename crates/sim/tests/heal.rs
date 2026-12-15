@@ -83,6 +83,34 @@ fn two_halves_cut_apart_are_two_meetings_and_one_again_when_they_can_be() {
 }
 
 #[test]
+fn those_cut_off_together_with_no_link_between_them_find_each_other_at_once() {
+    for seed in [61, 62, 63] {
+        let mut m = gathered(12, seed);
+        // A dial nobody answers is long in giving up, as on a real network.
+        m.dial_timeout = 10 * SECOND;
+        // Four of whom no two hold a link to each other are cut off together: each
+        // is alone, and none of them conducts or is looked for by one who does.
+        let mut piece: Vec<u32> = Vec::new();
+        for node in 1..12 {
+            let links = m.links_of(node);
+            if piece.len() < 4 && piece.iter().all(|other| !links.contains(other)) {
+                piece.push(node);
+            }
+        }
+        assert_eq!(piece.len(), 4, "seed {seed}");
+        part(&mut m, &piece, true);
+        // Each dials those it knew of, most of whom cannot answer. One at a time, it
+        // would be at its first or second by now.
+        m.run_for(4 * SECOND);
+        for node in &piece {
+            let mut roster = m.roster_of(*node);
+            roster.sort_unstable();
+            assert_eq!(roster, piece, "seed {seed}, {node}: {}", described(&m));
+        }
+    }
+}
+
+#[test]
 fn one_cut_off_alone_goes_on_trying_and_is_back_when_it_can_be() {
     let mut m = gathered(6, 51);
     part(&mut m, &[4], true);

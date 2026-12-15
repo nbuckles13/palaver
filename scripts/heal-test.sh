@@ -14,13 +14,13 @@
 #   second 20   it is put back
 #   second 40   the bots stop
 #
-# Expected: one meeting before, and one again after, everyone hearing both voices;
-# while apart, nobody hears the other side's voice. Whoever conducts a piece goes on
+# Expected: one meeting before; two while apart, each side hearing only its own voice;
+# and one again after, everyone hearing both voices. Whoever conducts a piece goes on
 # dialling the others, which is what brings them together.
 #
-# What each side makes of itself while apart is printed and not judged. A bot whose
-# links all crossed the cable is alone at first, and finds those on its own side by
-# dialling everyone it knew of in turn, which can take longer than the cable is out.
+# A bot whose links all crossed the cable is alone at first, and finds those on its
+# own side by dialling everyone it knew of. One that is all there is of its side
+# keeps the roster it had: it has no meeting to conduct.
 #
 # Needs Linux with ip and unshare, and either root or unprivileged user namespaces.
 # Build first: cargo build -p palaver-bot
@@ -163,6 +163,10 @@ for side in left right; do
         echo "$who after:  $(said "$who" "$after")"
         expect "$who" "$before" "roster $everyone,"
         refuse "$who" "$apart" "$unheard"
+        if [ "$count" -gt 1 ]; then
+            expect "$who" "$apart" "roster $count,"
+            if [ "$n" != 1 ]; then expect "$who" "$apart" "hears [$voice]"; fi
+        fi
         expect "$who" "$after" "roster $everyone,"
         if [ "$n" = 1 ]; then
             # The one with a voice hears the other side's, when there is a way to it.

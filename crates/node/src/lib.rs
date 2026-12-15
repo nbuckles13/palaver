@@ -15,8 +15,8 @@
 //! - **Links are reported.** A link that comes up or dies, and a dial that fails, change
 //!   what the control logic reports.
 //! - **A node that is alone looks for the meeting.** A joiner dials the entry points it was
-//!   given, one after another. A member left with no link at all dials the members of the
-//!   last plan it saw, and again after a while if none answers.
+//!   given. A member left with no link at all dials the members of the last plan it saw,
+//!   and again after a while if none answers. Sixteen at a time, either way.
 //! - **Those who dropped out are looked for.** Whoever was in the roster and is not any
 //!   more is dialled for two minutes, by whoever conducts and its successors, and once
 //!   by everyone else: a meeting cut in two has no link between its halves, and would
@@ -29,7 +29,7 @@
 mod node;
 
 pub use node::{
-    Config, Counters, LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD, Node, Output, SEEK_FIRST, SEEK_FOR,
-    SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack,
+    Config, Counters, LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD, LOOK_AT_ONCE, Node, Output, SEEK_FIRST,
+    SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack,
 };
 pub use palaver_control::{Passing, Succession};

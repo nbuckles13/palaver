@@ -627,11 +627,19 @@ section 5, "The pieces find each other").
   drop packets: that is not the app's work.
 - The same by itself (2026-12-14): `scripts/heal-test.sh [left] [right]`, bots on two
   machines made of network namespaces, the cable to one pulled out for twelve seconds.
-  In CI beside the NAT tests, and run locally the same way. Found by it, and not
-  put right yet: a node whose links all crossed the cut is alone, and finds those on
-  its own side by dialling everyone it knew of one at a time, ten seconds for each
+  In CI beside the NAT tests, and run locally the same way. Found by it, and put
+  right in the next: a node whose links all crossed the cut is alone, and found those
+  on its own side by dialling everyone it knew of one at a time, ten seconds for each
   that does not answer. With four on each side the cut-off side had not made a
-  meeting of itself twelve seconds on. They all came together once the cable was back.
+  meeting of itself twelve seconds on. While apart it now judges too that each side
+  is a meeting of its own, hearing its own voice only.
+- A node with no link dials sixteen at a time (2026-12-14), entry points and then
+  those of the last plan it saw: found with bots on two namespaces and the cable
+  between pulled out, where four cut off together with no link between them had not
+  found each other twelve seconds on. Now they are one meeting a second after the
+  cut. Seen there too, before and after this, and not looked into: once the two
+  sides are one meeting again every bot holds a link to every other, where each
+  held two before the cut.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being
