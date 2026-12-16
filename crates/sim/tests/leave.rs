@@ -83,6 +83,7 @@ fn leaves_unmissed(m: &mut Meeting, nodes: u32, leaver: u32, speaker: u32, what:
         assert_eq!((control, audio), (0, 0), "{what}: {node} asked afresh");
     }
     assert!(m.closed().is_empty(), "{what}: {:?}", m.closed());
+    assert!(m.faults().is_empty(), "{what}: {:?}", m.faults());
 }
 
 #[test]
@@ -166,4 +167,5 @@ fn whoever_leaves_while_cut_off_from_everyone_goes_in_the_end() {
     m.leave(leaver);
     m.run_for(4 * SECOND);
     assert!(!m.live().contains(&leaver));
+    assert!(m.faults().is_empty(), "{:?}", m.faults());
 }

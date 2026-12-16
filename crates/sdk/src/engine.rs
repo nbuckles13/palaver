@@ -33,7 +33,7 @@ use palaver_net::reach::is_public;
 use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
 };
-use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Succession, VideoTrack};
+use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Phase, Succession, VideoTrack};
 use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -134,20 +134,9 @@ pub struct Status {
     /// How often this node gave up something it had asked of a neighbour and asked
     /// for it afresh. For control and sound each is a fault somewhere.
     pub asked_afresh: Afresh,
-    /// Whether the node was told to leave, and may be stopped.
-    pub parting: Parting,
-}
-
-/// Whether a node has been told to leave its meeting, and how far that has got.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Parting {
-    #[default]
-    Staying,
-    /// It sends nothing of its own, and passes along what crosses it while the
-    /// meeting is wired round it.
-    Leaving,
-    /// That is done, or it has waited as long as it will: the node may be stopped.
-    Left,
+    /// Where the node stands with its meeting: told nothing yet, joining, in,
+    /// leaving, or gone, when it may be stopped.
+    pub phase: Phase,
 }
 
 /// How one connection is faring, as its transport measures it.
@@ -658,7 +647,7 @@ impl Controller {
     ///
     /// The node offers nothing more and watches nothing; it goes on passing along
     /// what crosses it until the meeting is wired round it, three seconds at the most
-    /// ([`Status::parting`] says how far it has got). Whoever calls this has stopped
+    /// ([`Status::phase`] says how far it has got). Whoever calls this has stopped
     /// the microphone and the camera, or does now. Whoever will not wait drops this
     /// and stops the node.
     pub async fn leave(&self) {
@@ -669,7 +658,7 @@ impl Controller {
         // The node goes by itself when the time is up; this is in case it does not say.
         let late = tokio::time::sleep(LEAVE_MOST + Duration::from_secs(1));
         tokio::pin!(late);
-        while status.borrow().parting != Parting::Left {
+        while status.borrow().phase != Phase::Left {
             tokio::select! {
                 changed = status.changed() => if changed.is_err() {
                     return;
@@ -1138,11 +1127,7 @@ impl<E: Endpoint> Run<E> {
         let status = Status {
             nobody_answers: self.nobody_answers,
             asked_afresh: self.node.asked_afresh(),
-            parting: match (self.node.is_leaving(), self.node.has_left()) {
-                (_, true) => Parting::Left,
-                (true, false) => Parting::Leaving,
-                (false, false) => Parting::Staying,
-            },
+            phase: self.node.phase(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),
             conducts: self.node.plan().map(|plan| plan.conductor.clone()),

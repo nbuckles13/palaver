@@ -13,7 +13,8 @@
 //! that said it was leaving.
 
 use super::Node;
-use palaver_proto::{Signer, Timestamp, Verifier};
+use super::state::State;
+use palaver_proto::{ParticipantId, Signer, Timestamp, Verifier};
 use std::time::Duration;
 
 /// How long a node that leaves stays after the plan has no more use for it.
@@ -27,53 +28,38 @@ pub const LEAVE_WORD: Duration = Duration::from_millis(500);
 /// The longest a node that leaves stays, whatever the plan says.
 pub const LEAVE_MOST: Duration = Duration::from_secs(3);
 
-/// A node on its way out.
+/// What a node on its way out keeps.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Leaving {
     /// Since when.
     since: Timestamp,
     /// When it may go, if the plan has no use for it as things stand.
     free_at: Option<Timestamp>,
-    /// It may go.
-    left: bool,
 }
 
 impl<S: Signer, V: Verifier + Clone> Node<S, V> {
-    /// Leave the meeting. The node offers no track and watches none from now on, and
-    /// dials nobody; it goes on passing along what crosses it until
-    /// [`Node::has_left`], when the caller closes its connections.
+    /// Leave the meeting. A node that is in one offers no track and watches none from
+    /// now on, and makes no link; it goes on passing along what crosses it until the
+    /// meeting is wired round it, and then closes its links and has left
+    /// ([`Node::phase`]). One that was never in has left at once.
     pub fn leave(&mut self, now: Timestamp) {
-        if self.leaving.is_some() {
-            return;
+        match self.state {
+            State::Leaving(_) | State::Left => return,
+            // Never of the meeting: there is nobody to tell, and nothing to pass along.
+            State::Idle | State::Joining(_) => return self.go(now),
+            State::In(_) => {}
         }
-        self.leaving = Some(Leaving {
+        self.state = State::Leaving(Leaving {
             since: now,
             free_at: None,
-            left: false,
         });
         self.tracks.clear();
         for alias in core::mem::take(&mut self.watching) {
             self.khef.unwatch(alias, now);
         }
-        self.entry_points.clear();
-        self.sought.clear();
-        self.alone = None;
         self.control.leave(now);
         self.refresh_view();
         self.service(now);
-    }
-
-    /// Whether this node is leaving, or has left.
-    #[must_use]
-    pub const fn is_leaving(&self) -> bool {
-        self.leaving.is_some()
-    }
-
-    /// Whether this node, which is leaving, may go: the meeting is wired round it,
-    /// or it has waited as long as it will.
-    #[must_use]
-    pub fn has_left(&self) -> bool {
-        self.leaving.is_some_and(|leaving| leaving.left)
     }
 
     /// How long this node is to stay from when things came to stand as they do, if
@@ -105,10 +91,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             .then_some(LEAVE_GRACE)
     }
 
-    /// See whether a node that is leaving may go yet.
+    /// See whether a node that is leaving may go yet, and go if it may.
     pub(super) fn note_leaving(&mut self, now: Timestamp) {
         let free = self.free_after();
-        let Some(leaving) = &mut self.leaving else {
+        let State::Leaving(leaving) = &mut self.state else {
             return;
         };
         // From when it was first free, and the sooner if less is asked now.
@@ -118,13 +104,26 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         });
         let waited = leaving.free_at.is_some_and(|at| at <= now);
         if waited || now.saturating_since(leaving.since) >= LEAVE_MOST {
-            leaving.left = true;
+            self.go(now);
         }
+    }
+
+    /// Close every link, and have left: nothing is done after.
+    fn go(&mut self, now: Timestamp) {
+        let peers: Vec<ParticipantId> = self.links.keys().cloned().collect();
+        for peer in peers {
+            self.khef.link_down(&peer, now);
+            self.outputs.push_back(super::Output::Hangup { peer });
+        }
+        self.links.clear();
+        self.state = State::Left;
     }
 
     /// When [`Node::note_leaving`] next has something to find.
     pub(super) fn leave_wake(&self) -> Option<Timestamp> {
-        let leaving = self.leaving.filter(|leaving| !leaving.left)?;
+        let State::Leaving(leaving) = &self.state else {
+            return None;
+        };
         let most = leaving.since.saturating_add(LEAVE_MOST);
         Some(leaving.free_at.map_or(most, |free| free.min(most)))
     }

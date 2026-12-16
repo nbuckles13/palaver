@@ -634,6 +634,10 @@ impl Run {
                 "asked afresh, by node (control, audio, video): {asked:?}"
             ));
         }
+        if !self.m.faults().is_empty() {
+            let faults = self.m.faults().join("; ");
+            self.fail(&format!("asked for out of its phase: {faults}"));
+        }
         if self.m.stats().sessions_closed != 0 {
             let closed = self.m.closed().join("; ");
             self.fail(&format!(

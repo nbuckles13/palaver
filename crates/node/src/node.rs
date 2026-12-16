@@ -16,10 +16,11 @@ use std::time::Duration;
 
 mod leave;
 mod seek;
-use leave::Leaving;
+mod state;
 pub use leave::{LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD};
-use seek::{Alone, Sought};
 pub use seek::{SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP};
+pub use state::Phase;
+use state::{Dialler, Seen, State};
 
 /// How many control tracks a khef remembers.
 const MAX_CONTROL_TRACKS: usize = 1024;
@@ -135,20 +136,8 @@ pub struct Node<S, V> {
     tracks: Vec<MediaTrack>,
     addresses: Vec<Redacted<SocketAddr>>,
     links: BTreeMap<ParticipantId, LinkInfo>,
-    dialing: BTreeSet<ParticipantId>,
-    unreachable: BTreeSet<ParticipantId>,
-    /// Entry points given at join, not yet tried.
-    entry_points: VecDeque<ParticipantId>,
-    /// The roster of the plan this node last carried out; and whoever dropped out of
-    /// it lately, who is looked for.
-    roster_was: BTreeSet<ParticipantId>,
-    sought: BTreeMap<ParticipantId, Sought>,
-    /// With no link and everyone tried: since when, and when they are all tried again.
-    alone: Option<Alone>,
-    /// This node is leaving the meeting.
-    leaving: Option<Leaving>,
-    /// The control logic runs: this node created the meeting, or has had a link.
-    started: bool,
+    /// Where this node stands with its meeting, and what it holds only there.
+    state: State,
     /// The node holds a link the plan does not name, kept until the other end is wired.
     surplus_links: bool,
     /// The alias the plan gives this node's microphone.
@@ -194,14 +183,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             tracks: config.tracks,
             addresses: config.addresses,
             links: BTreeMap::new(),
-            dialing: BTreeSet::new(),
-            unreachable: BTreeSet::new(),
-            entry_points: VecDeque::new(),
-            roster_was: BTreeSet::new(),
-            sought: BTreeMap::new(),
-            alone: None,
-            leaving: None,
-            started: false,
+            state: State::Idle,
             surplus_links: false,
             mic_alias: None,
             audio: AudioPlan::default(),
@@ -221,6 +203,11 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// This node's participant id.
     pub const fn me(&self) -> &ParticipantId {
         self.control.me()
+    }
+
+    /// Where this node stands with its meeting.
+    pub const fn phase(&self) -> Phase {
+        self.state.phase()
     }
 
     /// The plan this node follows, once it has one.
@@ -272,7 +259,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// When to call [`Node::poll`] next if nothing else happens.
     pub fn next_wake(&self, now: Timestamp) -> Option<Timestamp> {
-        let control = self.started.then(|| self.control.next_wake(now));
+        if matches!(self.state, State::Left) {
+            return None;
+        }
+        let control = self.state.speaks().then(|| self.control.next_wake(now));
         [
             control,
             self.khef.next_wake(),
@@ -289,6 +279,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// As conductor: move someone in the audio tree, for the sake of moving one. See
     /// [`palaver_control::Node::move_someone`].
     pub fn move_someone(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+        if !matches!(self.state, State::In(_)) {
+            return None;
+        }
         let moved = self.control.move_someone(now);
         self.service(now);
         moved
@@ -297,6 +290,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// As conductor: rebalance the audio tree. See
     /// [`palaver_control::Node::rebalance`].
     pub fn rebalance(&mut self, now: Timestamp) -> Option<Vec<ParticipantId>> {
+        if !matches!(self.state, State::In(_)) {
+            return None;
+        }
         let who = self.control.rebalance(now);
         self.service(now);
         who
@@ -336,6 +332,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// As conductor: hand over to the first successor. See
     /// [`palaver_control::Node::hand_over`].
     pub fn hand_over(&mut self, now: Timestamp) -> Option<ParticipantId> {
+        if !matches!(self.state, State::In(_)) {
+            return None;
+        }
         let heir = self.control.hand_over(now);
         self.service(now);
         heir
@@ -347,32 +346,43 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.service(now);
     }
 
-    /// Create a meeting: this node is its conductor.
+    /// Create a meeting: this node is its conductor. Only a node told nothing yet can.
     pub fn create_meeting(&mut self, now: Timestamp) {
-        if self.control.create_meeting() {
-            self.started = true;
+        if matches!(self.state, State::Idle) && self.control.create_meeting() {
+            self.state = State::In(Dialler::default());
             self.service(now);
         }
     }
 
-    /// Join a meeting through one of `entry_points`, tried in order.
+    /// Join a meeting through `entry_points`. A node that is joining or in already
+    /// takes them as more ways in; one that is leaving or has left does nothing.
     pub fn join(&mut self, entry_points: Vec<ParticipantId>, now: Timestamp) {
-        self.entry_points = entry_points.into();
+        if matches!(self.state, State::Idle) {
+            self.state = State::Joining(Dialler::default());
+        }
+        let Some(dialler) = self.state.dialler_mut() else {
+            return;
+        };
+        dialler.entry_points = entry_points.into();
         self.look_for_the_meeting();
         self.service(now);
     }
 
     /// Where this node can be reached has changed. Its next report says so.
     pub fn set_addresses(&mut self, addresses: Vec<Redacted<SocketAddr>>, now: Timestamp) {
-        if self.addresses != addresses {
+        if !matches!(self.state, State::Left) && self.addresses != addresses {
             self.addresses = addresses;
             self.refresh_view();
             self.service(now);
         }
     }
 
-    /// The tracks this node can send have changed. Its next report says so.
+    /// The tracks this node can send have changed. Its next report says so. A node
+    /// that is leaving, or has left, offers none whatever it is told.
     pub fn set_tracks(&mut self, tracks: Vec<MediaTrack>, now: Timestamp) {
+        if !self.sends() {
+            return;
+        }
         if self.tracks != tracks {
             self.tracks = tracks;
             self.refresh_view();
@@ -391,12 +401,27 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         observed: Option<SocketAddr>,
         now: Timestamp,
     ) {
-        self.dialing.remove(&peer);
+        if let Some(dialler) = self.state.dialler_mut() {
+            dialler.dialing.remove(&peer);
+        }
         if peer == *self.me() || self.links.contains_key(&peer) {
             return;
         }
+        match core::mem::replace(&mut self.state, State::Left) {
+            // It has left: a link that comes of a dial made before is let go.
+            State::Left => return self.outputs.push_back(Output::Hangup { peer }),
+            // With a link, a node is of the meeting, whether it asked for the link
+            // or was only asked.
+            State::Idle => self.state = State::In(Dialler::default()),
+            State::Joining(dialler) | State::In(dialler) => self.state = State::In(dialler),
+            // Whoever dialled follows a plan that still pairs them: the link is
+            // taken, and goes with the rest.
+            leaving @ State::Leaving(_) => self.state = leaving,
+        }
         // It answered, whatever was thought before.
-        self.unreachable.remove(&peer);
+        if let Some(dialler) = self.state.dialler_mut() {
+            dialler.unreachable.remove(&peer);
+        }
         let info = LinkInfo {
             rtt,
             observed,
@@ -405,7 +430,6 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         };
         self.links.insert(peer.clone(), info);
         self.khef.link_up(peer, role, now);
-        self.started = true;
         self.refresh_view();
         self.apply_plan(now);
         self.service(now);
@@ -440,23 +464,45 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         }
         self.khef.link_down(peer, now);
         self.refresh_view();
-        // If the plan still names the peer, try to get it back.
-        self.apply_plan(now);
-        self.look_for_the_meeting();
+        self.lost_a_link(now);
         self.service(now);
+    }
+
+    /// A link is gone, whoever noticed. What is done about it is the phase's to say.
+    fn lost_a_link(&mut self, now: Timestamp) {
+        match self.state {
+            // If the plan still names the peer, try to get it back; and with no
+            // link left, find a way in again.
+            State::Joining(_) | State::In(_) => {
+                self.apply_plan(now);
+                self.look_for_the_meeting();
+            }
+            // On its way out it makes no link in place of one that goes: what still
+            // crosses it goes by the links it has left.
+            State::Leaving(_) => self.route(now),
+            State::Idle | State::Left => {}
+        }
     }
 
     /// A dial the node asked for gave up.
     pub fn dial_failed(&mut self, peer: &ParticipantId, now: Timestamp) {
-        if !self.dialing.remove(peer) {
+        // Only a node that may dial has dials to fail.
+        let Some(dialler) = self.state.dialler_mut() else {
             return;
-        }
-        if !self.was_sought(peer) {
-            self.unreachable.insert(peer.clone());
-            self.refresh_view();
+        };
+        match dialler.failed(peer) {
+            None => return,
+            Some(true) => self.refresh_view(),
+            Some(false) => {}
         }
         self.look_for_the_meeting();
         self.service(now);
+    }
+
+    /// Whether this node sends anything of its own, or watches anything: not once it
+    /// is leaving.
+    const fn sends(&self) -> bool {
+        !matches!(self.state, State::Leaving(_) | State::Left)
     }
 
     /// Bytes arrived on a stream of the connection to `peer`.
@@ -469,12 +515,18 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         fin: bool,
         now: Timestamp,
     ) {
+        if matches!(self.state, State::Left) {
+            return;
+        }
         self.khef.on_data(peer, stream, kind, bytes, fin, now);
         self.service(now);
     }
 
     /// `peer` reset a stream.
     pub fn on_reset(&mut self, peer: &ParticipantId, stream: StreamId, now: Timestamp) {
+        if matches!(self.state, State::Left) {
+            return;
+        }
         self.khef.on_reset(peer, stream, now);
         self.service(now);
     }
@@ -487,6 +539,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         datagram: &[u8],
         now: Timestamp,
     ) -> Option<AudioOut<ParticipantId>> {
+        if matches!(self.state, State::Left) {
+            return None;
+        }
         let out = self.khef.on_datagram(peer, datagram, now);
         self.service(now);
         out
@@ -502,6 +557,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         out: &mut Vec<u8>,
         now: Timestamp,
     ) -> Option<AudioOut<ParticipantId>> {
+        if !self.sends() {
+            return None;
+        }
         self.khef
             .local_audio(self.mic_alias?, group, level, payload, out, now)
     }
@@ -523,6 +581,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// Begin to watch the video track with `alias`. It stays wanted, through changes of
     /// plan, until [`Node::unwatch`]; its groups come as [`Output::Video`].
     pub fn watch(&mut self, alias: u64, now: Timestamp) {
+        if !self.sends() {
+            return;
+        }
         self.khef.watch(alias, now);
         // The meeting is told, in this node's next report: who watches what is how
         // anyone counts a track's watchers.
@@ -534,6 +595,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     /// Stop watching a video track.
     pub fn unwatch(&mut self, alias: u64, now: Timestamp) {
+        if !self.sends() {
+            return;
+        }
         self.khef.unwatch(alias, now);
         if self.watching.remove(&alias) {
             self.refresh_view();
@@ -544,6 +608,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// The decoder has lost its place in group `lost` of a track this node watches, and
     /// needs a key frame: a group after that one.
     pub fn ask_key_frame(&mut self, alias: u64, lost: u64, now: Timestamp) {
+        if !self.sends() {
+            return;
+        }
         self.khef.ask_key_frame(alias, lost, now);
         self.service(now);
     }
@@ -561,22 +628,109 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         fin: bool,
         now: Timestamp,
     ) {
+        if !self.sends() {
+            return;
+        }
         self.khef.local_video(alias, group, start, bytes, fin, now);
         self.service(now);
     }
 
     /// Give up a group of this node's own part way.
     pub fn local_video_reset(&mut self, alias: u64, group: u64, now: Timestamp) {
+        if !self.sends() {
+            return;
+        }
         self.khef.local_video_reset(alias, group, now);
         self.service(now);
     }
 
     /// Time has passed: watch the links, and let the control logic send what is due.
     pub fn poll(&mut self, now: Timestamp) {
+        if matches!(self.state, State::Left) {
+            return;
+        }
         self.khef.set_elsewhere(self.elsewhere());
         self.khef.poll(now);
         self.seek(now);
         self.service(now);
+    }
+
+    /// Whether this node is one of those that dial for its piece of the meeting; or
+    /// has no link at all, and is all there is of its piece.
+    #[must_use]
+    pub fn seeks(&self) -> bool {
+        self.state.dialler().is_some()
+            && (self.links.is_empty()
+                || self.control.is_conductor()
+                || self
+                    .control
+                    .plan()
+                    .is_some_and(|plan| plan.successors.contains(self.control.me())))
+    }
+
+    /// Who this node is looking for.
+    pub fn sought(&self) -> Vec<ParticipantId> {
+        let dialler = self.state.dialler();
+        dialler.map_or_else(Vec::new, |dialler| dialler.sought.keys().cloned().collect())
+    }
+
+    /// Everyone in the roster of the plan held, in its order.
+    fn roster(&self) -> Vec<ParticipantId> {
+        let members = self
+            .control
+            .plan()
+            .into_iter()
+            .flat_map(|plan| &plan.roster);
+        members
+            .map(|member| self.verifier.participant_id(&member.key))
+            .collect()
+    }
+
+    /// If this node may dial: look for those who dropped out, and for the meeting.
+    fn seek(&mut self, now: Timestamp) {
+        let turn = (self.seeks(), matches!(self.state, State::In(_)));
+        let roster = self.roster();
+        let Some(dialler) = self.state.dialler_mut() else {
+            return;
+        };
+        let said = |peer: &ParticipantId| {
+            let report = self.control.report_of(peer);
+            report.is_some_and(|report| report.leaving)
+        };
+        let mut seen = Seen {
+            me: self.control.me(),
+            links: &self.links,
+            outputs: &mut self.outputs,
+        };
+        if dialler.seek(now, turn, &roster, said, &mut seen) {
+            self.refresh_view();
+        }
+    }
+
+    /// When [`Node::seek`] next has something to do.
+    fn seek_wake(&self) -> Option<Timestamp> {
+        let dialler = self.state.dialler()?;
+        let (keeps_on, mut none) = (self.seeks(), VecDeque::new());
+        let seen = Seen {
+            me: self.control.me(),
+            links: &self.links,
+            outputs: &mut none,
+        };
+        dialler.seek_wake(keeps_on, &seen)
+    }
+
+    /// With no link, find a way in, if this node may dial.
+    fn look_for_the_meeting(&mut self) {
+        let roster = self.roster();
+        let Some(dialler) = self.state.dialler_mut() else {
+            return;
+        };
+        let mut seen = Seen {
+            me: self.control.me(),
+            links: &self.links,
+            outputs: &mut self.outputs,
+        };
+        dialler.look(&roster, &mut seen);
     }
 
     // --- Inside ---
@@ -595,7 +749,9 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     audio: self.carried.contains(peer),
                 })
                 .collect(),
-            unreachable: self.unreachable.iter().cloned().collect(),
+            unreachable: self.state.dialler().map_or_else(Vec::new, |dialler| {
+                dialler.unreachable.iter().cloned().collect()
+            }),
             addresses: self.addresses.clone(),
             tracks: self.tracks.clone(),
             watching: self.watching.iter().copied().collect(),
@@ -620,7 +776,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 self.refresh_view();
                 busy = true;
             }
-            while self.started
+            while self.state.speaks()
                 && let Some(output) = self.control.poll(now)
             {
                 busy = true;
@@ -711,59 +867,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 self.links.remove(&peer);
                 self.outputs.push_back(Output::Hangup { peer });
                 self.refresh_view();
-                self.apply_plan(now);
-                self.look_for_the_meeting();
-            }
-        }
-    }
-
-    fn dial(&mut self, peer: ParticipantId) {
-        // Whoever is leaving makes no new link.
-        if self.leaving.is_none()
-            && peer != *self.me()
-            && !self.links.contains_key(&peer)
-            && self.dialing.insert(peer.clone())
-        {
-            self.outputs.push_back(Output::Dial { peer });
-        }
-    }
-
-    /// With no link, find a way in: dial the entry points given at join, then the
-    /// members of the last plan seen, up to [`LOOK_AT_ONCE`] of them at a time.
-    ///
-    /// Not one at a time: a dial that nobody answers takes seconds to give up, and a
-    /// node cut off with some of the meeting may have known a dozen others before it
-    /// comes to one that is on its own side. The first to answer is a way in; a link
-    /// that comes of another is kept or let go as the plan says, as any is.
-    fn look_for_the_meeting(&mut self) {
-        // Whoever is leaving looks for nobody.
-        if !self.links.is_empty() || self.leaving.is_some() {
-            return;
-        }
-        while self.dialing.len() < LOOK_AT_ONCE {
-            let next = self.entry_points.pop_front().or_else(|| {
-                let roster = &self.control.plan()?.roster;
-                let mut members = roster
-                    .iter()
-                    .map(|member| self.verifier.participant_id(&member.key));
-                members.find(|peer| {
-                    peer != self.control.me()
-                        && !self.unreachable.contains(peer)
-                        && !self.dialing.contains(peer)
-                })
-            });
-            let Some(peer) = next else {
-                return;
-            };
-            // An entry point that is this node itself, or being dialled already.
-            if peer == *self.me() || self.dialing.contains(&peer) {
-                continue;
-            }
-            let before = self.dialing.len();
-            self.dial(peer);
-            // Whatever keeps a dial from being made, it is not asked for for ever.
-            if self.dialing.len() == before {
-                return;
+                self.lost_a_link(now);
             }
         }
     }
@@ -931,28 +1035,94 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         (video, listed)
     }
 
-    /// Bring this node's connections and its khef into line with the plan it holds.
+    /// Bring this node into line with the plan it holds, as far as its phase has it
+    /// follow one: its connections and its khef while it is on its way in or in, its
+    /// khef alone while it is leaving.
     fn apply_plan(&mut self, now: Timestamp) {
+        match self.state {
+            State::Joining(_) | State::In(_) => {
+                let (to_dial, to_close) = self.wiring(now);
+                self.route(now);
+                self.connect(to_dial, to_close, now);
+            }
+            State::Leaving(_) => self.route(now),
+            State::Idle | State::Left => {}
+        }
+    }
+
+    /// Tell the khef where the plan held sends audio and video.
+    fn route(&mut self, now: Timestamp) {
         let Some(plan) = self.control.plan() else {
             return;
         };
         let me = self.control.me().clone();
-        let planned = Self::planned_peers(plan, &me);
-        let roster: BTreeSet<ParticipantId> = plan
-            .roster
-            .iter()
-            .map(|member| self.verifier.participant_id(&member.key))
-            .collect();
-        self.note_roster(&roster, now);
-        let Some(plan) = self.control.plan() else {
-            return;
+        let (audio, mic_alias) = self.audio_plan(plan, &me);
+        let (video, video_tracks) = self.video_plan(plan, &me);
+        self.mic_alias = mic_alias;
+        if audio != self.audio {
+            self.audio = audio.clone();
+            self.khef.set_audio_plan(audio, now);
+        }
+        self.video_tracks = video_tracks;
+        if video != self.video {
+            self.video = video.clone();
+            self.khef.set_video_plan(video, now);
+        }
+    }
+
+    /// Dial and hang up as [`Node::wiring`] said to.
+    fn connect(
+        &mut self,
+        to_dial: Vec<ParticipantId>,
+        to_close: Vec<ParticipantId>,
+        now: Timestamp,
+    ) {
+        if let Some(dialler) = self.state.dialler_mut() {
+            let mut seen = Seen {
+                me: self.control.me(),
+                links: &self.links,
+                outputs: &mut self.outputs,
+            };
+            for peer in to_dial {
+                dialler.dial(peer, &mut seen);
+            }
+        }
+        if !to_close.is_empty() {
+            for peer in to_close {
+                self.links.remove(&peer);
+                self.khef.link_down(&peer, now);
+                self.outputs.push_back(Output::Hangup { peer });
+            }
+            self.refresh_view();
+        }
+    }
+
+    /// What the plan held asks of this node's connections: whom to dial, and which
+    /// links to let go. Whoever dropped out of the roster is looked for from now.
+    fn wiring(&mut self, now: Timestamp) -> (Vec<ParticipantId>, Vec<ParticipantId>) {
+        let roster: BTreeSet<ParticipantId> = self.roster().into_iter().collect();
+        let me = self.control.me().clone();
+        let said = |peer: &ParticipantId| {
+            let report = self.control.report_of(peer);
+            report.is_some_and(|report| report.leaving)
         };
+        let noted = self.state.dialler_mut();
+        let forgiven = noted.is_some_and(|dialler| dialler.note_roster(&roster, &me, said, now));
+        if forgiven {
+            self.refresh_view();
+        }
+        let (Some(plan), Some(dialler)) = (self.control.plan(), self.state.dialler()) else {
+            return (Vec::new(), Vec::new());
+        };
+        let planned = Self::planned_peers(plan, &me);
 
         // The lower participant id dials.
         let to_dial: Vec<ParticipantId> = planned
             .iter()
             .filter(|peer| {
-                me < **peer && !self.links.contains_key(*peer) && !self.unreachable.contains(*peer)
+                me < **peer
+                    && !self.links.contains_key(*peer)
+                    && !dialler.unreachable.contains(*peer)
             })
             .cloned()
             .collect();
@@ -1002,29 +1172,6 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             Vec::new()
         };
         self.surplus_links = surplus.len() > to_close.len();
-
-        let (audio, mic_alias) = self.audio_plan(plan, &me);
-        let (video, video_tracks) = self.video_plan(plan, &me);
-        self.mic_alias = mic_alias;
-        if audio != self.audio {
-            self.audio = audio.clone();
-            self.khef.set_audio_plan(audio, now);
-        }
-        self.video_tracks = video_tracks;
-        if video != self.video {
-            self.video = video.clone();
-            self.khef.set_video_plan(video, now);
-        }
-        for peer in to_dial {
-            self.dial(peer);
-        }
-        if !to_close.is_empty() {
-            for peer in to_close {
-                self.links.remove(&peer);
-                self.khef.link_down(&peer, now);
-                self.outputs.push_back(Output::Hangup { peer });
-            }
-            self.refresh_view();
-        }
+        (to_dial, to_close)
     }
 }
