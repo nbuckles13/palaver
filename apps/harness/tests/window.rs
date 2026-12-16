@@ -249,6 +249,27 @@ fn in_a_meeting_the_buttons_ask_for_what_they_say() {
 }
 
 #[test]
+fn a_meeting_being_joined_is_shown_as_one_and_says_it_is_being_joined() {
+    let mut desk = Desk::named("Bo");
+    desk.show(|view| {
+        in_a_meeting(view);
+        view.stage = Stage::Joining;
+        view.people.clear();
+    });
+    // The meeting's own screen, with its buttons: the sound runs already.
+    assert!(desk.shows(words::JOINING) && !desk.shows("Start a meeting"));
+    desk.click("Mute");
+    assert!(matches!(desk.order(), Some(Order::Mute(true))));
+    // Once in, the people are counted in its place.
+    desk.show(in_a_meeting);
+    assert!(!desk.shows(words::JOINING));
+    // And whoever leaves before anyone answered is asked nothing more.
+    desk.show(|view| view.stage = Stage::Joining);
+    desk.click("Leave");
+    assert!(matches!(desk.order(), Some(Order::Leave)));
+}
+
+#[test]
 fn leaving_is_said_while_it_lasts_and_the_camera_and_microphone_rest_after() {
     let mut desk = Desk::named("Ana");
     desk.show(in_a_meeting);

@@ -652,8 +652,10 @@ section 5, "The pieces find each other").
   the link went down. Now each thing that happens to a node is answered by its
   phase there, and what dials with is held only by a node that may. Not done: the
   control logic keeps its own three (a plan or none, conducting or not, leaving or
-  not), which are of another kind; and the harness's stage is still kept by the
-  session beside the node's phase, not read from it.
+  not), which are of another kind. The harness's stage is the node's phase too
+  (2026-12-15): while a session has a node, what the window shows is where the node
+  stands, and a meeting nobody has answered yet says "joining…" where it counted
+  the people of a meeting it was not in.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being

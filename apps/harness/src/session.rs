@@ -21,8 +21,8 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{ParticipantId, Secret, Ticket};
 use palaver_sdk::{
-    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, SEEK_FOR, Status, Twice,
-    entry_points,
+    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, SEEK_FOR, Status,
+    Twice, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -69,12 +69,37 @@ pub enum Order {
 pub enum Stage {
     #[default]
     Out,
+    /// A meeting was asked for, and its node is not yet told to create or join.
     Starting,
+    /// The node is told to join and has no link yet: the sound runs, and nobody
+    /// is there to hear it or be heard.
+    Joining,
     In,
     /// Told to leave: the camera and the microphone are let go and nothing of this
     /// machine is sent, but its node passes along what crosses it for a moment
     /// more, while the meeting is wired round it.
     Leaving,
+}
+
+impl Stage {
+    /// The stage of a session that has a node, which is where the node stands
+    /// with its meeting: the session keeps no account of its own beside it.
+    #[must_use]
+    pub const fn of(phase: Phase) -> Self {
+        match phase {
+            Phase::Idle => Self::Starting,
+            Phase::Joining => Self::Joining,
+            Phase::In => Self::In,
+            // Gone, the session ends, and with it the stage.
+            Phase::Leaving | Phase::Left => Self::Leaving,
+        }
+    }
+
+    /// Whether the meeting's own screen is shown: the node is on its way in, or in.
+    #[must_use]
+    pub const fn in_meeting(self) -> bool {
+        matches!(self, Self::Joining | Self::In)
+    }
 }
 
 /// One of the people in the meeting.
@@ -872,6 +897,7 @@ fn refresh(
         if handing_on.is_some() {
             view.ticket = handing_on;
         }
+        view.stage = Stage::of(status.phase);
         view.people = people;
         view.pictures = pictures;
         view.addresses = addresses_of(participant);
@@ -1085,8 +1111,9 @@ async fn meeting<W: World>(
         participant.create_meeting().await;
         handing_on = Some(participant.ticket(&secret).to_text().expose().clone());
     }
+    let phase = participant.control().status().borrow().phase;
     set(view, |view| {
-        view.stage = Stage::In;
+        view.stage = Stage::of(phase);
         view.muted = asked.muted;
         view.since = Some(Instant::now());
         (view.microphone, view.speaker) = live.devices();
@@ -1198,14 +1225,19 @@ async fn linger(
     view: &Mutex<View>,
 ) {
     set(view, |view| {
-        view.stage = Stage::Leaving;
         view.going_by = Some(Instant::now() + LEAVE_MOST);
     });
+    let mut status = participant.control().status();
     let gone = participant.leave();
     tokio::pin!(gone);
     loop {
         tokio::select! {
             () = &mut gone => return,
+            // The stage is the node's: leaving is shown once the node is.
+            Ok(()) = status.changed() => {
+                let phase = status.borrow().phase;
+                set(view, |view| view.stage = Stage::of(phase));
+            }
             order = orders.recv() => if matches!(order, Some(Order::Leave) | None) {
                 return;
             },

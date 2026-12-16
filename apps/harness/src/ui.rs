@@ -633,7 +633,7 @@ impl Window {
             kept.clone().filter(|name| !listed.contains(name))
         };
         let devices = self.bench.devices();
-        let muted = if view.stage == Stage::In {
+        let muted = if view.stage.in_meeting() {
             view.muted
         } else {
             self.entering == Mic::Muted
@@ -746,7 +746,7 @@ impl Window {
         let asked = context.input(|input| input.viewport().close_requested());
         let stay = || context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         match (view.stage, asked) {
-            (Stage::In, true) => {
+            (Stage::Joining | Stage::In, true) => {
                 stay();
                 self.leave(context, view.muted);
                 self.rest = Rest::Closing;
@@ -1522,11 +1522,13 @@ impl Window {
         ui.horizontal(|ui| {
             ui.label(RichText::new("PALAVER").size(20.0).strong());
             let elapsed = view.since.map_or(0, |since| since.elapsed().as_secs());
-            ui.label(
-                RichText::new(words::header(view.people.len(), elapsed))
-                    .monospace()
-                    .color(ember::QUIET),
-            );
+            // Until someone answers there is no meeting to count the people of.
+            let header = if view.stage == Stage::Joining {
+                String::from(words::JOINING)
+            } else {
+                words::header(view.people.len(), elapsed)
+            };
+            ui.label(RichText::new(header).monospace().color(ember::QUIET));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Details").clicked() {
                     self.toggle_details(ui.ctx());
@@ -2158,7 +2160,7 @@ impl Window {
         let own = Own {
             heard: self.heard,
             // Held as on the start screen, which a meeting does not share with it.
-            finding: if view.stage == Stage::In {
+            finding: if view.stage.in_meeting() {
                 self.held.show(view.sound.microphone, now)
             } else {
                 Finding::default()
@@ -2196,7 +2198,7 @@ impl Window {
         };
         // Beside a meeting, all of them; before one, the Lab alone. (Not in a picture
         // of the start screen, which is of the start screen.)
-        let inside = view.stage == Stage::In;
+        let inside = view.stage.in_meeting();
         if self.details != Drawer::Shut && (inside || self.shot.is_none()) {
             let beside = egui::Frame::new()
                 .fill(ember::PANEL)
@@ -2230,7 +2232,7 @@ impl Window {
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match view.stage {
                 Stage::Out | Stage::Starting => self.outside(ui, &view),
-                Stage::In => self.inside(ui, &view),
+                Stage::Joining | Stage::In => self.inside(ui, &view),
                 Stage::Leaving => self.leaving(ui, &view),
             });
         });
