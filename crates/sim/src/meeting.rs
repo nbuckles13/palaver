@@ -23,7 +23,7 @@ use palaver_khef_core::{
     Action, AudioOut, GroupReader, GroupWriter, LinkWatchConfig, Role, StreamId, StreamKind, Twice,
 };
 use palaver_moq_wire::{PalaverExtensions, Setup};
-use palaver_node::{Config, Counters, Node, Output};
+use palaver_node::{Config, Counters, Node, Output, Phase};
 use palaver_proto::sign::fake::{FakeIdentity, FakeVerifier};
 use palaver_proto::{
     MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Signer, Source, Timestamp, Verifier,
@@ -185,6 +185,8 @@ pub struct Meeting {
     connections: u64,
     /// Every session closed for a protocol error: when, by whom, and why.
     closed: Vec<String>,
+    /// Whatever a node asked for that its phase gives it no business asking.
+    faults: Vec<String>,
     /// When the last bytes sent on each stream will arrive, so that later ones do not
     /// arrive first: by sender, connection and the sender's name for the stream.
     stream_clock: BTreeMap<(NodeId, u64, StreamId), Timestamp>,
@@ -230,6 +232,7 @@ impl Meeting {
             by_id: BTreeMap::new(),
             blocked: BTreeSet::new(),
             closed: Vec::new(),
+            faults: Vec::new(),
             connections: 0,
             stream_clock: BTreeMap::new(),
             stats: Stats::default(),
@@ -459,6 +462,13 @@ impl Meeting {
         &self.closed
     }
 
+    /// Whatever a node asked for that its phase gives it no business asking: a dial
+    /// by one that is not on its way into a meeting or in one. None, ever.
+    #[must_use]
+    pub fn faults(&self) -> &[String] {
+        &self.faults
+    }
+
     /// How often `node` has given up something asked of a neighbour and asked for it
     /// afresh: (control, audio, video).
     #[must_use]
@@ -500,7 +510,7 @@ impl Meeting {
     #[must_use]
     pub fn leaving(&self, node: NodeId) -> bool {
         let member = self.nodes.get(&node);
-        member.is_some_and(|member| member.node.is_leaving())
+        member.is_some_and(|member| member.node.phase() == Phase::Leaving)
     }
 
     /// Node `node`'s microphone produces frame `frame` at loudness `level`. `false` if the
@@ -942,6 +952,12 @@ impl Meeting {
             let Some(output) = member.node.poll_output() else {
                 break;
             };
+            if matches!(output, Output::Dial { .. })
+                && !matches!(member.node.phase(), Phase::Joining | Phase::In)
+            {
+                let phase = member.node.phase();
+                self.faults.push(format!("{node} dials while {phase:?}"));
+            }
             match output {
                 Output::Dial { peer } => match self.by_id.get(&peer).copied() {
                     Some(peer) => self.dial(node, peer),
@@ -978,17 +994,8 @@ impl Meeting {
         let Some(member) = self.nodes.get_mut(&node) else {
             return;
         };
-        // A node that has left closes its connections, which the other ends see at
-        // once, and is gone.
-        if member.node.has_left() {
-            let delay = self.link_delay;
-            for (peer, connection) in core::mem::take(&mut member.links) {
-                let event = Event::LinkDown {
-                    peer: node,
-                    connection,
-                };
-                self.world.schedule(delay, peer, event);
-            }
+        // A node that has left has hung up every link itself, and is gone.
+        if member.node.phase() == Phase::Left {
             self.nodes.remove(&node);
             return;
         }

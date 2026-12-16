@@ -646,6 +646,14 @@ section 5, "The pieces find each other").
   member claimed. Such a node now claims after five seconds with nobody the plan
   lists in reach. And a node that was leaving, with no link, asked for dials that
   are not made for ever: it looks for nobody now.
+- A node has a phase (2026-12-15, design §12): Idle, Joining, In, Leaving, Left, one
+  way. It came of the hang above, where dialling was kept from a node that was
+  leaving by the dial itself looking at whether it was: the question belongs where
+  the link went down. Now each thing that happens to a node is answered by its
+  phase there, and what dials with is held only by a node that may. Not done: the
+  control logic keeps its own three (a plan or none, conducting or not, leaving or
+  not), which are of another kind; and the harness's stage is still kept by the
+  session beside the node's phase, not read from it.
 - What the random test found on the way, each fixed with a test of its own: aliases
   given in turn changed their meaning when pieces joined (now made of the track's
   name); a session closed when a track's ending crossed its refusal, or its being

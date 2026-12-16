@@ -970,6 +970,23 @@ A **profile** of MoQT, deliberately small:
   goes, close unplanned links once both ends are wired); link changes go into the node's
   report. It is sans-IO, so the simulator runs the same code the product will: every
   simulated node is a real `Node`, and what crosses the simulated links is real MoQ.
+  - **A node is in one phase** (`Phase`), and goes through them one way: *Idle* (told
+    nothing yet), *Joining* (told to join, no link yet), *In* (it created the meeting,
+    or has had a link), *Leaving* (§9), *Left*. Left is the end: whoever would be in a
+    meeting again makes another node.
+  - **What is done about anything that happens is decided by the phase, where it
+    happens**: a link going down makes a node that is in dial as the plan says, and
+    one that is leaving only route by what it has left. Not lower down: what dials
+    does not ask who is asking. The table is in `node/state.rs`.
+  - **What only one phase has a use for is kept in it.** Everything that asking for
+    links takes (dials under way, who could not be reached, who is looked for) is the
+    `Dialler`, which only Joining and In hold: a node that is leaving cannot dial,
+    having nothing to dial with. What leaving takes is held only while leaving.
+  - **Left does nothing**: it has hung up its own links, hangs up any that reaches it
+    after, and neither sends nor asks to be woken. The engine reports the phase
+    (`Status::phase`), and its owner stops it then.
+  - The simulator counts a fault whenever a node that is neither joining nor in asks
+    for a dial; the random test (§17) fails on one.
 - **The engine** (`sdk::Engine`) is the part that touches things. It owns the node and is
   the only caller of it, from one task, so the khef and the control logic run in one loop
   with no locks. Small tasks around it only carry bytes (one per stream, and per
