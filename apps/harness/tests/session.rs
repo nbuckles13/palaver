@@ -387,7 +387,8 @@ async fn a_joiner_nobody_answers_is_shown_a_ticket_to_send_back_and_it_gets_them
             view.reply.is_some()
         })
         .await;
-    assert_eq!(stuck.stage, Stage::In);
+    // The stage is the node's: it is still joining, and says so.
+    assert_eq!(stuck.stage, Stage::Joining);
     assert!(stuck.people.is_empty());
 
     // Pasted into Ana's window, it makes her reach for Bo.
@@ -396,6 +397,7 @@ async fn a_joiner_nobody_answers_is_shown_a_ticket_to_send_back_and_it_gets_them
         .await;
     ana.until(30, "joined by Bo", |view| view.people.len() == 2)
         .await;
+    assert_eq!(bo.view().stage, Stage::In);
     assert_eq!(
         ana.view().notice.as_deref(),
         Some("Reaching for whoever sent that back.")

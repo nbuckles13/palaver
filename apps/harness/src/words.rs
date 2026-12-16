@@ -219,6 +219,9 @@ pub const fn is_trouble(finding: Finding) -> bool {
     )
 }
 
+/// The line under the title while nobody the ticket names has answered yet.
+pub const JOINING: &str = "joining…";
+
 /// The line under the title: how many are here and for how long.
 #[must_use]
 pub fn header(here: usize, seconds: u64) -> String {
