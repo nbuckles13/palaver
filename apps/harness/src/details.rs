@@ -120,6 +120,8 @@ pub enum Ask {
     Rewire,
     /// And to have whoever is next conduct in its place.
     HandOver,
+    /// And to give everyone so many links at most.
+    LinkCeiling(u64),
 }
 
 impl Chosen {
@@ -1298,6 +1300,28 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             }
         }
     });
+    // How many links each is given at most: one fewer or one more at a press.
+    if map.link_ceiling > 0 {
+        ui.horizontal(|ui| {
+            ui.label(words::LINK_CEILING)
+                .on_hover_text(words::LINK_CEILING_SAID);
+            for (label, to) in [
+                ("−", map.link_ceiling.saturating_sub(1)),
+                ("+", map.link_ceiling.saturating_add(1)),
+            ] {
+                let allowed = conducts && (words::FEWEST_LINKS..=words::MOST_LINKS).contains(&to);
+                let button = ui
+                    .add_enabled(allowed, egui::Button::new(label))
+                    .on_hover_text(words::link_ceiling_to(to));
+                if button.clicked() {
+                    chosen.asked = Some(Ask::LinkCeiling(to));
+                }
+                if label == "−" {
+                    ui.label(number(map.link_ceiling.to_string()));
+                }
+            }
+        });
+    }
     if !conducts {
         let why = words::conductor_only(map.conductor());
         ui.label(RichText::new(why).small().color(ember::TEXT));
