@@ -114,6 +114,9 @@ pub struct Status {
     /// sound is forwarded along, which make a tree.
     pub peerings: Vec<(ParticipantId, ParticipantId)>,
     pub audio_tree: Vec<(ParticipantId, ParticipantId)>,
+    /// How many links each node is given at most, by the plan held. Nought with no
+    /// plan.
+    pub link_ceiling: u64,
     /// Connections sound still travels along beside the tree, on their way out of it:
     /// there only while the tree is being changed under the meeting.
     pub audio_retiring: Vec<(ParticipantId, ParticipantId)>,
@@ -234,6 +237,7 @@ enum Command {
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Rewire(oneshot::Sender<Option<[ParticipantId; 3]>>),
     HandOver(oneshot::Sender<Option<ParticipantId>>),
+    LinkCeiling(u64, oneshot::Sender<Option<u64>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
         group: u64,
@@ -636,6 +640,17 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
+    /// As conductor: give each node `links` links at most from the next plan on, in
+    /// place of what the plan says. Whoever conducts after keeps to it, and links are
+    /// added before any is given up. Says what it is to be (`links`, held within what
+    /// can be asked); `None` if this node does not conduct.
+    pub async fn set_link_ceiling(&self, links: u64) -> Option<u64> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Command::LinkCeiling(links, answer);
+        self.commands.send(asked).await.ok()?;
+        answered.await.ok().flatten()
+    }
+
     /// Leave the meeting without taking anything from those who stay, and wait until
     /// the node may be [stopped](Controller::stop).
     ///
@@ -868,6 +883,9 @@ impl<E: Endpoint> Run<E> {
             }
             Command::HandOver(answer) => {
                 let _ = answer.send(self.node.hand_over(now));
+            }
+            Command::LinkCeiling(links, answer) => {
+                let _ = answer.send(self.node.set_link_ceiling(links, now));
             }
             Command::Links(answer) => {
                 // Whoever asked may have gone.
@@ -1152,6 +1170,7 @@ impl<E: Endpoint> Run<E> {
             audio_tree: self.node.plan().map_or_else(Vec::new, |plan| {
                 plan.audio_overlay.iter().map(pair).collect()
             }),
+            link_ceiling: self.node.plan().map_or(0, |plan| plan.link_ceiling),
             audio_retiring: self.node.plan().map_or_else(Vec::new, |plan| {
                 plan.audio_retiring.iter().map(pair).collect()
             }),

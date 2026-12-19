@@ -22,7 +22,9 @@ use palaver_proto::{
     PlanStamp, Redacted, Report, Signer, Timestamp, Verifier,
 };
 pub use palaver_topology::Rule;
-use palaver_topology::{Graph, GraphInput, ReportedLink, a_swap, graph, retiring};
+use palaver_topology::{
+    Graph, GraphInput, LINK_CEILING, MIN_LINKS, ReportedLink, a_swap, graph, retiring,
+};
 
 mod succession;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,6 +67,8 @@ pub const AUDIO_BAR: Duration = Duration::from_secs(30);
 pub const FIRST_TERM: u32 = 1;
 /// The N of top-N audio selection that a conductor puts in its plans.
 pub const AUDIO_TOP_N: u64 = 3;
+/// The most links a node can be given by asking: see [`Node::set_link_ceiling`].
+pub const MOST_LINKS: u64 = 12;
 
 /// What a node is told once, at start.
 #[derive(Debug, Clone)]
@@ -179,6 +183,9 @@ pub struct Node<S, V> {
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
     moves: usize,
+    /// How many links each node is to be given at most from the next plan on, where
+    /// that has been asked of this node as conductor and no plan says so yet.
+    ceiling_asked: Option<u64>,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
     /// Since when the conductor has been out of this node's reach, if it is.
@@ -248,6 +255,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             barred: BTreeMap::new(),
             nudge: None,
             moves: 0,
+            ceiling_asked: None,
             conducting: None,
             conductor_lost: None,
             rival_since: None,
@@ -299,6 +307,31 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             conducting.stale = true;
         }
         Some([who, from, to])
+    }
+
+    /// As conductor: give each node `links` links at most from the next plan on, in
+    /// place of what the plan held says. Whoever conducts after keeps to it. Links are
+    /// added before any is given up. Says what it is to be, which is `links` held
+    /// between the fewest a node is given and [`MOST_LINKS`]; `None` if this node does
+    /// not conduct.
+    pub fn set_link_ceiling(&mut self, links: u64) -> Option<u64> {
+        self.stirred = true;
+        self.conducting.as_ref()?;
+        let fewest = u64::try_from(MIN_LINKS).unwrap_or(2);
+        let links = links.clamp(fewest, MOST_LINKS);
+        self.ceiling_asked = Some(links);
+        self.mark_stale();
+        Some(links)
+    }
+
+    /// How many links each node is given at most, as the next plan will have it: what
+    /// was asked of this node, or what the plan held says, or the rule's own.
+    fn link_ceiling(&self) -> u64 {
+        let held = self.plan.as_ref().map(|plan| plan.link_ceiling);
+        let usual = u64::try_from(LINK_CEILING).unwrap_or(5);
+        self.ceiling_asked
+            .or_else(|| held.filter(|ceiling| *ceiling > 0))
+            .unwrap_or(usual)
     }
 
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
@@ -820,11 +853,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         let members: Vec<ParticipantId> = roster.iter().map(|(id, _, _)| id.clone()).collect();
         let successors = self.successors(&members, &links, now);
         let handing = self.conducting.is_some_and(|c| c.handing.is_some());
+        let link_ceiling = self.link_ceiling();
         let wiring = (self.rule)(&GraphInput {
             members,
             links,
             unreachable,
             previous,
+            ceiling: usize::try_from(link_ceiling).unwrap_or(LINK_CEILING),
             ..GraphInput::default()
         });
         let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
@@ -839,6 +874,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             audio_overlay: wiring.edges,
             audio_retiring,
             audio_top_n: AUDIO_TOP_N,
+            link_ceiling,
             handing_over: handing && !successors.is_empty(),
             successors,
         }
@@ -999,8 +1035,10 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             return None;
         }
         let mut next = self.draft(term, now);
-        // Whatever came of a move that was asked for, it has been tried.
+        // Whatever came of a move that was asked for, it has been tried; and the plan
+        // says from now on how many links each is given.
         self.nudge = None;
+        self.ceiling_asked = None;
         // The first plan of a term is issued whatever it says: it is how the meeting
         // learns who conducts.
         if let Some(held) = self.plan.as_ref().filter(|_| !self.begins_term(term)) {
@@ -1228,6 +1266,7 @@ mod tests {
             audio_overlay: vec![Edge(id_of(1), id_of(2))],
             audio_retiring: vec![],
             audio_top_n: 3,
+            link_ceiling: 5,
             successors: successors.iter().map(|s| id_of(*s)).collect(),
             handing_over: false,
         };
@@ -2092,6 +2131,7 @@ mod tests {
             audio_overlay: edges,
             audio_retiring: vec![],
             audio_top_n: 3,
+            link_ceiling: 5,
             successors: vec![],
             handing_over: false,
         };

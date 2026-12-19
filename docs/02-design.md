@@ -468,9 +468,12 @@ What follows from them:
   - *Pictures are routed*, as now: asked for hop by hop, by the shortest way through the
     graph. Every watcher gets each stream once, so what a meeting uploads in all is what it
     downloads in all, whatever the shape; the shape decides who carries it and how far.
-  - *Allowance.* Each node may be given so many links: the meeting's ceiling (five, unless
-    the plan says otherwise), or fewer where the node can carry less, never fewer than two.
-    A meeting small enough is everyone linked to everyone.
+  - *Allowance.* Each node may be given so many links: the meeting's ceiling, or fewer
+    where the node can carry less, never fewer than two. A meeting small enough is
+    everyone linked to everyone. The ceiling is in the plan (`link_ceiling`, five to
+    begin with), so whoever conducts next keeps to it; whoever conducts can be asked to
+    change it, between 2 and 12 (the Lab does), and then links are added before any is
+    given up.
   - *How the graph is made* from the one before: what is there stays; a newcomer is joined
     on by the link it came in by; links are added between the two farthest apart that have
     one to spare, until nobody is farther from anybody than the fewest hops that many could

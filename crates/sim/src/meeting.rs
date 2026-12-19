@@ -375,6 +375,15 @@ impl Meeting {
             .unwrap_or_default()
     }
 
+    /// Ask `node`, as conductor, to give each node `links` links at most: what it is to
+    /// be, or `None` if it does not conduct.
+    pub fn link_ceiling(&mut self, node: NodeId, links: u64) -> Option<u64> {
+        let now = self.world.now();
+        let set = self.nodes.get_mut(&node)?.node.set_link_ceiling(links, now);
+        self.carry_out(node);
+        set
+    }
+
     /// Ask `node`, as conductor, to hand over: to whom, or `None` if it does not
     /// conduct or has no successor in reach.
     pub fn hand_over(&mut self, node: NodeId) -> Option<NodeId> {

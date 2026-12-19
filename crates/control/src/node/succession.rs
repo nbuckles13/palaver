@@ -277,6 +277,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             self.quiet.clear();
             self.barred.clear();
             self.nudge = None;
+            self.ceiling_asked = None;
         }
         self.conducting = Some(Conducting {
             term,
