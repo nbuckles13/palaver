@@ -89,6 +89,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// soon as it has the plan that says so. Says who; `None` if this node does not
     /// conduct, is handing over already, or has no successor in reach.
     pub fn hand_over(&mut self, now: Timestamp) -> Option<ParticipantId> {
+        self.stirred = true;
         let heir = self.plan.as_ref()?.successors.first()?.clone();
         if !self.reachable(now).contains(&heir) {
             return None;
@@ -276,7 +277,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             self.quiet.clear();
             self.barred.clear();
             self.nudge = None;
-            self.unsettle = false;
         }
         self.conducting = Some(Conducting {
             term,

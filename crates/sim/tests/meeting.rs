@@ -4,7 +4,6 @@
 
 use palaver_proto::{Edge, ParticipantId, Plan, PlanStamp, Timestamp};
 use palaver_sim::meeting::Meeting;
-use palaver_topology::{Input, Wiring, wire};
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -55,6 +54,37 @@ fn settle(m: &mut Meeting, limit: Duration) -> Duration {
     }
 }
 
+/// Run until the meeting is at rest: settled, and no plan made for two seconds. A
+/// meeting is of use from when it first settles; the graph is then made less wide a
+/// link at a time, each with a plan of its own.
+fn rest(m: &mut Meeting, limit: Duration) {
+    let start = m.now();
+    let (mut plans, mut since) = (m.stats().plans_issued, m.now());
+    loop {
+        m.run_for(Duration::from_millis(50));
+        let now = m.stats().plans_issued;
+        if now != plans || m.settled().is_err() {
+            (plans, since) = (now, m.now());
+        }
+        if m.now().saturating_since(since) >= 2 * SECOND {
+            return;
+        }
+        let waited = m.now().saturating_since(start);
+        assert!(
+            waited < limit,
+            "not at rest after {waited:?}: {:?}",
+            m.settled().err()
+        );
+    }
+}
+
+/// How many links of the plan `node` follows it has.
+fn links_in(plan: &Plan, node: u32) -> usize {
+    let id = Meeting::id_of(node);
+    let has = |e: &&Edge| e.0 == id || e.1 == id;
+    plan.audio_overlay.iter().filter(has).count()
+}
+
 #[test]
 fn the_creator_alone_holds_a_plan_of_one() {
     let mut m = meeting(1);
@@ -92,7 +122,7 @@ fn six_nodes_gather_through_the_creator() {
     assert!(took <= Duration::from_millis(500), "took {took:?}");
     let plan = m.settled().unwrap();
     assert_eq!(plan.roster.len(), 6);
-    assert_eq!(plan.audio_overlay.len(), 5);
+    assert_eq!(plan.audio_overlay.len(), 15, "everyone linked to everyone");
     // And it stays settled, with no further plans, while nothing changes.
     let plans = m.stats().plans_issued;
     m.run_for(10 * SECOND);
@@ -142,18 +172,8 @@ fn a_node_that_crashes_is_dropped_within_a_second_and_a_half_with_one_plan() {
     let mut m = gathered(6, 11);
     settle(&mut m, 2 * SECOND);
     let before = m.settled().unwrap().clone();
-    // Pick a leaf of the audio tree that is not the conductor.
-    let leaf = (1..6)
-        .find(|n| {
-            let id = Meeting::id_of(*n);
-            before
-                .audio_overlay
-                .iter()
-                .filter(|e| e.0 == id || e.1 == id)
-                .count()
-                == 1
-        })
-        .unwrap();
+    // Someone who does not conduct.
+    let leaf = 3;
     let plans = m.stats().plans_issued;
     m.crash(leaf);
     let took = settle(&mut m, 5 * SECOND);
@@ -174,33 +194,22 @@ fn a_node_that_crashes_is_dropped_within_a_second_and_a_half_with_one_plan() {
 }
 
 #[test]
-fn when_a_node_in_the_middle_of_the_tree_crashes_the_tree_is_rejoined() {
+fn when_someone_with_many_links_crashes_the_graph_is_made_whole() {
     let mut m = gathered(20, 13);
-    settle(&mut m, 3 * SECOND);
+    rest(&mut m, 20 * SECOND);
     let before = m.settled().unwrap().clone();
-    // A node other than the conductor with more than one audio link.
-    let middle = (1..20)
-        .find(|n| {
-            let id = Meeting::id_of(*n);
-            before
-                .audio_overlay
-                .iter()
-                .filter(|e| e.0 == id || e.1 == id)
-                .count()
-                > 1
-        })
-        .expect("a tree of 20 with degree 4 has inner nodes");
+    // Someone other than the conductor with as many links as anyone.
+    let middle = (1..20).max_by_key(|n| links_in(&before, *n)).unwrap();
     m.crash(middle);
-    let plans = m.stats().plans_issued;
     let took = settle(&mut m, 6 * SECOND);
     assert!(took <= Duration::from_millis(1500), "took {took:?}");
-    m.run_for(3 * SECOND);
-    assert_eq!(
-        m.stats().plans_issued,
-        plans + 1,
-        "one plan repairs the tree"
-    );
-    assert_eq!(m.settled().unwrap().roster.len(), 19);
+    rest(&mut m, 20 * SECOND);
+    let after = m.settled().unwrap();
+    assert_eq!(after.roster.len(), 19);
+    // Those that lost a link by it are given others: nobody hangs by one.
+    for node in (0..20).filter(|node| *node != middle) {
+        assert!(links_in(after, node) >= 2, "{node}");
+    }
 }
 
 #[test]
@@ -229,7 +238,7 @@ fn nodes_joining_while_others_leave_still_settle() {
 #[test]
 fn a_node_cut_off_by_the_crash_of_all_its_neighbours_finds_its_way_back() {
     let mut m = gathered(20, 37);
-    settle(&mut m, 3 * SECOND);
+    rest(&mut m, 20 * SECOND);
     // A node with no link to the conductor, so the conductor does not see it happen.
     let alone = (1..20).find(|n| !m.links_of(*n).contains(&0)).unwrap();
     let neighbours = m.links_of(alone);
@@ -273,9 +282,15 @@ fn fifty_nodes_form_a_meeting() {
     assert!(took <= SECOND, "took {took:?}");
     let plan = m.settled().unwrap();
     assert_eq!(plan.roster.len(), 50);
-    assert_eq!(plan.audio_overlay.len(), 49);
-    // One plan per join, plus the first: nothing made the conductor plan twice.
-    assert_eq!(m.stats().plans_issued, 50);
+    // A plan for each join, one for the link whoever let them in then gives up, and
+    // some that make the graph less wide: not many times as many.
+    let plans = m.stats().plans_issued;
+    assert!((50..=150).contains(&plans), "{plans} plans");
+    // Nobody hangs by one link, though whoever let them all in still has more than
+    // its share for a moment.
+    for node in 0..50 {
+        assert!(links_in(plan, node) >= 2, "{node}");
+    }
 }
 
 #[test]
@@ -283,7 +298,7 @@ fn while_nothing_changes_almost_nothing_is_sent() {
     // Each node repeats its report every 30 s, and idle links carry a filler every 200 ms
     // each way. Nothing else.
     let mut m = gathered(20, 43);
-    settle(&mut m, 3 * SECOND);
+    rest(&mut m, 20 * SECOND);
     let links = m.settled().unwrap().peerings.len() as u64;
     m.run_for(35 * SECOND);
     let before = m.stats();
@@ -307,17 +322,25 @@ fn while_nothing_changes_almost_nothing_is_sent() {
 
 #[test]
 fn a_join_makes_only_the_nodes_it_touches_report_at_once() {
-    let mut m = gathered_every(Duration::from_millis(40), 50, 23);
-    settle(&mut m, 5 * SECOND);
-    m.run_for(2 * SECOND);
+    let mut m = gathered_every(Duration::from_millis(40), 30, 23);
+    rest(&mut m, 30 * SECOND);
+    // At rest, nobody has more links than the ceiling, and nobody hangs by one.
+    let plan = m.settled().unwrap();
+    for node in 0..30 {
+        let has = links_in(plan, node);
+        assert!((2..=5).contains(&has), "{node} has {has} links");
+    }
     let before = m.stats();
     m.join(100, 7);
     m.run_for(Duration::from_millis(150));
     m.settled().unwrap();
     let reports = m.stats().reports_published - before.reports_published;
     // The joiner and the few nodes it was wired to. If every node reported the new plan at
-    // once there would be more than 50.
-    assert!(reports <= 6, "{reports} reports in the 150 ms after a join");
+    // once there would be more than 30.
+    assert!(
+        reports <= 12,
+        "{reports} reports in the 150 ms after a join"
+    );
 }
 
 #[test]
@@ -382,9 +405,9 @@ fn heard(m: &Meeting, listener: u32, speaker: u32) -> usize {
 }
 
 #[test]
-fn a_speaker_is_heard_by_everyone_else_over_the_plans_tree() {
+fn a_speaker_is_heard_by_everyone_else_over_the_plans_links() {
     let mut m = gathered(8, 47);
-    settle(&mut m, 3 * SECOND);
+    rest(&mut m, 20 * SECOND);
     let before = m.stats().audio_sent;
     talk(&mut m, 3, 0, 50, 100);
     m.run_for(Duration::from_millis(200));
@@ -392,8 +415,13 @@ fn a_speaker_is_heard_by_everyone_else_over_the_plans_tree() {
         assert_eq!(heard(&m, listener, 3), 50, "node {listener}");
     }
     assert_eq!(m.heard_by(3), [], "nobody hears themselves");
-    // Each frame crossed each of the seven tree links once.
-    assert_eq!(m.stats().audio_sent - before, 50 * 7);
+    // Whoever speaks sends each frame on every link it has; everyone else passes it
+    // on once, to every link but the one it came by.
+    let plan = m.settled().unwrap();
+    let sendings: usize = (0..8)
+        .map(|node| links_in(plan, node) - usize::from(node != 3))
+        .sum();
+    assert_eq!(m.stats().audio_sent - before, 50 * sendings as u64);
     // Everyone agrees on the alias, and it is four bytes in a packet at the most.
     let alias = m.microphone_alias(0, 3).unwrap();
     assert!(alias < palaver_proto::MEDIA_ALIAS_END);
@@ -523,70 +551,55 @@ fn when_a_node_in_the_middle_crashes_audio_resumes_once_the_tree_is_rejoined() {
     }
 }
 
-/// The usual wiring, but with node 4 hung from node 1 in place of node 0.
-fn four_under_one(input: &Input) -> Wiring {
-    let mut wiring = wire(input);
-    let (from, to) = (edge(0, 4), edge(1, 4));
-    if wiring.audio_overlay.contains(&from) {
-        wiring.audio_overlay.retain(|edge| *edge != from);
-        wiring.audio_overlay.push(to.clone());
-    }
-    if wiring.audio_overlay.contains(&to) && !wiring.peerings.contains(&to) {
-        wiring.peerings.push(to);
-    }
-    wiring
-}
-
 #[test]
-fn a_link_of_the_tree_is_replaced_under_a_working_meeting_and_no_voice_loses_a_frame() {
+fn a_link_is_put_in_the_place_of_another_under_a_working_meeting_and_no_voice_loses_a_frame() {
     // However the packets happen to fall: links differ in delay from one seed to the next.
     for seed in [61, 7, 19, 83] {
-        replaced_with_nothing_lost(seed);
+        rewired_with_nothing_lost(seed);
     }
 }
 
-fn replaced_with_nothing_lost(seed: u64) {
-    let mut m = gathered(5, seed);
-    settle(&mut m, 3 * SECOND);
-    let before = m.plan_of(0).unwrap().clone();
-    assert!(before.audio_overlay.contains(&edge(0, 4)));
-    assert!(before.audio_retiring.is_empty());
+fn rewired_with_nothing_lost(seed: u64) {
+    let mut m = gathered(9, seed);
+    rest(&mut m, 20 * SECOND);
+    assert_eq!(m.rewire(3), None, "only the conductor can");
+    assert!(m.plan_of(0).unwrap().audio_retiring.is_empty());
 
-    // Two talk the whole while: the one who is moved, and one who is not. The tree is
-    // changed under them a little way in.
-    let mut going = false;
+    // Two talk the whole while. A link is rewired under them a little way in.
+    let (mut rewired, mut going) = (None, false);
     for frame in 0..150 {
         if frame == 20 {
-            m.rule(four_under_one);
+            rewired = m.rewire(0);
+            assert!(rewired.is_some(), "seed {seed}: nothing to rewire");
         }
         assert!(m.speak(4, frame, 100) && m.speak(2, frame, 90));
         m.run_for(Duration::from_millis(20));
-        // On the way, the old link carries audio beside the new tree.
-        let plan = m.plan_of(0).unwrap();
-        going |= plan.audio_retiring == [edge(0, 4)] && plan.audio_overlay.contains(&edge(1, 4));
+        // On the way, the old link carries sound beside the new graph.
+        if let Some([who, from, to]) = rewired {
+            let plan = m.plan_of(0).unwrap();
+            let has = |edges: &[Edge], a: u32, b: u32| edges.contains(&edge(a.min(b), a.max(b)));
+            going |= has(&plan.audio_retiring, who, from) && has(&plan.audio_overlay, who, to);
+        }
     }
     m.run_for(Duration::from_millis(200));
-    assert!(going, "the old link was never kept beside the new");
-
-    // The tree is the new one, and the old link is out of it.
-    settle(&mut m, SECOND);
-    let after = m.plan_of(0).unwrap();
-    assert!(after.audio_overlay.contains(&edge(1, 4)));
-    assert!(!after.audio_overlay.contains(&edge(0, 4)));
-    assert!(after.audio_retiring.is_empty());
+    assert!(
+        going,
+        "seed {seed}: the old link was never kept beside the new"
+    );
+    rest(&mut m, 20 * SECOND);
+    assert!(m.plan_of(0).unwrap().audio_retiring.is_empty());
 
     // Everyone heard every frame of both, once.
-    for listener in 0..5 {
+    for listener in 0..9 {
         for speaker in [2, 4] {
             if listener != speaker {
                 assert_eq!(heard(&m, listener, speaker), 150, "{listener} of {speaker}");
             }
         }
     }
-    assert_eq!(m.stats().sessions_closed, 0);
 }
 
-/// The most links between any two nodes of the audio tree.
+/// The most links between any two nodes, by the shortest way between them.
 fn longest_way(plan: &Plan) -> usize {
     let ends = |edge: &Edge| {
         [
@@ -647,14 +660,14 @@ fn grown_as_a_chain(seed: u64) {
     talk(&mut m, 100);
     settle(&mut m, 3 * SECOND);
 
-    // Each was hung from the one that let it in, and then, once, nearer the middle:
-    // seven in a line would be six links end to end.
+    // Each was joined on by the one that let it in, and given links to those farthest
+    // off: seven in a line would be six links end to end.
     let plan = m.plan_of(0).unwrap();
     assert_eq!(plan.roster.len(), 7);
-    assert!(plan.audio_placing.is_empty() && plan.audio_retiring.is_empty());
-    assert!(longest_way(plan) <= 4, "seed {seed}: {}", longest_way(plan));
+    assert!(plan.audio_retiring.is_empty());
+    assert!(longest_way(plan) <= 2, "seed {seed}: {}", longest_way(plan));
     assert!(
-        deepest <= 5,
+        deepest <= 3,
         "seed {seed}: never a line of seven, {deepest}"
     );
 
@@ -669,74 +682,6 @@ fn grown_as_a_chain(seed: u64) {
             "seed {seed}: {listener} missed a frame or heard one twice"
         );
         assert_eq!(frames.last(), Some(&(frame - 1)), "seed {seed}: {listener}");
-    }
-    assert_eq!(m.stats().sessions_closed, 0);
-}
-
-#[test]
-fn a_tree_moved_out_of_shape_is_rebalanced_when_asked_and_no_voice_loses_a_frame() {
-    for seed in [12, 77, 40] {
-        rebalanced(seed);
-    }
-}
-
-fn rebalanced(seed: u64) {
-    let mut m = gathered(6, seed);
-    settle(&mut m, 3 * SECOND);
-    assert_eq!(m.rebalance(3), None, "only the conductor can");
-    let mut frame = 0;
-    let mut talk = |m: &mut Meeting, frames: u64| {
-        for _ in 0..frames {
-            assert!(m.speak(2, frame, 100));
-            frame += 1;
-            m.run_for(Duration::from_millis(20));
-        }
-    };
-    // Moved about for the sake of it, the tree grows long.
-    let mut longest = 0;
-    for _ in 0..8 {
-        assert!(m.move_someone(0).is_some());
-        talk(&mut m, 60);
-        longest = longest.max(longest_way(m.plan_of(0).unwrap()));
-    }
-    assert!(
-        longest >= 4,
-        "seed {seed}: the moves made no line, {longest}"
-    );
-    // Asked, whoever is at the edge is hung nearer the middle: a layer at each asking,
-    // until there is nobody left to move.
-    let mut asked = 0;
-    loop {
-        let before = m.plan_of(0).unwrap().audio_overlay.clone();
-        let moved = m.rebalance(0).unwrap_or_default();
-        if m.plan_of(0).unwrap().audio_overlay == before && moved.is_empty() {
-            break;
-        }
-        talk(&mut m, 60);
-        // Whoever was said to be moved was at the edge, and hangs elsewhere now.
-        let after = &m.plan_of(0).unwrap().audio_overlay;
-        for who in moved {
-            let id = Meeting::id_of(who);
-            let of = |edge: &&Edge| edge.0 == id || edge.1 == id;
-            let was: Vec<&Edge> = before.iter().filter(of).collect();
-            assert_eq!(was.len(), 1, "seed {seed}: {who} was not at the edge");
-            assert!(!after.contains(was[0]), "seed {seed}: {who} did not move");
-        }
-        asked += 1;
-        assert!(asked < 10, "seed {seed}: never done");
-    }
-    let plan = m.plan_of(0).unwrap();
-    assert!(plan.audio_placing.is_empty() && plan.audio_retiring.is_empty());
-    // Six about a middle with room for four are three links from end to end.
-    assert_eq!(longest_way(plan), 3, "seed {seed}");
-    talk(&mut m, 10);
-    m.run_for(Duration::from_millis(200));
-    for listener in (0..6).filter(|listener| *listener != 2) {
-        assert_eq!(
-            heard(&m, listener, 2) as u64,
-            frame,
-            "seed {seed}: {listener}"
-        );
     }
     assert_eq!(m.stats().sessions_closed, 0);
 }

@@ -820,12 +820,20 @@ everything working:
    simulator's, of a meeting wired by `topology::wire_graph`.)
 3. The conductor makes the graph. The tree's rule goes, with its cap, the moving of a
    newcomer, and the Lab's "Move someone" and "Rebalance"; in their place "Rewire a
-   link". The Map's legend and routes, "Twice" told apart for sound (by design now)
-   and pictures, what is passed on for others shown in the Lab and printed by the bot.
-   A test that any one node may go and nobody misses a packet of sound; the scripts
-   over a real network stack gain the same.
+   link". (Done. With it: the control logic rests between a poll that found nothing
+   to do and the next thing put to it, since a denser graph brings each report by
+   more ways; and a way for pictures is kept while it is still among the shortest.)
+3a. What the app shows of it: the Map's legend and routes, "Twice" told apart for
+   sound (by design now) and pictures, what is passed on for others shown in the Lab
+   and printed by the bot. The scripts over a real network stack gain a check that
+   any one bot may go and nobody misses sound.
+3b. Sound sent a couple of times, not by every link: each node has two neighbours it
+   takes each speaker's sound from, the one on its shortest way to the speaker and the
+   one on its shortest way that avoids the first, and asks them for it. Halves what
+   flooding costs; weighed against the Lab's figures from 3a first.
 4. Leaving made simple: whoever leaves goes once it has said so. The retiring links go
-   for sound.
+   for sound. (Until then a leaver with several links waits for the plan that leaves
+   it out, a second or so, where one at the edge of the tree went at once.)
 5. The ceiling in the plan: kept by whoever conducts next, changed from the Lab on
    whoever conducts, links added before any is given up.
 6. What each node can upload: said in its report (set by hand at first), its allowance

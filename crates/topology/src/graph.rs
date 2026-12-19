@@ -38,11 +38,8 @@
 //! meetings up to fifty and within two at seventy, tried at ceilings of three, five
 //! and seven.
 //!
-//! Not in use yet: the conductor still wires by the tree of [`crate::wire`].
-//!
 //! A pure function of its input: the same input gives the same graph on every node.
 
-use crate::wiring::{Input, ReportedLink, Wiring};
 use palaver_proto::{Edge, ParticipantId};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -53,6 +50,17 @@ pub const LINK_CEILING: usize = 5;
 /// How many links everyone is given where the meeting is large enough: with two, no one
 /// link and no one neighbour is all that joins a node to the rest.
 pub const MIN_LINKS: usize = 2;
+
+/// A connection one node says it holds to another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedLink {
+    pub from: ParticipantId,
+    pub to: ParticipantId,
+    pub rtt: Duration,
+}
+
+/// A rule that makes the graph of a meeting: [`graph`], or another in its place.
+pub type Rule = fn(&GraphInput) -> Graph;
 
 /// What the graph is made from.
 #[derive(Debug, Clone, Default)]
@@ -646,23 +654,77 @@ pub fn graph(input: &GraphInput) -> Graph {
     }
 }
 
-/// The graph for `input`, as the wiring a conductor asks for: every link of it is a
-/// peering and carries sound. It follows the peerings of the plan in force.
+/// The links that go on carrying sound beside `graph` while it replaces the one before.
+///
+/// They are those of `held` (the graph in force, and what was already on its way out)
+/// that `graph` has no more use for and that are still `usable`.
+///
+/// None once every link of `graph` is `carried`: what replaces them is in place, and
+/// they can be let go with nothing lost. Until then a voice crosses the old links as
+/// it did, and the new ones as they come up; a khef passes each packet on once.
+/// Sorted, each with the lower id first.
 #[must_use]
-pub fn wire_graph(input: &Input) -> Wiring {
-    let made = graph(&GraphInput {
-        members: input.members.clone(),
-        links: input.links.clone(),
-        unreachable: input.unreachable.clone(),
-        previous: input.previous_peerings.clone(),
-        ..GraphInput::default()
-    });
-    Wiring {
-        peerings: made.edges.clone(),
-        audio_overlay: made.edges,
-        unwired: made.unwired,
-        placing: Vec::new(),
+pub fn retiring(
+    graph: &[Edge],
+    held: &[Edge],
+    usable: impl Fn(&Edge) -> bool,
+    carried: impl Fn(&Edge) -> bool,
+) -> Vec<Edge> {
+    if graph.iter().all(&carried) {
+        return Vec::new();
     }
+    let ordered = |edge: &Edge| {
+        if edge.0 <= edge.1 {
+            (edge.0.clone(), edge.1.clone())
+        } else {
+            (edge.1.clone(), edge.0.clone())
+        }
+    };
+    let graph: BTreeSet<(ParticipantId, ParticipantId)> = graph.iter().map(ordered).collect();
+    let going: BTreeSet<(ParticipantId, ParticipantId)> = held
+        .iter()
+        .filter(|edge| usable(edge))
+        .map(ordered)
+        .filter(|edge| !graph.contains(edge))
+        .collect();
+    going.into_iter().map(|(a, b)| Edge(a, b)).collect()
+}
+
+/// A link of `graph` to put another in the place of, for the sake of doing it: someone
+/// gives up a link to one neighbour and is given one to somebody it has none to.
+///
+/// Given as (who, from whom, to whom). The neighbour given up is one that keeps
+/// [`MIN_LINKS`] without it; the other is one that `can` be joined to who is rewired.
+/// `turn` chooses among the changes there are, so that asking again with the next
+/// number makes another. `None` where there is none to make: where everyone is linked
+/// to everyone, say.
+#[must_use]
+pub fn a_swap(
+    graph: &[Edge],
+    can: impl Fn(&ParticipantId, &ParticipantId) -> bool,
+    turn: usize,
+) -> Option<(ParticipantId, ParticipantId, ParticipantId)> {
+    let mut beside: BTreeMap<&ParticipantId, BTreeSet<&ParticipantId>> = BTreeMap::new();
+    for Edge(a, b) in graph {
+        beside.entry(a).or_default().insert(b);
+        beside.entry(b).or_default().insert(a);
+    }
+    let mut swaps = Vec::new();
+    for (who, linked) in &beside {
+        for from in linked {
+            if beside.get(from).map_or(0, BTreeSet::len) <= MIN_LINKS {
+                continue;
+            }
+            let others = beside
+                .keys()
+                .filter(|to| *to != who && !linked.contains(*to));
+            for to in others.filter(|to| can(who, to)) {
+                swaps.push(((*who).clone(), (*from).clone(), (*to).clone()));
+            }
+        }
+    }
+    let chosen = turn.checked_rem(swaps.len())?;
+    swaps.into_iter().nth(chosen)
 }
 
 #[cfg(test)]
@@ -965,5 +1027,33 @@ mod tests {
                 assert!(room.graph.hops <= room.graph.target + 1);
             }
         }
+    }
+
+    #[test]
+    fn links_the_graph_has_no_more_use_for_carry_sound_until_the_new_ones_do() {
+        let (old, new) = (vec![edge(1, 2), edge(2, 3)], vec![edge(1, 2), edge(1, 3)]);
+        let going = retiring(&new, &old, |_| true, |e| *e == edge(1, 2));
+        assert_eq!(going, vec![edge(2, 3)]);
+        // Once every link of the new graph carries, nothing is kept beside it.
+        assert!(retiring(&new, &old, |_| true, |_| true).is_empty());
+        // And a link that is gone is not kept.
+        assert!(retiring(&new, &old, |_| false, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_swap_gives_someone_a_link_it_had_not_for_one_it_had() {
+        let room = Room::of(9, 3);
+        let graph = &room.graph.edges;
+        let (who, from, to) = a_swap(graph, |_, _| true, 0).unwrap();
+        let has = |a: &ParticipantId, b: &ParticipantId| {
+            graph.contains(&Edge(a.clone(), b.clone()))
+                || graph.contains(&Edge(b.clone(), a.clone()))
+        };
+        assert!(has(&who, &from) && !has(&who, &to) && who != to);
+        // Another turn, another change; and none where nobody can be joined.
+        assert_ne!(a_swap(graph, |_, _| true, 1).unwrap(), (who, from, to));
+        assert_eq!(a_swap(graph, |_, _| false, 0), None);
+        // Nor where everyone is linked to everyone.
+        assert_eq!(a_swap(&Room::of(4, 5).graph.edges, |_, _| true, 0), None);
     }
 }

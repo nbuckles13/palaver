@@ -116,10 +116,8 @@ impl Load {
 pub enum Ask {
     /// To play the sound the speaker is tried by.
     TrySpeaker,
-    /// Of whoever conducts, in the Lab: to move someone in the wiring.
-    MoveSomeone,
-    /// And to rebalance it.
-    Rebalance,
+    /// Of whoever conducts, in the Lab: to put another link in the place of one.
+    Rewire,
     /// And to have whoever is next conduct in its place.
     HandOver,
 }
@@ -1275,19 +1273,14 @@ pub fn lab_alone(ui: &mut Ui, own: &Own) {
     lab(ui, own, None);
 }
 
-/// The Lab's way to try the wiring: whoever conducts moves someone, and says whom.
+/// The Lab's way to try the wiring: whoever conducts rewires a link, and says whose.
 fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     heading(ui, "Wiring");
     let map = &view.details.map;
     let conducts = map.places.iter().any(|place| place.me && place.conducts);
     ui.horizontal_wrapped(|ui| {
         let asks = [
-            (
-                words::MOVE_SOMEONE,
-                words::MOVE_SOMEONE_SAID,
-                Ask::MoveSomeone,
-            ),
-            (words::REBALANCE, words::REBALANCE_SAID, Ask::Rebalance),
+            (words::REWIRE, words::REWIRE_SAID, Ask::Rewire),
             (words::HAND_OVER, words::HAND_OVER_SAID, Ask::HandOver),
         ];
         for (label, said, ask) in asks {
@@ -1301,7 +1294,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         }
     });
     if !conducts {
-        let why = words::move_not_here(map.conductor());
+        let why = words::conductor_only(map.conductor());
         ui.label(RichText::new(why).small().color(ember::TEXT));
     } else if let Some(moved) = &view.moved {
         ui.label(RichText::new(moved).small().color(ember::QUIET));

@@ -229,8 +229,7 @@ enum Command {
     Leave,
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
-    Move(oneshot::Sender<Option<[ParticipantId; 3]>>),
-    Rebalance(oneshot::Sender<Option<Vec<ParticipantId>>>),
+    Rewire(oneshot::Sender<Option<[ParticipantId; 3]>>),
     HandOver(oneshot::Sender<Option<ParticipantId>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
@@ -614,22 +613,14 @@ impl Controller {
         answered.await.unwrap_or_default()
     }
 
-    /// As conductor: move someone in the audio tree, for the sake of moving one, to
-    /// see that nothing is lost when the tree changes under a meeting. Says who, from
-    /// whom and to whom; `None` if this node does not conduct, a move is still under
-    /// way, or there is none to make.
-    pub async fn move_someone(&self) -> Option<[ParticipantId; 3]> {
+    /// As conductor: put another link in the place of one, for the sake of doing it, to
+    /// see that nothing is lost when the wiring changes under a meeting. Someone gives
+    /// up a link to one neighbour and is given one to somebody it had none to. Says
+    /// who, from whom and to whom; `None` if this node does not conduct, a change is
+    /// still under way, or there is none to make.
+    pub async fn rewire(&self) -> Option<[ParticipantId; 3]> {
         let (answer, answered) = oneshot::channel();
-        self.commands.send(Command::Move(answer)).await.ok()?;
-        answered.await.ok().flatten()
-    }
-
-    /// As conductor: rebalance the audio tree, hanging whoever is at its edge nearer
-    /// its middle where there is room. Says who is to be moved; `None` if this node
-    /// does not conduct or a move is still under way.
-    pub async fn rebalance(&self) -> Option<Vec<ParticipantId>> {
-        let (answer, answered) = oneshot::channel();
-        self.commands.send(Command::Rebalance(answer)).await.ok()?;
+        self.commands.send(Command::Rewire(answer)).await.ok()?;
         answered.await.ok().flatten()
     }
 
@@ -831,11 +822,8 @@ impl<E: Endpoint> Run<E> {
             Command::Twice(answer) => {
                 let _ = answer.send(self.node.twice());
             }
-            Command::Move(answer) => {
-                let _ = answer.send(self.node.move_someone(now));
-            }
-            Command::Rebalance(answer) => {
-                let _ = answer.send(self.node.rebalance(now));
+            Command::Rewire(answer) => {
+                let _ = answer.send(self.node.rewire(now));
             }
             Command::HandOver(answer) => {
                 let _ = answer.send(self.node.hand_over(now));

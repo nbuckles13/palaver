@@ -22,7 +22,7 @@ use palaver_proto::{
     PlanStamp, Redacted, Report, Signer, Timestamp, Verifier,
 };
 pub use palaver_topology::Rule;
-use palaver_topology::{Input, ReportedLink, Wiring, a_move, retiring, wire};
+use palaver_topology::{Graph, GraphInput, ReportedLink, a_swap, graph, retiring};
 
 mod succession;
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,8 +179,6 @@ pub struct Node<S, V> {
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
     moves: usize,
-    /// Asked to rebalance: the next plan treats everyone at the edge as new.
-    unsettle: bool,
     /// Set while this node is conductor.
     conducting: Option<Conducting>,
     /// Since when the conductor has been out of this node's reach, if it is.
@@ -201,6 +199,10 @@ pub struct Node<S, V> {
     rule: Rule,
     /// Whether this node is leaving the meeting.
     parting: Parting,
+    /// Something has been put to this node since it was last polled; and until when,
+    /// if nothing is, a poll would find nothing to do.
+    stirred: bool,
+    rest_until: Timestamp,
 }
 
 /// Whether a node is leaving the meeting.
@@ -246,7 +248,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             barred: BTreeMap::new(),
             nudge: None,
             moves: 0,
-            unsettle: false,
             conducting: None,
             conductor_lost: None,
             rival_since: None,
@@ -254,16 +255,20 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             unjudged: true,
             successions: Vec::new(),
             succeeded: 0,
-            rule: wire,
+            rule: graph,
             parting: Parting::Staying,
+            stirred: true,
+            rest_until: Timestamp::from_micros(0),
         }
     }
 
-    /// As conductor: move someone in the audio tree, for the sake of moving one. Whoever
-    /// it is hangs from another node in the next plan, and loses nothing on the way.
-    /// Says who, from whom and to whom; `None` if this node does not conduct, a move
-    /// is still under way, or there is none to make.
-    pub fn move_someone(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+    /// As conductor: put another link in the place of one, for the sake of doing it.
+    /// Someone gives up a link to one neighbour and is given one to somebody it had
+    /// none to, in the next plan, and nobody loses anything on the way. Says who, from
+    /// whom and to whom; `None` if this node does not conduct, a change is still under
+    /// way, or there is none to make.
+    pub fn rewire(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+        self.stirred = true;
         self.conducting.as_ref()?;
         let held = self.plan.as_ref()?;
         if !held.audio_retiring.is_empty() || self.nudge.is_some() {
@@ -282,57 +287,23 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         let can = |a: &ParticipantId, b: &ParticipantId| {
             !cannot.contains(&(a.clone(), b.clone())) && !cannot.contains(&(b.clone(), a.clone()))
         };
-        let (who, from, to) = a_move(&held.audio_overlay, &self.me, can, self.moves)?;
+        let (who, from, to) = a_swap(&held.audio_overlay, can, self.moves)?;
         self.moves = self.moves.wrapping_add(1);
         let old = |edge: &&Edge| {
             !((edge.0 == who && edge.1 == from) || (edge.0 == from && edge.1 == who))
         };
-        let mut tree: Vec<Edge> = held.audio_overlay.iter().filter(old).cloned().collect();
-        tree.push(Edge(who.clone(), to.clone()));
-        self.nudge = Some(tree);
+        let mut links: Vec<Edge> = held.audio_overlay.iter().filter(old).cloned().collect();
+        links.push(Edge(who.clone(), to.clone()));
+        self.nudge = Some(links);
         if let Some(conducting) = &mut self.conducting {
             conducting.stale = true;
         }
         Some([who, from, to])
     }
 
-    /// As conductor: rebalance the audio tree. Everyone at its edge is treated as new,
-    /// this once: whoever could hang nearer the middle is moved there, as a newcomer
-    /// is, and loses nothing on the way. Says who is to be moved; `None` if this node
-    /// does not conduct or a move is still under way.
-    pub fn rebalance(&mut self, now: Timestamp) -> Option<Vec<ParticipantId>> {
-        let term = self.conducting.as_ref()?.term;
-        let held = self.plan.as_ref()?;
-        let busy = !held.audio_retiring.is_empty() || !held.audio_placing.is_empty();
-        if busy || self.nudge.is_some() {
-            return None;
-        }
-        self.unsettle = true;
-        let draft = self.draft(term, now);
-        let tree = &self.plan.as_ref()?.audio_overlay;
-        // Of a new link, the one moved is the end that kept none of its old ones.
-        let kept = |who: &ParticipantId| {
-            let of = |edge: &&Edge| edge.0 == *who || edge.1 == *who;
-            tree.iter()
-                .filter(of)
-                .any(|edge| draft.audio_overlay.contains(edge))
-        };
-        let new = draft
-            .audio_overlay
-            .iter()
-            .filter(|edge| !tree.contains(edge));
-        let moved = new.map(|Edge(one, other)| if kept(one) { other } else { one });
-        let placed = draft.audio_placing.iter().map(|Edge(who, _)| who);
-        let who: Vec<ParticipantId> = moved.chain(placed).cloned().collect();
-        self.unsettle = !who.is_empty();
-        if let Some(conducting) = self.conducting.as_mut().filter(|_| !who.is_empty()) {
-            conducting.stale = true;
-        }
-        Some(who)
-    }
-
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: Rule) {
+        self.stirred = true;
         self.rule = rule;
         if let Some(conducting) = &mut self.conducting {
             conducting.stale = true;
@@ -343,6 +314,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// [`FIRST_TERM`] with a roster of one, comes from the next [`Node::poll`]. Returns
     /// `false`, and does nothing, if the node already follows a plan.
     pub const fn create_meeting(&mut self) -> bool {
+        self.stirred = true;
         if self.plan.is_some() {
             return false;
         }
@@ -359,6 +331,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// the conductor wires the meeting round it. A conductor first hands over, and
     /// says so only once another conducts, or when there is nobody to hand over to.
     pub fn leave(&mut self, now: Timestamp) {
+        self.stirred = true;
         if self.is_leaving() {
             return;
         }
@@ -464,6 +437,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// Tell the node what its links and addresses are now. A change is reported at once.
     pub fn set_view(&mut self, view: LocalView) {
         if view != self.view {
+            self.stirred = true;
             self.view = view;
             self.changed = true;
             self.unjudged = true;
@@ -473,6 +447,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
 
     /// An object arrived on the plan track in group `group_id`.
     pub fn on_plan(&mut self, group_id: u64, envelope: &[u8]) -> PlanVerdict {
+        let verdict = self.plan_in(group_id, envelope);
+        // A copy of the plan held changes nothing here.
+        self.stirred |= !matches!(verdict, PlanVerdict::Duplicate);
+        verdict
+    }
+
+    fn plan_in(&mut self, group_id: u64, envelope: &[u8]) -> PlanVerdict {
         // A plan floods in over every link, so most arrivals are copies of the one held, or
         // older. Those are settled by the group id alone, before paying for a signature
         // check; nothing is adopted on this path, so a forged copy gains nothing.
@@ -519,6 +500,19 @@ impl<S: Signer, V: Verifier> Node<S, V> {
 
     /// An object arrived on `participant`'s report track in group `group_id`, at time `now`.
     pub fn on_report(
+        &mut self,
+        participant: &ParticipantId,
+        group_id: u64,
+        envelope: &[u8],
+        now: Timestamp,
+    ) -> ReportVerdict {
+        let verdict = self.report_in(participant, group_id, envelope, now);
+        // A copy of a report held changes nothing here.
+        self.stirred |= !matches!(verdict, ReportVerdict::Stale);
+        verdict
+    }
+
+    fn report_in(
         &mut self,
         participant: &ParticipantId,
         group_id: u64,
@@ -591,36 +585,27 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     fn reachable(&self, now: Timestamp) -> BTreeSet<ParticipantId> {
         let reports: BTreeMap<&ParticipantId, &Report> = self.fresh(now).collect();
         let lists = |links: &[Link], peer: &ParticipantId| links.iter().any(|l| l.peer == *peer);
-        // The peers `node` lists, which list it back.
-        let neighbours = |node: &ParticipantId| -> Vec<ParticipantId> {
-            let mine: &[Link] = if *node == self.me {
+        let links_of = |node: &ParticipantId| -> &[Link] {
+            if *node == self.me {
                 &self.view.links
             } else {
                 reports.get(node).map_or(&[], |r| r.links.as_slice())
-            };
-            mine.iter()
-                .map(|link| &link.peer)
-                .filter(|peer| {
-                    if **peer == self.me {
-                        lists(&self.view.links, node)
-                    } else {
-                        reports.get(peer).is_some_and(|r| lists(&r.links, node))
-                    }
-                })
-                .cloned()
-                .collect()
+            }
         };
-        let mut seen = BTreeSet::from([self.me.clone()]);
-        let mut todo = vec![self.me.clone()];
+        // A link counts when the node at its other end lists it back.
+        let mut seen: BTreeSet<&ParticipantId> = BTreeSet::from([&self.me]);
+        let mut todo: Vec<&ParticipantId> = vec![&self.me];
         while let Some(node) = todo.pop() {
-            for peer in neighbours(&node) {
-                if seen.insert(peer.clone()) {
+            for link in links_of(node) {
+                let peer = &link.peer;
+                if !seen.contains(peer) && lists(links_of(peer), node) {
+                    seen.insert(peer);
                     todo.push(peer);
                 }
             }
         }
         seen.remove(&self.me);
-        seen
+        seen.into_iter().cloned().collect()
     }
 
     /// Bring the record of who is connected, and who was lost when, up to `now`.
@@ -827,26 +812,20 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         let listed = self.usable(&mut links, &mut unreachable, &leaving);
         roster.sort_by(|a, b| a.0.cmp(&b.0));
         self.assign_aliases(&mut roster);
-        let (previous_peerings, previous_audio_overlay) =
-            self.wired_before(everyone, &listed, &carrying);
-        let previous_placing = self
-            .plan
-            .as_ref()
-            .map_or_else(Vec::new, |held| held.audio_placing.clone());
-        // A move that was asked for: the rule starts from the tree with it made.
-        let previous_audio_overlay = self.nudge.clone().unwrap_or(previous_audio_overlay);
+        // A change that was asked for: the rule starts from the graph with it made.
+        let previous = self
+            .nudge
+            .clone()
+            .unwrap_or_else(|| self.wired_before(everyone, &carrying));
         let members: Vec<ParticipantId> = roster.iter().map(|(id, _, _)| id.clone()).collect();
         let successors = self.successors(&members, &links, now);
         let handing = self.conducting.is_some_and(|c| c.handing.is_some());
-        let wiring = (self.rule)(&Input {
+        let wiring = (self.rule)(&GraphInput {
             members,
-            root: Some(self.me.clone()),
             links,
             unreachable,
-            previous_peerings,
-            previous_audio_overlay,
-            previous_placing,
-            unsettle: self.unsettle,
+            previous,
+            ..GraphInput::default()
         });
         let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
         Plan {
@@ -857,9 +836,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             conductor: self.me.clone(),
             roster: roster.into_iter().map(|(_, member, _)| member).collect(),
             peerings,
-            audio_overlay: wiring.audio_overlay,
+            audio_overlay: wiring.edges,
             audio_retiring,
-            audio_placing: wiring.placing,
             audio_top_n: AUDIO_TOP_N,
             handing_over: handing && !successors.is_empty(),
             successors,
@@ -902,55 +880,44 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         listed
     }
 
-    /// The wiring a plan is drafted from: the links, and the tree, of the plan held.
+    /// The graph a plan is drafted from: that of the plan held.
     ///
     /// A claim (`everyone`) takes in those another conductor planned for. They are
-    /// wired as they say they are: the links they hold are kept, and those they say
-    /// carry sound are of the tree, so that nothing moves among them for having
-    /// joined. The rule then has only to join their tree to this one.
+    /// wired as they say they are: the links they say carry sound are of the graph,
+    /// so that nothing moves among them for having joined. The rule then has only to
+    /// join their graph to this one.
     fn wired_before(
         &self,
         everyone: bool,
-        listed: &BTreeSet<(ParticipantId, ParticipantId)>,
         carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
-    ) -> (Vec<Edge>, Vec<Edge>) {
-        let (mut peerings, mut tree) = match &self.plan {
-            Some(held) => (held.peerings.clone(), held.audio_overlay.clone()),
-            None => (Vec::new(), Vec::new()),
-        };
+    ) -> Vec<Edge> {
+        let mut links = self
+            .plan
+            .as_ref()
+            .map_or_else(Vec::new, |held| held.audio_overlay.clone());
         if everyone {
-            let (links, theirs) = self.wired_elsewhere(listed, carrying);
-            peerings.extend(links);
-            tree.extend(theirs);
+            links.extend(self.wired_elsewhere(carrying));
         }
-        (peerings, tree)
+        links
     }
 
-    /// The links, and those of them that carry sound, between nodes of which at least
-    /// one is not in the plan held: how those another conductor planned for are wired,
-    /// as they say themselves. A link counts when both its ends say so; each is given
-    /// once.
+    /// The links that carry sound between nodes of which at least one is not in the
+    /// plan held: how those another conductor planned for are wired, as they say
+    /// themselves. A link counts when both its ends say so; each is given once.
     ///
-    /// `listed` and `carrying` are the links each node says it holds, and those it
-    /// says carry audio, as (who says so, to whom).
-    fn wired_elsewhere(
-        &self,
-        listed: &BTreeSet<(ParticipantId, ParticipantId)>,
-        carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
-    ) -> (Vec<Edge>, Vec<Edge>) {
+    /// `carrying` is the links each node says carry audio, as (who says so, to whom).
+    fn wired_elsewhere(&self, carrying: &BTreeSet<(ParticipantId, ParticipantId)>) -> Vec<Edge> {
         let mine = |id: &ParticipantId| {
             self.plan
                 .as_ref()
                 .is_some_and(|held| held.member(id, &self.verifier).is_some())
         };
-        let both_say = |said: &BTreeSet<(ParticipantId, ParticipantId)>| -> Vec<Edge> {
-            said.iter()
-                .filter(|(a, b)| a < b && said.contains(&(b.clone(), a.clone())))
-                .filter(|(a, b)| !mine(a) || !mine(b))
-                .map(|(a, b)| Edge(a.clone(), b.clone()))
-                .collect()
-        };
-        (both_say(listed), both_say(carrying))
+        carrying
+            .iter()
+            .filter(|(a, b)| a < b && carrying.contains(&(b.clone(), a.clone())))
+            .filter(|(a, b)| !mine(a) || !mine(b))
+            .map(|(a, b)| Edge(a.clone(), b.clone()))
+            .collect()
     }
 
     /// The peerings of a plan wired as `wiring`, and the links that go on carrying
@@ -962,7 +929,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// says carry audio, as (who says so, to whom): a link counts when both ends say.
     fn kept_beside(
         &self,
-        wiring: &Wiring,
+        wiring: &Graph,
         listed: &BTreeSet<(ParticipantId, ParticipantId)>,
         carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
     ) -> (Vec<Edge>, Vec<Edge>) {
@@ -977,12 +944,12 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         });
         let held: Vec<Edge> = held.collect();
         let going = retiring(
-            &wiring.audio_overlay,
+            &wiring.edges,
             &held,
             |edge| both(listed, edge),
             |edge| both(carrying, edge),
         );
-        let mut peerings = wiring.peerings.clone();
+        let mut peerings = wiring.edges.clone();
         for edge in &going {
             if !peerings.contains(edge) {
                 peerings.push(edge.clone());
@@ -1034,7 +1001,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         let mut next = self.draft(term, now);
         // Whatever came of a move that was asked for, it has been tried.
         self.nudge = None;
-        self.unsettle = false;
         // The first plan of a term is issued whatever it says: it is how the meeting
         // learns who conducts.
         if let Some(held) = self.plan.as_ref().filter(|_| !self.begins_term(term)) {
@@ -1064,6 +1030,21 @@ impl<S: Signer, V: Verifier> Node<S, V> {
     /// then a report when one is due: the first time, when something in it changed, or a
     /// second after the last. Call again until it returns `None`.
     pub fn poll(&mut self, now: Timestamp) -> Option<Output> {
+        // Polled at every packet that comes, most of which change nothing here: there
+        // is nothing to do until something is put to this node or a time it waits
+        // for has come.
+        if !self.stirred && now < self.rest_until {
+            return None;
+        }
+        let output = self.poll_now(now);
+        self.stirred = output.is_some();
+        if output.is_none() {
+            self.rest_until = self.next_wake(now);
+        }
+        output
+    }
+
+    fn poll_now(&mut self, now: Timestamp) -> Option<Output> {
         self.poll_succession(now);
         // A conductor that is leaving hands over, and again if its heir did not take it.
         if self.is_leaving() {
@@ -1246,7 +1227,6 @@ mod tests {
             peerings: vec![Edge(id_of(1), id_of(2))],
             audio_overlay: vec![Edge(id_of(1), id_of(2))],
             audio_retiring: vec![],
-            audio_placing: vec![],
             audio_top_n: 3,
             successors: successors.iter().map(|s| id_of(*s)).collect(),
             handing_over: false,
@@ -1552,8 +1532,8 @@ mod tests {
     }
 
     #[test]
-    fn a_link_of_the_tree_that_is_up_and_carries_no_audio_is_wired_round() {
-        // Everyone linked to everyone; the tree is 1-2 and 1-3.
+    fn a_link_that_is_up_and_carries_no_audio_is_wired_round() {
+        // Everyone linked to everyone, and all three links are of the graph.
         let [mut c, mut j, mut k] = three();
         links(&mut j, &[1, 3]);
         report(&mut j, &mut c, at(300));
@@ -1572,14 +1552,16 @@ mod tests {
             ..c.view().clone()
         });
         let tree = |c: &Node<FakeIdentity, FakeVerifier>| c.plan().unwrap().audio_overlay.clone();
+        let mut all = vec![edge(1, 2), edge(1, 3), edge(2, 3)];
+        all.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         drain(&mut c, at(300));
-        assert_eq!(tree(&c), [edge(1, 2), edge(1, 3)]);
+        assert_eq!(tree(&c), all);
         // It is given time: carrying takes a few messages once a link is up.
         let patient = at(300).saturating_add(AUDIO_PATIENCE);
         assert_eq!(c.next_wake(at(400)), patient);
         drain(&mut c, at(5_200));
-        assert_eq!(tree(&c), [edge(1, 2), edge(1, 3)]);
-        // Then node 3 is reached another way, and stays in the meeting.
+        assert_eq!(tree(&c), all);
+        // Then it is left out: node 3 is reached the other way, and stays in the meeting.
         drain(&mut c, patient);
         let other = tree(&c);
         assert!(
@@ -1587,15 +1569,14 @@ mod tests {
             "{other:?}"
         );
         assert_eq!(roster_of(c.plan().unwrap()), ids(&[1, 2, 3]));
-        // When it may be tried again it may be a peering again, and a tree that works
-        // is left as it is.
+        // When it may be tried again, it is: three are meant to be linked each to each.
         let again = patient.saturating_add(AUDIO_BAR);
         assert_eq!(
             c.next_wake(patient.saturating_add(Duration::from_secs(1))),
             again
         );
         drain(&mut c, again);
-        assert_eq!(tree(&c), other);
+        assert_eq!(tree(&c), all);
     }
 
     #[test]
@@ -1969,7 +1950,7 @@ mod tests {
             for e in &held.audio_overlay {
                 assert!(next.audio_overlay.contains(e));
             }
-            assert_eq!(next.audio_overlay.len(), held.audio_overlay.len() + 1);
+            assert!(next.audio_overlay.len() > held.audio_overlay.len());
             held = next;
         }
         assert_eq!(held.roster.len(), 12);
@@ -2110,7 +2091,6 @@ mod tests {
             peerings: edges.clone(),
             audio_overlay: edges,
             audio_retiring: vec![],
-            audio_placing: vec![],
             audio_top_n: 3,
             successors: vec![],
             handing_over: false,

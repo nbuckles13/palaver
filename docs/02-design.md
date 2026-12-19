@@ -457,10 +457,10 @@ What follows from them:
   hot spots on transit khefs). Control tracks run over any link.
 - **Shape**: every edge khef peers with **two or more** khefs where the graph allows. The
   transit graph is connected; a full mesh is preferred, not required. Two nodes may peer directly.
-- **The link graph** (agreed 2026-12-19; the rule is built as `topology::graph` and not yet
-  in use; it takes the place of the phase 1 rule below, the audio tree and the peerings
-  beside it, step by step: see the plan). One graph with loops, and nobody in its middle:
-  whoever conducts has no place of its own in it.
+- **The link graph** (agreed 2026-12-19, in use since 2026-12-19: `topology::graph`; it
+  took the place of the tree sound went along and the peerings beside it. What is still to
+  come of it is in the plan). One graph with loops, and nobody in its middle: whoever
+  conducts has no place of its own in it.
   - *Sound floods.* Each node sends its own sound on every link of the graph, and passes on
     once what it gets, to every other link. The first copy to arrive is the one heard, so
     sound takes the quickest way, and the loss of any one node silences nobody and needs no
@@ -480,35 +480,19 @@ What follows from them:
     wide is rewired a link at a time, each change making it less wide.
   - *What it gives*: people who come in one at a time by the same node, ceiling five: 10 are
     within 2 hops, 30 within 3, 70 within 4, nobody with more than five links.
-- **Phase 1 rule** (`topology::wire`; scoring and capacity come later):
-  - *Change as little as possible*: every edge of the plan in force stays while both ends are
-    in the roster and neither reports the other unreachable. A join disturbs nobody else.
-  - *Audio tree*: grown from its own middle one edge at a time. The middle is the node of
-    the tree least far from its farthest (the lower id of two); the first tree begins with
-    whoever started the meeting. It is not whoever conducts: the same tree is wired on the
-    same way under another conductor. The edge chosen is the best by, in order: a link
-    already up, then a pair not tried yet; the attachment point nearest the middle; lowest
-    round-trip time; lowest ids. At most 4 tree links per node unless a node can be reached
-    no other way, which bounds a node's audio uplink to 4 × N tracks.
-  - *A newcomer is moved once.* Someone new is hung by a link that is up (to whoever let
-    it in), so that it hears at once. If a place nearer the middle is free, the plan names
-    it (`audio_placing`: who, and whom to hang it from) and makes the two peers; when both
-    report that link up, the next plan hangs the newcomer there, and the old link carries
-    on beside the tree until the new one does (as any change of the tree). If the link
-    cannot be made, or the place is no longer nearer or free, the newcomer stays. Either
-    way it is then settled, and nobody settled is moved. Someone hung again because the
-    node it hung from left is not new. The list is in the plan so that another conductor
-    knows who is settled.
-  - *Peerings*: every tree edge, plus, for each node, its nearest nodes until it has two, so
-    the control flood has a second path and a replacement tree edge is already connected. A
-    node that already has six is passed over while another will do; otherwise the node
-    everyone joined through would be everyone's second peering.
-  - The conductor re-runs the rule when a report or its own links change or a member times
-    out, and issues a plan only if the roster or wiring differs from the one in force (a
-    round-trip time that moves does not cause a plan).
-  - The phase 1 rule never moves an edge that still works, and a member the tree cannot
-    reach stays in the roster without audio; both change with the scored planner.
-- **Rebalancing** (phase 3, with the scored planner). The conductor reshapes a working
+  - *When it is made again.* The conductor makes the graph again when a report or its own
+    links change or a member times out, and issues a plan only if the roster or the graph
+    differs from the one in force (a round-trip time that moves does not cause a plan). A
+    meeting is of use from its first plan; the plans that follow give up links nobody
+    needs any more and make the graph less wide, a link at a time.
+  - *Ways for pictures.* Each node takes, for each camera, a neighbour from which the
+    camera is fewer links away. Where several are, it keeps the one it has, so that a way
+    does not turn because the plan changed somewhere else; before any other, one the link
+    to which is up.
+  - *A link that is up and carries no sound* for five seconds is left out for thirty, as if
+    it could not be made, and is then tried again.
+  - A member the graph cannot reach stays in the roster without sound.
+- **Changing a working meeting** (the rule above does it for width; for load and delay, phase 3). The conductor reshapes a working
   meeting, not only a broken one: to cut latency (a shorter or lower-RTT path exists) and to
   move load off a congested or lossy link or an overloaded khef. Rules:
   - *Always hitless*: every move is make-before-break (section 9). The new path is brought
@@ -772,15 +756,16 @@ subscriber and the smaller size; the paused tile; the conductor's part; going ba
   starts/ends tracks as the selection changes; the client learns who is speaking from the names.
 - **Top-N is our extension**, modelled on the individual "MOCHA meetings" draft; the transport
   draft has only range filters.
-- **Between khefs** the plan pre-wires the audio overlay: loop-free trees that each reach every
-  node, as standing top-N subscriptions. Top-N runs only on overlay links, not on every link a
+- **Between khefs** the plan pre-wires the audio overlay, as standing top-N subscriptions:
+  the links of the graph of section 6. Top-N runs only on those links, not on every link a
   khef holds.
-- **Two trees, with no node in the middle of both.** Losing any one node, the conductor's
-  included, cuts at most one tree, so audio continues with no gap and no re-plan. Audio is sent
-  on both and deduplicated at each khef; it is small enough that twice costs little. Phase 1
-  runs one tree; the second arrives in phase 3 with crash handling. Until then, losing a node
-  in the middle of the tree stops audio between the parts it joined until a new plan is issued,
-  and if that node was the conductor no plan comes (takeover is also phase 3).
+- **Sound floods over the graph** (2026-12-19, in place of the one tree, and of the two
+  trees that were to follow it). A khef sends its own client's sound on every link of the
+  graph, and passes on what it gets, once, to every link but the one it came by. Whether a
+  packet is new is told by its track and its frame counter: a khef remembers the last 64
+  frames of each track. No one node's loss, the conductor's included, stops anyone's
+  sound, and no plan is needed for it to go on. The cost is a copy for each link; sending
+  it by two ways only is in the plan.
 - **Audio timing**: one object per group, the group id being the frame counter, advancing
   through silence. The receiver gets timing from it with no extra field.
 - **Every audio track is announced along the whole overlay at join**, so aliases and forwarding
