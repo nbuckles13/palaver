@@ -295,9 +295,12 @@ fn say_second(bot: &Bot, second: u64, camera: bool, links_now: &[LinkGauge]) {
             None => "unknown",
         })
         .collect();
+    // What it has sent of other people's sound and pictures, on the links it holds.
+    let passed_on: u64 = links_now.iter().map(|link| link.passed_on).sum();
     println!(
-        "second {second}: roster {roster}, links {links}, hears {:?}, reached {reached:?}{filmed}",
-        bot.hears_among(0..PITCHES)
+        "second {second}: roster {roster}, links {links}, hears {:?}, reached {reached:?}{filmed}, passed on {} kB",
+        bot.hears_among(0..PITCHES),
+        passed_on / 1000
     );
     if let Some(why) = bot.camera_trouble() {
         eprintln!("camera: {why}");

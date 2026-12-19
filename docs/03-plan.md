@@ -823,10 +823,12 @@ everything working:
    link". (Done. With it: the control logic rests between a poll that found nothing
    to do and the next thing put to it, since a denser graph brings each report by
    more ways; and a way for pictures is kept while it is still among the shortest.)
-3a. What the app shows of it: the Map's legend and routes, "Twice" told apart for
-   sound (by design now) and pictures, what is passed on for others shown in the Lab
-   and printed by the bot. The scripts over a real network stack gain a check that
-   any one bot may go and nobody misses sound.
+3a. What the app shows of it. (Done: what came twice is told apart for sound, where
+   it is by design, and pictures; each link in the Lab's network page says how much
+   of what it sends is passed on for others, and the bot prints the same; and
+   `scripts/lost-test.sh` kills the bot that conducts and then another, over a real
+   network stack, and checks that nobody who stays stops hearing. The Map needed
+   nothing: it already drew every link sound travels by, and the shortest way.)
 3b. Sound sent a couple of times, not by every link: each node has two neighbours it
    takes each speaker's sound from, the one on its shortest way to the speaker and the
    one on its shortest way that avoids the first, and asks them for it. Halves what

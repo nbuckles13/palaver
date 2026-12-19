@@ -757,6 +757,7 @@ fn details_of_two_voices_and_a_link() -> Details {
             },
             up: 640,
             down: 86,
+            others: 210,
             rtt_past: vec![Some(7), Some(9)],
             lost_past: vec![Some(0), Some(1)],
             up_past: vec![Some(600), Some(640)],
@@ -957,6 +958,9 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "round trip, ms · now 9 · most 9",
         "packets lost a second · now 1 · most 1",
         "up, kbit/s · now 640 · most 640",
+        // What is passed on for others has a column of its own.
+        "For others",
+        words::LINKS_UNITS,
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
@@ -1256,7 +1260,8 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     // What has come to this machine twice is said with the wiring, in the Network tab.
     desk.show(|view| view.details.twice = (12, 34_000));
     desk.click("Network");
-    assert!(desk.shows("Duplicate data: audio 12 packets (240 ms) · video 34 kB"));
+    assert!(desk.shows("Sound that came by a second way: 12 packets"));
+    assert!(desk.shows("Pictures that came twice: 34 kB"));
     desk.click("Lab");
     // Bo conducts: the button is there, and says why it cannot be pressed.
     assert!(desk.shows(words::REWIRE));
