@@ -833,9 +833,11 @@ everything working:
    takes each speaker's sound from, the one on its shortest way to the speaker and the
    one on its shortest way that avoids the first, and asks them for it. Halves what
    flooding costs; weighed against the Lab's figures from 3a first.
-4. Leaving made simple: whoever leaves goes once it has said so. The retiring links go
-   for sound. (Until then a leaver with several links waits for the plan that leaves
-   it out, a second or so, where one at the edge of the tree went at once.)
+4. Leaving made simple: whoever leaves goes once it has said so. (Done, for whoever
+   nothing crosses: its neighbours are joined without it and nobody takes pictures
+   through it. The rest wait for the plan that leaves them out, as before. The
+   retiring links stay: a link the graph gives up is kept up until the new ones
+   carry, which is what lets pictures that crossed it turn without loss.)
 5. The ceiling in the plan: kept by whoever conducts next, changed from the Lab on
    whoever conducts, links added before any is given up.
 6. What each node can upload: said in its report (set by hand at first), its allowance

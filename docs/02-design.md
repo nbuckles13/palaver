@@ -852,15 +852,17 @@ As built (2026-12-14), for a node that is told to leave:
   none, dials nobody and claims nothing. Its client has stopped its microphone, its
   speaker and its camera: only the khef stays.
 - **The conductor takes it out of the roster at once** and wires those who stay. The
-  links of the tree that crossed the leaver are *retiring* links like any the tree has
-  no more use for: they carry audio until every link of the new tree does. Pictures
-  follow the tree, and the leaver, which is in no tree any more, finds the way to a
-  track over the tree and the retiring links together, so that it goes on serving
-  those who still take the track from it.
-- **It goes** when nothing crosses it:
-  - with at most one link that carries audio (at the edge of the tree), 500 ms on:
-    long enough for its report to be out;
-  - otherwise a second after a plan that neither lists it nor names a link of its;
+  links that crossed the leaver are *retiring* links like any the graph has no more use
+  for: they stay up, and carry sound, until every link of the new graph does. The
+  leaver, which is in no graph any more, finds the way to a track over the graph and
+  the retiring links together, so that it goes on serving those who still take
+  pictures from it.
+- **It goes** when nothing crosses it (since 2026-12-19, by the graph):
+  - 500 ms on, long enough for its report to be out, where its neighbours are joined
+    by the links that carry sound without it and no neighbour has asked it for someone
+    else's pictures. Sound goes round by every link, so this is nearly everyone;
+  - otherwise (it alone joins two others, or pictures cross it) a second after a plan
+    that neither lists it nor names a link of its;
   - with no link, at once; and in any case after three seconds.
   It closes its own links: nobody closes a link to a node the plan does not list.
 - **A conductor hands over first**, and says it is leaving only once another conducts
