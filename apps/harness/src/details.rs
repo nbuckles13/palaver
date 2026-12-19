@@ -708,8 +708,10 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             .on_hover_text(words::LOOKING_SAID);
     }
     let (packets, bytes) = view.details.twice;
-    ui.label(number(words::twice_line(packets, bytes)))
-        .on_hover_text(words::TWICE_SAID);
+    ui.label(number(words::twice_sound_line(packets)))
+        .on_hover_text(words::TWICE_SOUND_SAID);
+    ui.label(number(words::twice_pictures_line(bytes)))
+        .on_hover_text(words::TWICE_PICTURES_SAID);
     let (control, sound, pictures) = view.details.afresh;
     let line = words::afresh_line(control, sound, pictures);
     let line = if words::afresh_is_trouble(control, sound) {
@@ -745,24 +747,27 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(number(words::millis(link.rtt)));
             ui.label(number(words::lost_share(link.sent, link.lost)));
             ui.label(number(link.up.to_string()));
+            ui.label(number(link.others.to_string()));
             ui.label(number(link.down.to_string()));
             spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
         let up: u32 = links.iter().map(|link| link.up).sum();
+        let others: u32 = links.iter().map(|link| link.others).sum();
         let down: u32 = links.iter().map(|link| link.down).sum();
         let cells = [
             None,
             None,
             None,
             Some(up.to_string()),
+            Some(others.to_string()),
             Some(down.to_string()),
         ];
         if total_row(ui, Some("links"), &cells) {
             chosen.all_links = true;
         }
     });
-    ui.label(dim("Up and down are in kbit/s."));
+    ui.label(dim(words::LINKS_UNITS));
     choosing_hint(ui, true);
     if chosen.all_links {
         let ups: Vec<&[Option<u32>]> = links.iter().map(|l| l.up_past.as_slice()).collect();

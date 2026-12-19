@@ -954,7 +954,9 @@ pub fn voice_said(delay: Duration, pace: u32) -> String {
 }
 
 /// The columns of the table of this machine's links, likewise.
-pub const LINK_HEADS: [(&str, &str); 7] = [
+/// Said under the table of links.
+pub const LINKS_UNITS: &str = "Up, for others and down are in kbit/s. For others is the part of Up that is other people's sound and pictures, passed on.";
+pub const LINK_HEADS: [(&str, &str); 8] = [
     (
         "Link to",
         "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its lines below.",
@@ -976,6 +978,10 @@ pub const LINK_HEADS: [(&str, &str); 7] = [
         "What this machine is sending on the link, in thousands of bits a second, over the last second: your own sound and pictures, and what it passes on for others.",
     ),
     (
+        "For others",
+        "Of Up, what is not yours: sound and pictures of other people that this machine passes on, because it is on the way from them to someone. Sound goes round by every link, so there is always some; pictures only where someone beyond watches them.",
+    ),
+    (
         "Down",
         "What is arriving on the link, in thousands of bits a second, over the last second.",
     ),
@@ -991,17 +997,23 @@ pub fn idrs_cell(got: u64, asked: u64) -> String {
     format!("{got} ({asked})")
 }
 
-/// What has come to this machine twice since it got in: so many packets of sound, each
-/// 20 ms of it, and so many bytes of pictures. And what that means.
+/// The sound that has come to this machine again since it got in: so many packets of
+/// it. And what that means.
 #[must_use]
-pub fn twice_line(packets: u64, bytes: u64) -> String {
-    let millis = packets.saturating_mul(20);
+pub fn twice_sound_line(packets: u64) -> String {
+    format!("Sound that came by a second way: {packets} packets")
+}
+pub const TWICE_SOUND_SAID: &str = "Sound is sent round by every link, so a packet reaches this machine by several ways. The first to come is played and passed on; this counts the rest, which are dropped. It is by design: it is why nobody's sound stops when a machine or a link is lost.";
+
+/// The pictures that have come to this machine twice since it got in: so many bytes.
+#[must_use]
+pub fn twice_pictures_line(bytes: u64) -> String {
     let pictures = if bytes < 10_000 {
         format!("{bytes} B")
     } else {
         format!("{} kB", bytes / 1000)
     };
-    format!("Duplicate data: audio {packets} packets ({millis} ms) · video {pictures}")
+    format!("Pictures that came twice: {pictures}")
 }
 
 /// How often this machine gave up waiting for what it had asked of a neighbour and
@@ -1056,7 +1068,7 @@ pub fn local_network(
 /// answered.
 pub const NETWORK_UNKNOWN: &str = "unknown";
 pub const LOCAL_NETWORK_SAID: &str = "The addresses this machine gives the others to reach it by. The one seen from outside is learned by asking a public server, which is done when an invitation is made, or when nobody can be reached.";
-pub const TWICE_SAID: &str = "What reached this machine that it already had, since it got in. Nothing while the wiring stands still. While it changes, the old way and the new both carry for a moment, so that nothing is lost: this is what that costs.";
+pub const TWICE_PICTURES_SAID: &str = "Pictures come by one way only. Nothing here while the wiring stands still. While the way to a camera changes, the old way and the new both carry for a moment, so that nothing is lost: this is what that costs.";
 
 /// Where each of `count` people is drawn on a map, across and down, each from nought to
 /// one.
@@ -1725,8 +1737,13 @@ mod tests {
             ["Seen from outside: not known"]
         );
         assert_eq!(
-            twice_line(7, 312),
-            "Duplicate data: audio 7 packets (140 ms) · video 312 B"
+            twice_sound_line(7),
+            "Sound that came by a second way: 7 packets"
+        );
+        assert_eq!(twice_pictures_line(312), "Pictures that came twice: 312 B");
+        assert_eq!(
+            twice_pictures_line(34_000),
+            "Pictures that came twice: 34 kB"
         );
         assert_eq!(
             afresh_line(0, 1, 12),

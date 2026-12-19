@@ -793,6 +793,7 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
             lost: link.lost,
             bytes_sent: link.bytes_sent,
             bytes_received: link.bytes_received,
+            passed_on: link.passed_on,
             path: Path {
                 reach: link.reach,
                 ipv6: link.ipv6,

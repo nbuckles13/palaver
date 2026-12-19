@@ -105,6 +105,8 @@ pub struct Linked {
     /// Bytes sent and received on it so far.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// Of the bytes sent, those of other people's sound and pictures, passed on.
+    pub passed_on: u64,
     /// How the peer is reached, and whether this machine opened the connection.
     pub path: Path,
 }
@@ -284,6 +286,8 @@ pub struct LinkLine {
     /// What it carries each way now, in thousands of bits a second.
     pub up: u32,
     pub down: u32,
+    /// Of what it carries up: what is passed on of other people's sound and pictures.
+    pub others: u32,
     /// The round trip, in milliseconds.
     pub rtt_past: Past,
     /// Packets lost in each second.
@@ -338,6 +342,8 @@ struct Link {
     /// The bytes it has carried each way, now and when last taken.
     bytes: (u64, u64),
     bytes_taken: (u64, u64),
+    /// The same, of what it passed on for others.
+    passed: (u64, u64),
     rtt_past: Track,
     lost_past: Track,
     up_past: Track,
@@ -426,12 +432,14 @@ impl History {
                 counted: now.lost,
                 bytes: (0, 0),
                 bytes_taken: (now.bytes_sent, now.bytes_received),
+                passed: (0, now.passed_on),
                 rtt_past: Track::default(),
                 lost_past: Track::default(),
                 up_past: Track::default(),
                 down_past: Track::default(),
             });
             link.bytes = (now.bytes_sent, now.bytes_received);
+            link.passed.0 = now.passed_on;
             link.line.name = now.name;
             link.line.rtt = now.rtt;
             link.line.sent = now.sent;
@@ -535,6 +543,8 @@ impl History {
             link.line.up = kilobits(link.bytes.0.saturating_sub(link.bytes_taken.0), over);
             link.line.down = kilobits(link.bytes.1.saturating_sub(link.bytes_taken.1), over);
             link.bytes_taken = link.bytes;
+            link.line.others = kilobits(link.passed.0.saturating_sub(link.passed.1), over);
+            link.passed.1 = link.passed.0;
             link.up_past.push(Some(link.line.up));
             link.down_past.push(Some(link.line.down));
         }
@@ -680,6 +690,7 @@ mod tests {
             lost,
             bytes_sent: 0,
             bytes_received: 0,
+            passed_on: 0,
             path: Path::default(),
         }
     }
@@ -712,6 +723,34 @@ mod tests {
         assert_eq!((line.up, line.down), (1000, 80));
         assert_eq!(line.up_past, [Some(0), Some(1000)]);
         assert_eq!(line.down_past, [Some(0), Some(80)]);
+    }
+
+    #[test]
+    fn a_link_says_how_much_of_what_it_sends_is_passed_on_for_others() {
+        let mut history = History::default();
+        let carried = |up, passed_on| Linked {
+            bytes_sent: up,
+            passed_on,
+            ..link(10, 0)
+        };
+        // What was passed on before the link was first seen is not this second's.
+        history.note(
+            seconds(0),
+            ms(0),
+            ms(0),
+            vec![],
+            vec![carried(50_000, 20_000)],
+        );
+        history.note(
+            seconds(1),
+            ms(0),
+            ms(0),
+            vec![],
+            vec![carried(175_000, 45_000)],
+        );
+        let line = history.links().remove(0);
+        // Of a million bits sent in the second, two hundred thousand were others'.
+        assert_eq!((line.up, line.others), (1000, 200));
     }
 
     #[test]

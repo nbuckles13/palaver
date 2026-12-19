@@ -972,6 +972,10 @@ A **profile** of MoQT, deliberately small:
     machine is pulled out for twelve seconds and put back. Before, and again after,
     everyone must be in one roster and hear both voices; while apart nobody may hear
     the other side's. It runs in the same CI job.
+  - **Machines lost without a word** (`scripts/lost-test.sh`): eight bots, one voice. The
+    bot that conducts is killed, and eight seconds on one that listens. Every bot that
+    stays must hear the voice in every second throughout, and the roster come down by
+    one each time. It runs in the same CI job.
 - **The node** (`palaver_node::Node`) owns the khef and the control logic, which do not know
   of each other. Control objects go up from the khef to be checked and come down to be
   flooded; an adopted plan is carried out (dial planned peers, tell the khef where audio
