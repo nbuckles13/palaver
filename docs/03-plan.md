@@ -847,7 +847,15 @@ what happens in a meeting (those who talk most brought near each other, whoever 
 a screen brought near everyone); and whether, once sound floods, a meeting put together
 again still leaves every bot linked to every other.
 
-To weigh when step 3 is in: where everyone is linked to everyone, a frame of sound
+To weigh, now that step 3 is in: control traffic. Every report and plan goes round by
+every link, and a graph has two or three times a tree's links; a meeting also makes
+about two plans for each join where it made one, and a node reports at each link that
+comes up. Forty forming in the simulator send some seventy thousand control objects,
+most of them copies dropped on arrival. It is small beside sound and pictures, but it
+is what made the simulator four times slower for large meetings, and it grows with
+the square of the meeting. Reports could go by the two-ways rule of 3b as well.
+
+Also to weigh: where everyone is linked to everyone, a frame of sound
 still goes round. Each node passes it to every link but the one it came by, though
 all of them had it from the speaker: in a meeting of six, twenty-five sendings where
 five would do. A node knows from the plan whose sound a frame is and who is linked

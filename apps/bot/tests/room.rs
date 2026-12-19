@@ -101,7 +101,7 @@ async fn when_five_talk_a_listener_hears_the_loudest_three() {
         Script::talking(5, 0.35),
     ];
     let mut bots = room(&scripts).await;
-    run(&mut bots, 3).await;
+    run(&mut bots, 2).await;
     assert_eq!(bots[0].hears_among(0..6), [1, 3, 5]);
     // One of the loud ones does not hear itself, so its third voice is the next loudest.
     assert_eq!(bots[1].hears_among(0..6), [3, 4, 5]);
