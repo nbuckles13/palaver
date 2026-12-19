@@ -42,7 +42,7 @@
 //!
 //! A pure function of its input: the same input gives the same graph on every node.
 
-use crate::wiring::ReportedLink;
+use crate::wiring::{Input, ReportedLink, Wiring};
 use palaver_proto::{Edge, ParticipantId};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -643,6 +643,25 @@ pub fn graph(input: &GraphInput) -> Graph {
             .map(name)
             .collect(),
         exposed: net.cut_nodes(&survey.main).into_iter().map(name).collect(),
+    }
+}
+
+/// The graph for `input`, as the wiring a conductor asks for: every link of it is a
+/// peering and carries sound. It follows the peerings of the plan in force.
+#[must_use]
+pub fn wire_graph(input: &Input) -> Wiring {
+    let made = graph(&GraphInput {
+        members: input.members.clone(),
+        links: input.links.clone(),
+        unreachable: input.unreachable.clone(),
+        previous: input.previous_peerings.clone(),
+        ..GraphInput::default()
+    });
+    Wiring {
+        peerings: made.edges.clone(),
+        audio_overlay: made.edges,
+        unwired: made.unwired,
+        placing: Vec::new(),
     }
 }
 

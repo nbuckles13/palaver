@@ -20,7 +20,8 @@
 
 use crate::{NodeId, Rng, World};
 use palaver_khef_core::{
-    Action, AudioOut, GroupReader, GroupWriter, LinkWatchConfig, Role, StreamId, StreamKind, Twice,
+    Action, AudioOut, GroupReader, GroupWriter, LinkWatchConfig, Role, Sent, StreamId, StreamKind,
+    Twice,
 };
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_node::{Config, Counters, Node, Output, Phase};
@@ -28,7 +29,7 @@ use palaver_proto::sign::fake::{FakeIdentity, FakeVerifier};
 use palaver_proto::{
     MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Signer, Source, Timestamp, Verifier,
 };
-use palaver_topology::{Rule, wire};
+use palaver_topology::{Rule, wire, wire_graph};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -205,6 +206,8 @@ pub struct Meeting {
     pub link_watch: LinkWatchConfig,
     /// How a node wires the meeting when it conducts.
     rule: Rule,
+    /// Whether that rule makes a graph with loops, where the first makes a tree.
+    looped: bool,
 }
 
 fn ordered(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
@@ -242,6 +245,7 @@ impl Meeting {
             dial_timeout: Duration::from_millis(500),
             link_watch: LinkWatchConfig::default(),
             rule: wire,
+            looped: false,
         })
     }
 
@@ -345,6 +349,31 @@ impl Meeting {
             }
             self.carry_out(node);
         }
+    }
+
+    /// What `node`'s khef has sent to all its neighbours together, since each link
+    /// came up: its own client's, and other people's that it passed on.
+    #[must_use]
+    pub fn sent(&self, node: NodeId) -> Sent {
+        let mut all = Sent::default();
+        let Some(member) = self.nodes.get(&node) else {
+            return all;
+        };
+        for (_, sent) in member.node.sent() {
+            for (sum, part) in [(&mut all.own, sent.own), (&mut all.others, sent.others)] {
+                sum.audio_packets = sum.audio_packets.saturating_add(part.audio_packets);
+                sum.audio_bytes = sum.audio_bytes.saturating_add(part.audio_bytes);
+                sum.video_bytes = sum.video_bytes.saturating_add(part.video_bytes);
+            }
+        }
+        all
+    }
+
+    /// Have every node, and those to come, wire the meeting as a graph with loops
+    /// (`topology::wire_graph`), not as a tree.
+    pub fn looped(&mut self) {
+        self.looped = true;
+        self.rule(wire_graph);
     }
 
     /// What has come to `node`'s khef that it already had, or had no more use for.
@@ -675,7 +704,8 @@ impl Meeting {
 
     /// Whether the meeting has settled: every running node follows the same plan, whose
     /// roster is exactly the running nodes; the connections held are exactly the plan's
-    /// peerings; and the audio overlay is one tree over everyone.
+    /// peerings; and the audio overlay is one tree over everyone (or, of a meeting
+    /// wired as a graph, reaches everyone).
     ///
     /// # Errors
     ///
@@ -744,7 +774,7 @@ impl Meeting {
             neighbours.entry(a).or_default().push(b);
             neighbours.entry(b).or_default().push(a);
         }
-        if plan.audio_overlay.len().saturating_add(1) != live.len() {
+        if !self.looped && plan.audio_overlay.len().saturating_add(1) != live.len() {
             return Err(format!(
                 "{} audio links for {} nodes is not a tree",
                 plan.audio_overlay.len(),

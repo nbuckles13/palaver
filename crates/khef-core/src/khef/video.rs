@@ -423,6 +423,8 @@ impl<N: Ord + Clone> Open<N> {
             }
             if let Some(link) = links.get_mut(&down.peer) {
                 let bytes = core::mem::take(&mut down.out);
+                let own = matches!(self.feeder, Some(Origin::Local(_)));
+                link.sent.video(own, bytes.len());
                 link.session.pass(down.stream, bytes, fin);
                 sent.push(down.peer.clone());
             }

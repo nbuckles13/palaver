@@ -19,8 +19,8 @@ pub use dedupe::Dedupe;
 pub use flood::{Cached, Flood, Offer};
 pub use group::{GroupError, GroupObject, GroupReader, GroupWriter};
 pub use khef::{
-    Afresh, AudioOut, AudioPlan, Khef, KhefConfig, Output, Twice, VideoConfig, VideoFrom,
-    VideoPlan, VideoRoute,
+    Afresh, Amount, AudioOut, AudioPlan, Khef, KhefConfig, Output, Sent, Twice, VideoConfig,
+    VideoFrom, VideoPlan, VideoRoute,
 };
 pub use link_watch::{LinkWatch, LinkWatchConfig};
 pub use session::{Action, CloseCode, Event, Role, Session, StreamId, StreamKind};
