@@ -153,6 +153,9 @@ pub struct LinkGauge {
     /// they are on the wire.
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// Of the bytes sent, those of other people's sound and pictures, which this node
+    /// passed on: not of its own client's.
+    pub passed_on: u64,
     /// How the peer is reached; `None` where the transport has no addresses.
     pub reach: Option<Reach>,
     /// Whether the address is an IPv6 one.
@@ -812,6 +815,44 @@ impl<E: Endpoint> Run<E> {
         self.endpoint.close();
     }
 
+    /// How each connection is faring, and what has been passed on by it for others.
+    fn link_gauges(&self) -> Vec<LinkGauge> {
+        let passed_on: BTreeMap<ParticipantId, u64> = self
+            .node
+            .sent()
+            .map(|(peer, sent)| {
+                let others = sent.others;
+                (
+                    peer.clone(),
+                    others.audio_bytes.saturating_add(others.video_bytes),
+                )
+            })
+            .collect();
+        self.links
+            .iter()
+            .map(|(peer, link)| {
+                let path = link.connection.path();
+                let others = passed_on.get(peer).copied().unwrap_or(0);
+                LinkGauge {
+                    peer: peer.clone(),
+                    rtt: path.rtt,
+                    sent: path.sent,
+                    lost: path.lost,
+                    bytes_sent: path.bytes_sent,
+                    bytes_received: path.bytes_received,
+                    passed_on: others,
+                    reach: path.remote.map(|remote| {
+                        let ours = link.hidden.map(|(_, hidden)| hidden);
+                        let theirs = link_from(&self.node, peer).and_then(|link| link.hidden);
+                        Reach::of(remote, ours, theirs)
+                    }),
+                    ipv6: path.remote.is_some_and(|remote| remote.is_ipv6()),
+                    opened_here: link.connection.side() == Side::Dialled,
+                }
+            })
+            .collect()
+    }
+
     fn command(&mut self, command: Command) {
         let now = self.now();
         match command {
@@ -829,31 +870,8 @@ impl<E: Endpoint> Run<E> {
                 let _ = answer.send(self.node.hand_over(now));
             }
             Command::Links(answer) => {
-                let gauges = self
-                    .links
-                    .iter()
-                    .map(|(peer, link)| {
-                        let path = link.connection.path();
-                        LinkGauge {
-                            peer: peer.clone(),
-                            rtt: path.rtt,
-                            sent: path.sent,
-                            lost: path.lost,
-                            bytes_sent: path.bytes_sent,
-                            bytes_received: path.bytes_received,
-                            reach: path.remote.map(|remote| {
-                                let ours = link.hidden.map(|(_, hidden)| hidden);
-                                let theirs =
-                                    link_from(&self.node, peer).and_then(|link| link.hidden);
-                                Reach::of(remote, ours, theirs)
-                            }),
-                            ipv6: path.remote.is_some_and(|remote| remote.is_ipv6()),
-                            opened_here: link.connection.side() == Side::Dialled,
-                        }
-                    })
-                    .collect();
                 // Whoever asked may have gone.
-                let _ = answer.send(gauges);
+                let _ = answer.send(self.link_gauges());
             }
             Command::Tracks(tracks) => self.node.set_tracks(tracks, now),
             Command::Addresses(addresses) => self

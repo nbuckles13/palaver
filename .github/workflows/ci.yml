@@ -68,3 +68,5 @@ jobs:
       - run: sudo scripts/nat-test.sh symmetric
       # A meeting on two machines, the cable to one pulled out and put back.
       - run: sudo scripts/heal-test.sh
+      # A meeting some of whose machines are lost without a word, the conductor's first.
+      - run: sudo scripts/lost-test.sh
