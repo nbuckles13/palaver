@@ -457,6 +457,29 @@ What follows from them:
   hot spots on transit khefs). Control tracks run over any link.
 - **Shape**: every edge khef peers with **two or more** khefs where the graph allows. The
   transit graph is connected; a full mesh is preferred, not required. Two nodes may peer directly.
+- **The link graph** (agreed 2026-12-19; the rule is built as `topology::graph` and not yet
+  in use; it takes the place of the phase 1 rule below, the audio tree and the peerings
+  beside it, step by step: see the plan). One graph with loops, and nobody in its middle:
+  whoever conducts has no place of its own in it.
+  - *Sound floods.* Each node sends its own sound on every link of the graph, and passes on
+    once what it gets, to every other link. The first copy to arrive is the one heard, so
+    sound takes the quickest way, and the loss of any one node silences nobody and needs no
+    new plan. The cost is a copy for each link.
+  - *Pictures are routed*, as now: asked for hop by hop, by the shortest way through the
+    graph. Every watcher gets each stream once, so what a meeting uploads in all is what it
+    downloads in all, whatever the shape; the shape decides who carries it and how far.
+  - *Allowance.* Each node may be given so many links: the meeting's ceiling (five, unless
+    the plan says otherwise), or fewer where the node can carry less, never fewer than two.
+    A meeting small enough is everyone linked to everyone.
+  - *How the graph is made* from the one before: what is there stays; a newcomer is joined
+    on by the link it came in by; links are added between the two farthest apart that have
+    one to spare, until nobody is farther from anybody than the fewest hops that many could
+    be within; a link that gives someone its second, or goes round a node that alone holds
+    two parts together, is made though an end is full; a node over its allowance gives one
+    up when all it was given are up and nothing is lost by it; and a full graph that is too
+    wide is rewired a link at a time, each change making it less wide.
+  - *What it gives*: people who come in one at a time by the same node, ceiling five: 10 are
+    within 2 hops, 30 within 3, 70 within 4, nobody with more than five links.
 - **Phase 1 rule** (`topology::wire`; scoring and capacity come later):
   - *Change as little as possible*: every edge of the plan in force stays while both ends are
     in the roster and neither reports the other unreachable. A join disturbs nobody else.

@@ -805,6 +805,44 @@ Every hop adds a little delay to a voice, and all of a far node's pictures cross
 every link between. To weigh when plans are scored (phase 3): depth against
 disturbing what flows, and moving a node nearer the root once its other links are up.
 
+### The link graph in place of the tree
+
+Agreed 2026-12-19 (design section 6): one graph with loops, sound flooded over it,
+pictures routed through it, nobody in the middle. In steps, each of which leaves
+everything working:
+
+1. The rule that makes the graph, `topology::graph`, beside the tree's rule and not
+   in use. (Done.)
+2. The khef and the node take a plan whose sound links close loops: every listener
+   hears each speaker once, pictures take the shortest way. Counters of what a khef
+   passes on for others, apart from what is its own client's. The conductor still
+   makes trees.
+3. The conductor makes the graph. The tree's rule goes, with its cap, the moving of a
+   newcomer, and the Lab's "Move someone" and "Rebalance"; in their place "Rewire a
+   link". The Map's legend and routes, "Twice" told apart for sound (by design now)
+   and pictures, what is passed on for others shown in the Lab and printed by the bot.
+   A test that any one node may go and nobody misses a packet of sound; the scripts
+   over a real network stack gain the same.
+4. Leaving made simple: whoever leaves goes once it has said so. The retiring links go
+   for sound.
+5. The ceiling in the plan: kept by whoever conducts next, changed from the Lab on
+   whoever conducts, links added before any is given up.
+6. What each node can upload: said in its report (set by hand at first), its allowance
+   from that, a mark for one that passes no pictures on, and ways for pictures that
+   prefer the neighbour with upload to spare.
+7. Each link's bit rates in the reports, and the Lab's network page showing the least,
+   most and mean of the last minute for every link of the meeting, on any client.
+
+After those: measuring what a node can upload instead of being told; links made for
+what happens in a meeting (those who talk most brought near each other, whoever shares
+a screen brought near everyone); and whether, once sound floods, a meeting put together
+again still leaves every bot linked to every other.
+
+To weigh when step 3 is in: the rule stops adding links once nobody is farther than the
+target, so a meeting just over the size that links everyone to everyone has few links
+(seven at ceiling five: sixteen links where twenty-one would link all). Fewer links are
+fewer copies of sound and more passing on of pictures.
+
 ### What stands for someone whose camera is off
 
 To settle when video comes: what a tile shows for a participant with no picture (camera
