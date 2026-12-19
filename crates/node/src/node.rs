@@ -247,6 +247,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.khef.twice()
     }
 
+    /// What this node's khef has sent to each neighbour, its own client's apart from
+    /// what it passed on of others': see [`Khef::sent`].
+    pub fn sent(&self) -> impl Iterator<Item = (&ParticipantId, palaver_khef_core::Sent)> {
+        self.khef.sent()
+    }
+
     /// The neighbours this node holds a link to, in order.
     pub fn links(&self) -> impl Iterator<Item = &ParticipantId> {
         self.links.keys()

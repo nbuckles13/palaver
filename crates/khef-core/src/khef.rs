@@ -124,6 +124,41 @@ pub struct Twice {
     pub video_bytes: u64,
 }
 
+/// How much of one kind of media a khef has sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Amount {
+    /// Packets of sound, and the bytes of them.
+    pub audio_packets: u64,
+    pub audio_bytes: u64,
+    /// Bytes of pictures.
+    pub video_bytes: u64,
+}
+
+/// What a khef has sent to one neighbour since the link came up: of its own client's
+/// sound and pictures, and of other people's, which it passed on. See [`Khef::sent`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sent {
+    pub own: Amount,
+    pub others: Amount,
+}
+
+impl Sent {
+    const fn of(&mut self, own: bool) -> &mut Amount {
+        if own { &mut self.own } else { &mut self.others }
+    }
+
+    const fn audio(&mut self, own: bool, bytes: usize) {
+        let amount = self.of(own);
+        amount.audio_packets = amount.audio_packets.saturating_add(1);
+        amount.audio_bytes = amount.audio_bytes.saturating_add(bytes as u64);
+    }
+
+    pub(crate) const fn video(&mut self, own: bool, bytes: usize) {
+        let amount = self.of(own);
+        amount.video_bytes = amount.video_bytes.saturating_add(bytes as u64);
+    }
+}
+
 /// What the plan says about audio, as far as this khef is concerned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioPlan<N> {
@@ -223,6 +258,7 @@ struct Link {
     /// The waits for what was asked of the peer: control tracks, and audio.
     control_wait: Waiting,
     audio_wait: Waiting,
+    sent: Sent,
 }
 
 /// End every track announced to the peer whose alias `ours` says is of the kind.
@@ -334,6 +370,7 @@ impl<N: Ord + Clone> Khef<N> {
             carried: false,
             control_wait: Waiting::default(),
             audio_wait: Waiting::default(),
+            sent: Sent::default(),
         };
         self.wire_audio(&peer, &mut link);
         self.links.insert(peer.clone(), link);
@@ -603,6 +640,13 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// What this khef has sent to each neighbour it holds a link to, since that link
+    /// came up: its own client's sound and pictures apart from other people's, which
+    /// it passed on.
+    pub fn sent(&self) -> impl Iterator<Item = (&N, Sent)> {
+        self.links.iter().map(|(peer, link)| (peer, link.sent))
+    }
+
     /// What has come to this khef that it already had, or had no more use for: packets
     /// of audio that had come by another link, and bytes of video that came by a way
     /// the track is no longer taken from, or again by a second.
@@ -776,6 +820,7 @@ impl<N: Ord + Clone> Khef<N> {
             };
             if selector.on_packet(alias, level, now) {
                 link.watch.sent(now);
+                link.sent.audio(from.is_none(), payload.end);
                 forward_to.push(peer.clone());
             }
         }

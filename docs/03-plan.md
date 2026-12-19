@@ -816,7 +816,8 @@ everything working:
 2. The khef and the node take a plan whose sound links close loops: every listener
    hears each speaker once, pictures take the shortest way. Counters of what a khef
    passes on for others, apart from what is its own client's. The conductor still
-   makes trees.
+   makes trees. (Done: both took such a plan as they were; the tests are the
+   simulator's, of a meeting wired by `topology::wire_graph`.)
 3. The conductor makes the graph. The tree's rule goes, with its cap, the moving of a
    newcomer, and the Lab's "Move someone" and "Rebalance"; in their place "Rewire a
    link". The Map's legend and routes, "Twice" told apart for sound (by design now)
@@ -838,7 +839,14 @@ what happens in a meeting (those who talk most brought near each other, whoever 
 a screen brought near everyone); and whether, once sound floods, a meeting put together
 again still leaves every bot linked to every other.
 
-To weigh when step 3 is in: the rule stops adding links once nobody is farther than the
+To weigh when step 3 is in: where everyone is linked to everyone, a frame of sound
+still goes round. Each node passes it to every link but the one it came by, though
+all of them had it from the speaker: in a meeting of six, twenty-five sendings where
+five would do. A node knows from the plan whose sound a frame is and who is linked
+to them, and could leave those out; against that, a copy by a second way is what
+covers a link that drops packets.
+
+Also to weigh then: the rule stops adding links once nobody is farther than the
 target, so a meeting just over the size that links everyone to everyone has few links
 (seven at ceiling five: sixteen links where twenty-one would link all). Fewer links are
 fewer copies of sound and more passing on of pictures.
