@@ -145,6 +145,9 @@ pub struct Node<S, V> {
     /// The neighbour on the way to each node of the meeting, as last worked out: a
     /// way is kept while it is still among the shortest.
     ways: BTreeMap<ParticipantId, ParticipantId>,
+    /// The plan and the links from which the khef was last told where sound and
+    /// pictures go.
+    routed: Option<(palaver_proto::PlanStamp, Vec<ParticipantId>)>,
     /// What the khef was last told about audio, so it is told again only on a change.
     audio: AudioPlan<ParticipantId>,
     /// The neighbours the khef last said audio is carried to and from: told in the
@@ -192,6 +195,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             audio: AudioPlan::default(),
             carried: BTreeSet::new(),
             ways: BTreeMap::new(),
+            routed: None,
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
             watching: BTreeSet::new(),
@@ -1099,9 +1103,17 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         let Some(plan) = self.control.plan() else {
             return;
         };
+        // What the khef is told follows from the plan and from which links are up:
+        // asked again of the same, there is nothing to work out. (A node is asked at
+        // every report that comes while it holds a link the plan does not name.)
+        let from = (plan.stamp, self.links.keys().cloned().collect::<Vec<_>>());
+        if self.routed.as_ref() == Some(&from) {
+            return;
+        }
         let me = self.control.me().clone();
         let (audio, mic_alias) = self.audio_plan(plan, &me);
         let (video, video_tracks, ways) = self.video_plan(plan, &me);
+        self.routed = Some(from);
         self.ways = ways;
         self.mic_alias = mic_alias;
         if audio != self.audio {
