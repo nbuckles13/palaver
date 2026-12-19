@@ -104,7 +104,9 @@ fn someone_in_the_middle_of_the_tree_leaves_and_nobody_loses_a_frame() {
 }
 
 #[test]
-fn whoever_leaves_is_gone_within_the_most_a_leaver_waits() {
+fn whoever_nothing_crosses_goes_as_soon_as_its_word_is_out() {
+    // Six are linked each to each: the rest are joined without whoever leaves, and
+    // nobody's pictures go by it.
     let mut m = gathered(6, 4);
     let conductor = m.conductor_of(0).unwrap();
     let leaver = (0..6).find(|node| *node != conductor).unwrap();
@@ -113,11 +115,31 @@ fn whoever_leaves_is_gone_within_the_most_a_leaver_waits() {
     while m.live().contains(&leaver) {
         m.run_for(Duration::from_millis(50));
     }
-    assert!(m.now().saturating_since(before) < 3 * SECOND);
+    assert!(m.now().saturating_since(before) < SECOND);
     settle(&mut m, SECOND);
     for node in m.live() {
         assert!(m.sought_by(node).is_empty(), "{node} looks for it");
     }
+}
+
+#[test]
+fn whoever_alone_joins_two_others_stays_until_a_plan_has_no_more_use_for_it() {
+    // Three in a line, the ends unable to connect: all that joins them is the one
+    // between, and it is the one that leaves.
+    let mut m = Meeting::new(9).unwrap();
+    assert!(m.create(0));
+    m.block(0, 2);
+    assert!(m.join(1, 0));
+    m.run_for(Duration::from_millis(200));
+    assert!(m.join(2, 1));
+    settle(&mut m, 3 * SECOND);
+    let before = m.now();
+    m.leave(1);
+    while m.live().contains(&1) {
+        m.run_for(Duration::from_millis(50));
+    }
+    let took = m.now().saturating_since(before);
+    assert!(took >= SECOND && took <= 3 * SECOND, "took {took:?}");
 }
 
 #[test]

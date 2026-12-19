@@ -575,6 +575,21 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// Whether a neighbour is being sent pictures that are not this node's own client's:
+    /// it asked for a track that comes to this khef from another neighbour. Such a
+    /// track would stop for it, until it had found another way, if this node went.
+    #[must_use]
+    pub fn passes_pictures_on(&self) -> bool {
+        self.watching.iter().any(|(alias, watched)| {
+            let own = self
+                .video
+                .tracks
+                .get(alias)
+                .is_some_and(|route| matches!(route.from, VideoFrom::Here));
+            !own && !watched.links.is_empty()
+        })
+    }
+
     /// The node's own client wants to see the track with `alias`. It stays wanted, through
     /// changes of plan, until [`Khef::unwatch`].
     pub fn watch(&mut self, alias: u64, now: Timestamp) {
