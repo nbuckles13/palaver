@@ -59,6 +59,8 @@ pub enum Order {
     Rewire,
     /// As conductor: ask whoever is next to conduct in this machine's place.
     HandOver,
+    /// As conductor: give everyone so many links at most.
+    LinkCeiling(u64),
     Leave,
 }
 
@@ -243,6 +245,8 @@ pub struct Map {
     /// Who would conduct next, first whoever is first: each by name, or `None` for
     /// this machine.
     pub successors: Vec<Option<String>>,
+    /// How many links each is given at most, by the plan. Nought where it does not say.
+    pub link_ceiling: u64,
 }
 
 impl Map {
@@ -284,6 +288,7 @@ impl Map {
             links,
             retiring,
             successors,
+            link_ceiling: status.link_ceiling,
         }
     }
 
@@ -930,6 +935,11 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
         }
         Order::Rewire => {
             let said = rewire(participant).await;
+            set(view, |view| view.moved = Some(said));
+        }
+        Order::LinkCeiling(links) => {
+            let given = participant.control().set_link_ceiling(links).await;
+            let said = crate::words::link_ceiling_said(given);
             set(view, |view| view.moved = Some(said));
         }
         Order::HandOver => {

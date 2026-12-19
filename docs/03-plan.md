@@ -839,7 +839,9 @@ everything working:
    retiring links stay: a link the graph gives up is kept up until the new ones
    carry, which is what lets pictures that crossed it turn without loss.)
 5. The ceiling in the plan: kept by whoever conducts next, changed from the Lab on
-   whoever conducts, links added before any is given up.
+   whoever conducts, links added before any is given up. (Done: the plan's
+   `link_ceiling`, between 2 and 12; the Lab's "Links each, at most", one fewer or
+   one more at a press.)
 6. What each node can upload: said in its report (set by hand at first), its allowance
    from that, a mark for one that passes no pictures on, and ways for pictures that
    prefer the neighbour with upload to spare.

@@ -1248,6 +1248,7 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
                 place("Cy", false, false),
             ],
             links: vec![(0, 1, true), (1, 2, true)],
+            link_ceiling: 5,
             ..Map::default()
         };
     };
@@ -1283,6 +1284,20 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     // And to have whoever is next conduct instead.
     desk.click(words::HAND_OVER);
     assert!(matches!(desk.order(), Some(Order::HandOver)));
+    // And to give everyone a link more, or one fewer.
+    assert!(desk.shows(words::LINK_CEILING) && desk.shows("5"));
+    desk.click("+");
+    assert!(matches!(desk.order(), Some(Order::LinkCeiling(6))));
+    desk.click("−");
+    assert!(matches!(desk.order(), Some(Order::LinkCeiling(4))));
+    let said = words::link_ceiling_said(Some(4));
+    assert_eq!(said, "Each client is being given 4 links at most.");
+    desk.show(|view| view.moved = Some(said.clone()));
+    assert!(desk.shows(&said));
+    // Bo conducts: the number is shown, and cannot be changed here.
+    desk.show(|view| wired(view, false));
+    desk.click("+");
+    assert!(desk.order().is_none());
 }
 
 #[test]

@@ -171,3 +171,73 @@ fn pictures_come_whole_from_someone_hops_away() {
     assert_eq!(m.sent(far).others.video_bytes, 0);
     assert_eq!(m.sent(0).own.video_bytes, 0);
 }
+
+/// Run until no plan has been made for two seconds, up to `limit`.
+fn rest(m: &mut Meeting, limit: Duration) {
+    let start = m.now();
+    let (mut plans, mut since) = (m.stats().plans_issued, m.now());
+    while m.now().saturating_since(since) < 2 * SECOND {
+        m.run_for(Duration::from_millis(50));
+        let now = m.stats().plans_issued;
+        if now != plans || m.settled().is_err() {
+            (plans, since) = (now, m.now());
+        }
+        assert!(m.now().saturating_since(start) < limit, "never at rest");
+    }
+}
+
+/// The fewest and the most links anyone has, by the plan settled on.
+fn spread(m: &Meeting) -> (usize, usize) {
+    let all = m.live().into_iter().map(|node| links(m, node));
+    (all.clone().min().unwrap(), all.max().unwrap())
+}
+
+#[test]
+fn the_conductor_changes_how_many_links_each_is_given_and_nobody_loses_a_frame() {
+    let mut m = gathered(12, 5);
+    rest(&mut m, 30 * SECOND);
+    assert_eq!(m.settled().unwrap().link_ceiling, 5);
+    assert_eq!(m.link_ceiling(4, 3), None, "only the conductor can");
+    let mut frame = 0;
+    talk(&mut m, 7, &mut frame, 25);
+    // Fewer: links are given up, never so that anyone is cut off.
+    assert_eq!(m.link_ceiling(0, 3), Some(3));
+    talk(&mut m, 7, &mut frame, 100);
+    rest(&mut m, 30 * SECOND);
+    assert_eq!(m.settled().unwrap().link_ceiling, 3);
+    let (fewest, most) = spread(&m);
+    assert!(fewest >= 2 && most <= 3, "{fewest} to {most} links");
+    // More: links are added.
+    talk(&mut m, 7, &mut frame, 25);
+    assert_eq!(m.link_ceiling(0, 7), Some(7));
+    talk(&mut m, 7, &mut frame, 100);
+    rest(&mut m, 30 * SECOND);
+    assert!(spread(&m).1 > 3, "{:?}", spread(&m));
+    // What is asked is held within what a node can be given.
+    assert_eq!(m.link_ceiling(0, 1), Some(2));
+    assert_eq!(m.link_ceiling(0, 99), Some(12));
+    m.run_for(Duration::from_millis(300));
+    for node in (0..12).filter(|node| *node != 7) {
+        assert_eq!(heard(&m, node, 7), (0..250).collect::<Vec<_>>(), "{node}");
+    }
+}
+
+#[test]
+fn whoever_conducts_next_keeps_to_the_links_the_plan_says() {
+    let mut m = gathered(10, 6);
+    rest(&mut m, 30 * SECOND);
+    assert_eq!(m.link_ceiling(0, 3), Some(3));
+    rest(&mut m, 30 * SECOND);
+    // The conductor is lost; another takes its place, and someone joins.
+    m.crash(0);
+    rest(&mut m, 30 * SECOND);
+    let next = m.conductor_of(1).unwrap();
+    assert_ne!(next, 0);
+    assert!(m.join(20, next));
+    rest(&mut m, 30 * SECOND);
+    let plan = m.settled().unwrap();
+    assert_eq!(plan.link_ceiling, 3);
+    assert_eq!(plan.roster.len(), 10);
+    let (fewest, most) = spread(&m);
+    assert!(fewest >= 2 && most <= 3, "{fewest} to {most} links");
+}

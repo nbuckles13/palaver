@@ -21,6 +21,7 @@ const SUCCESSOR: u64 = 9;
 const AUDIO_RETIRING: u64 = 11;
 // 13 was the newcomers waiting to be moved in the tree: not used again.
 const HANDING_OVER: u64 = 10;
+const LINK_CEILING: u64 = 12;
 
 const MEMBER_KEY: u64 = 1;
 const MEMBER_TRACK: u64 = 5;
@@ -97,6 +98,9 @@ pub struct Plan {
     /// With the tree they may close a loop; a khef passes each packet on once. Empty
     /// except while the tree is being changed under a working meeting.
     pub audio_retiring: Vec<Edge>,
+    /// How many links a node is given at most, by the rule that made the plan: carried
+    /// so that whoever conducts next keeps to it. Nought where the plan does not say.
+    pub link_ceiling: u64,
     /// The N of top-N audio selection.
     pub audio_top_n: u64,
     /// Who takes over as conductor, in order.
@@ -192,6 +196,7 @@ impl Plan {
         w.bytes(CONDUCTOR, self.conductor.as_bytes());
         w.int(STAMP, self.stamp.group_id());
         w.int(AUDIO_TOP_N, self.audio_top_n);
+        w.int(LINK_CEILING, self.link_ceiling);
         for m in &members {
             w.bytes(MEMBER, m);
         }
@@ -226,12 +231,14 @@ impl Plan {
             (vec![], vec![], vec![], vec![]);
         let mut audio_retiring = vec![];
         let mut handing_over = false;
+        let mut link_ceiling = 0;
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
                 (CONDUCTOR, Value::Bytes(b)) => conductor = ParticipantId::new(b),
                 (STAMP, Value::Int(v)) => stamp = Some(PlanStamp::from_group_id(v)),
                 (AUDIO_TOP_N, Value::Int(v)) => audio_top_n = Some(v),
+                (LINK_CEILING, Value::Int(v)) => link_ceiling = v,
                 (MEMBER, Value::Bytes(b)) => {
                     push(&mut roster, Member::decode(b)?, "too many members")?;
                 }
@@ -279,6 +286,7 @@ impl Plan {
             audio_overlay,
             audio_retiring,
             audio_top_n: audio_top_n.ok_or(DecodeError::Missing("audio top-N"))?,
+            link_ceiling,
             successors,
             handing_over,
         })
@@ -494,6 +502,7 @@ mod tests {
             audio_overlay: line,
             audio_retiring: vec![Edge(id_of(1), id_of(4))],
             audio_top_n: 3,
+            link_ceiling: 5,
             successors: vec![id_of(2), id_of(3)],
             handing_over: false,
         }
@@ -518,8 +527,8 @@ mod tests {
     #[test]
     fn fields_from_a_newer_version_are_skipped() {
         let mut payload = sample().encode();
-        // Append unknown fields 200 (integer) and 201 (bytes): deltas 191 and 1 after field 9.
-        payload.extend_from_slice(&[0x80, 191, 7, 1, 2, 0xaa, 0xbb]);
+        // Append unknown fields 200 (integer) and 201 (bytes): deltas 188 and 1 after field 12.
+        payload.extend_from_slice(&[0x80, 188, 7, 1, 2, 0xaa, 0xbb]);
         assert_eq!(Plan::decode(&payload), Ok(sample()));
     }
 

@@ -343,6 +343,17 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         heir
     }
 
+    /// As conductor: give each node `links` links at most from the next plan on. See
+    /// [`palaver_control::Node::set_link_ceiling`].
+    pub fn set_link_ceiling(&mut self, links: u64, now: Timestamp) -> Option<u64> {
+        if !matches!(self.state, State::In(_)) {
+            return None;
+        }
+        let set = self.control.set_link_ceiling(links);
+        self.service(now);
+        set
+    }
+
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
         self.control.set_rule(rule);

@@ -783,6 +783,26 @@ pub fn took_over_said(from: Option<&str>, to: Option<&str>) -> String {
 }
 
 /// The Lab's way to have another conduct, and what it is for.
+/// The Lab's way to change how many links each client is given, and what it is for.
+pub const LINK_CEILING: &str = "Links each, at most";
+pub const LINK_CEILING_SAID: &str = "How many links the conductor gives each client at most. More links are shorter ways for sound and pictures, and more copies of the sound; fewer are the other way about. It is kept by whoever conducts next. Links are added before any is taken away, so nobody should hear or see a thing: watch the Map.";
+/// The fewest and the most that can be asked for.
+pub const FEWEST_LINKS: u64 = 2;
+pub const MOST_LINKS: u64 = 12;
+/// What a press would ask for.
+#[must_use]
+pub fn link_ceiling_to(links: u64) -> String {
+    format!("Give each client {links} links at most")
+}
+/// What came of asking.
+#[must_use]
+pub fn link_ceiling_said(set: Option<u64>) -> String {
+    set.map_or_else(
+        || String::from("Not changed: only the conductor can."),
+        |links| format!("Each client is being given {links} links at most."),
+    )
+}
+
 pub const HAND_OVER: &str = "Hand over conducting";
 pub const HAND_OVER_SAID: &str = "Asks whoever is next to conduct the meeting in your client's place. Nothing of the wiring changes and nothing should be heard or seen of it.";
 
