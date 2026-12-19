@@ -14,7 +14,6 @@ const FRAME: Duration = Duration::from_millis(20);
 /// it 100 ms apart, and settled.
 fn gathered(nodes: u32, seed: u64) -> Meeting {
     let mut m = Meeting::new(seed).unwrap();
-    m.looped();
     assert!(m.create(0));
     for node in 1..nodes {
         m.run_for(Duration::from_millis(100));

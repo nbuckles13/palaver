@@ -19,7 +19,7 @@ const PEERING: u64 = 5;
 const AUDIO_LINK: u64 = 7;
 const SUCCESSOR: u64 = 9;
 const AUDIO_RETIRING: u64 = 11;
-const AUDIO_PLACING: u64 = 13;
+// 13 was the newcomers waiting to be moved in the tree: not used again.
 const HANDING_OVER: u64 = 10;
 
 const MEMBER_KEY: u64 = 1;
@@ -89,17 +89,14 @@ pub struct Plan {
     pub roster: Vec<Member>,
     /// Which khefs keep a connection to which.
     pub peerings: Vec<Edge>,
-    /// The loop-free tree audio is forwarded along. A subset of the peerings.
+    /// The links sound is sent along and passed on over: a graph with loops, which a
+    /// khef passes each packet on over once. A subset of the peerings.
     pub audio_overlay: Vec<Edge>,
     /// Links that were of the tree and are on their way out of it: audio is still
     /// forwarded along them, beside the tree, until what replaces them is carrying it.
     /// With the tree they may close a loop; a khef passes each packet on once. Empty
     /// except while the tree is being changed under a working meeting.
     pub audio_retiring: Vec<Edge>,
-    /// Newcomers that are to be hung nearer the middle of the tree once the link for
-    /// it is up: each with the node to hang it from, in that order. Carried in the
-    /// plan so that whoever conducts next knows who is settled and who is not.
-    pub audio_placing: Vec<Edge>,
     /// The N of top-N audio selection.
     pub audio_top_n: u64,
     /// Who takes over as conductor, in order.
@@ -191,7 +188,6 @@ impl Plan {
         let peerings: Vec<Vec<u8>> = self.peerings.iter().map(Edge::encode).collect();
         let overlay: Vec<Vec<u8>> = self.audio_overlay.iter().map(Edge::encode).collect();
         let retiring: Vec<Vec<u8>> = self.audio_retiring.iter().map(Edge::encode).collect();
-        let placing: Vec<Vec<u8>> = self.audio_placing.iter().map(Edge::encode).collect();
         let mut w = Writer::default();
         w.bytes(CONDUCTOR, self.conductor.as_bytes());
         w.int(STAMP, self.stamp.group_id());
@@ -207,9 +203,6 @@ impl Plan {
         }
         for e in &retiring {
             w.bytes(AUDIO_RETIRING, e);
-        }
-        for e in &placing {
-            w.bytes(AUDIO_PLACING, e);
         }
         for s in &self.successors {
             w.bytes(SUCCESSOR, s.as_bytes());
@@ -231,7 +224,7 @@ impl Plan {
         let (mut conductor, mut stamp, mut audio_top_n) = (None, None, None);
         let (mut roster, mut peerings, mut audio_overlay, mut successors) =
             (vec![], vec![], vec![], vec![]);
-        let (mut audio_retiring, mut audio_placing) = (vec![], vec![]);
+        let mut audio_retiring = vec![];
         let mut handing_over = false;
         for pair in fields(payload) {
             let pair = pair?;
@@ -254,9 +247,6 @@ impl Plan {
                         Edge::decode(b)?,
                         "too many audio links",
                     )?;
-                }
-                (AUDIO_PLACING, Value::Bytes(b)) => {
-                    push(&mut audio_placing, Edge::decode(b)?, "too many audio links")?;
                 }
                 (SUCCESSOR, Value::Bytes(b)) => {
                     let id = ParticipantId::new(b).ok_or(DecodeError::Invalid("successor id"))?;
@@ -288,7 +278,6 @@ impl Plan {
             peerings,
             audio_overlay,
             audio_retiring,
-            audio_placing,
             audio_top_n: audio_top_n.ok_or(DecodeError::Missing("audio top-N"))?,
             successors,
             handing_over,
@@ -504,7 +493,6 @@ mod tests {
             peerings: [line.clone(), vec![Edge(id_of(1), id_of(3))]].concat(),
             audio_overlay: line,
             audio_retiring: vec![Edge(id_of(1), id_of(4))],
-            audio_placing: vec![],
             audio_top_n: 3,
             successors: vec![id_of(2), id_of(3)],
             handing_over: false,

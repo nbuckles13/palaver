@@ -29,7 +29,7 @@ use palaver_proto::sign::fake::{FakeIdentity, FakeVerifier};
 use palaver_proto::{
     MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Signer, Source, Timestamp, Verifier,
 };
-use palaver_topology::{Rule, wire, wire_graph};
+use palaver_topology::{Rule, graph};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -206,8 +206,6 @@ pub struct Meeting {
     pub link_watch: LinkWatchConfig,
     /// How a node wires the meeting when it conducts.
     rule: Rule,
-    /// Whether that rule makes a graph with loops, where the first makes a tree.
-    looped: bool,
 }
 
 fn ordered(a: NodeId, b: NodeId) -> (NodeId, NodeId) {
@@ -244,8 +242,7 @@ impl Meeting {
             dial_time: Duration::from_millis(30),
             dial_timeout: Duration::from_millis(500),
             link_watch: LinkWatchConfig::default(),
-            rule: wire,
-            looped: false,
+            rule: graph,
         })
     }
 
@@ -369,13 +366,6 @@ impl Meeting {
         all
     }
 
-    /// Have every node, and those to come, wire the meeting as a graph with loops
-    /// (`topology::wire_graph`), not as a tree.
-    pub fn looped(&mut self) {
-        self.looped = true;
-        self.rule(wire_graph);
-    }
-
     /// What has come to `node`'s khef that it already had, or had no more use for.
     #[must_use]
     pub fn twice(&self, node: NodeId) -> Twice {
@@ -383,15 +373,6 @@ impl Meeting {
             .get(&node)
             .map(|member| member.node.twice())
             .unwrap_or_default()
-    }
-
-    /// Ask `node`, as conductor, to rebalance the audio tree: who is to be moved, or
-    /// `None` if it does not conduct or a move is under way.
-    pub fn rebalance(&mut self, node: NodeId) -> Option<Vec<NodeId>> {
-        let now = self.world.now();
-        let who = self.nodes.get_mut(&node)?.node.rebalance(now);
-        self.carry_out(node);
-        who.map(|who| who.iter().filter_map(|who| self.node_of(who)).collect())
     }
 
     /// Ask `node`, as conductor, to hand over: to whom, or `None` if it does not
@@ -409,11 +390,12 @@ impl Meeting {
         self.node_of(&self.plan_of(node)?.conductor)
     }
 
-    /// Ask `node`, as conductor, to move someone in the audio tree: who, from whom and
-    /// to whom, or `None` if it does not conduct or has no move to make.
-    pub fn move_someone(&mut self, node: NodeId) -> Option<[NodeId; 3]> {
+    /// Ask `node`, as conductor, to put another link in the place of one: who gives up
+    /// a link, to whom, and whom it is given one to, or `None` if it does not conduct
+    /// or has no such change to make.
+    pub fn rewire(&mut self, node: NodeId) -> Option<[NodeId; 3]> {
         let now = self.world.now();
-        let moved = self.nodes.get_mut(&node)?.node.move_someone(now);
+        let moved = self.nodes.get_mut(&node)?.node.rewire(now);
         self.carry_out(node);
         let [who, from, to] = moved?;
         Some([
@@ -704,8 +686,7 @@ impl Meeting {
 
     /// Whether the meeting has settled: every running node follows the same plan, whose
     /// roster is exactly the running nodes; the connections held are exactly the plan's
-    /// peerings; and the audio overlay is one tree over everyone (or, of a meeting
-    /// wired as a graph, reaches everyone).
+    /// peerings; and the links that carry sound reach everyone.
     ///
     /// # Errors
     ///
@@ -773,13 +754,6 @@ impl Meeting {
             let (a, b) = (node_of(&edge.0)?, node_of(&edge.1)?);
             neighbours.entry(a).or_default().push(b);
             neighbours.entry(b).or_default().push(a);
-        }
-        if !self.looped && plan.audio_overlay.len().saturating_add(1) != live.len() {
-            return Err(format!(
-                "{} audio links for {} nodes is not a tree",
-                plan.audio_overlay.len(),
-                live.len()
-            ));
         }
         let mut reached = BTreeSet::new();
         let mut todo: Vec<NodeId> = live.first().copied().into_iter().collect();

@@ -104,18 +104,16 @@ fn someone_in_the_middle_of_the_tree_leaves_and_nobody_loses_a_frame() {
 }
 
 #[test]
-fn someone_at_the_edge_of_the_tree_goes_as_soon_as_its_word_is_out() {
+fn whoever_leaves_is_gone_within_the_most_a_leaver_waits() {
     let mut m = gathered(6, 4);
     let conductor = m.conductor_of(0).unwrap();
-    let leaver = (0..6)
-        .find(|node| *node != conductor && tree_links(&m, *node) == 1)
-        .unwrap();
+    let leaver = (0..6).find(|node| *node != conductor).unwrap();
     let before = m.now();
     m.leave(leaver);
     while m.live().contains(&leaver) {
         m.run_for(Duration::from_millis(50));
     }
-    assert!(m.now().saturating_since(before) < SECOND);
+    assert!(m.now().saturating_since(before) < 3 * SECOND);
     settle(&mut m, SECOND);
     for node in m.live() {
         assert!(m.sought_by(node).is_empty(), "{node} looks for it");

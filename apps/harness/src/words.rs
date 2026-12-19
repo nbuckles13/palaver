@@ -63,39 +63,23 @@ pub const fn lab_button(changed: bool) -> &'static str {
 }
 pub const LAB_BUTTON_SAID: &str =
     "Settings to try things with. Some take hold only when a meeting is started.";
-/// The Lab's way to have the conductor move someone in the wiring, and what it is for.
-pub const MOVE_SOMEONE: &str = "Move someone in the wiring";
-pub const MOVE_SOMEONE_SAID: &str = "Hangs someone at the edge of the sound's tree from another node, for the sake of it. Nobody should hear or see a thing: watch the Map.";
+/// The Lab's way to have the conductor rewire a link, and what it is for.
+pub const REWIRE: &str = "Rewire a link";
+pub const REWIRE_SAID: &str = "Gives someone a link to somebody it had none to, and takes one of its others away, for the sake of it. Nobody should hear or see a thing: watch the Map.";
 /// Why it cannot be pressed: only whoever conducts decides the wiring.
 #[must_use]
-pub fn move_not_here(conductor: Option<&str>) -> String {
+pub fn conductor_only(conductor: Option<&str>) -> String {
     conductor.map_or_else(
         || String::from("Only the current conductor can use these."),
         |name| format!("Only the current conductor, {name}, can use these."),
     )
 }
 /// What came of asking.
-pub const NO_MOVE: &str =
-    "Nobody was moved: a move is still under way, or there is nowhere else to hang anyone.";
+pub const NO_REWIRE: &str =
+    "Nothing was rewired: a change is still under way, or everyone is linked to everyone already.";
 #[must_use]
-pub fn moved_said(who: &str, from: &str, to: &str) -> String {
-    format!("{who} is being moved from {from} to {to}.")
-}
-/// The Lab's way to have the conductor rebalance the wiring, and what it is for.
-pub const REBALANCE: &str = "Rebalance the wiring";
-pub const REBALANCE_SAID: &str = "Hangs everyone at the edge of the sound's tree nearer its middle, where there is room: what happens to a newcomer, done for all at once. After a few of the Lab's moves the tree can be a long line; this shortens it, a layer at each press. Nobody should hear or see a thing: watch the Map.";
-/// What came of asking: who is to be moved, if it could be asked.
-#[must_use]
-pub fn rebalanced_said(who: Option<&[String]>) -> String {
-    match who {
-        None => String::from("Not rebalanced: a move is still under way."),
-        Some([]) => String::from("Nobody at the edge could hang nearer the middle."),
-        Some([one]) => format!("{one} is being moved nearer the middle."),
-        Some([most @ .., last]) => {
-            let most = most.join(", ");
-            format!("{most} and {last} are being moved nearer the middle.")
-        }
-    }
+pub fn rewired_said(who: &str, from: &str, to: &str) -> String {
+    format!("{who} is being given a link to {to} in place of the one to {from}.")
 }
 pub const LEGEND_RETIRING: &str = "Sound, on its way out";
 /// Said in the Lab while everything is as usual.

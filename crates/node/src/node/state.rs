@@ -22,7 +22,7 @@
 //! | a plan is taken | | | connections and routes | routes | |
 //! | time passes | | | reports; looks for whoever dropped out | reports; Left when nothing crosses it | |
 //! | tracks, watching, its own sound and pictures | kept for later | kept for later | carried out | refused | refused |
-//! | hand over, move, rebalance | refused | refused | carried out | refused | refused |
+//! | hand over, rewire | refused | refused | carried out | refused | refused |
 //!
 //! And what only one phase has a use for is kept in that phase, so that no other can
 //! come by it. Only a node on its way in,

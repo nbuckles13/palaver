@@ -142,6 +142,9 @@ pub struct Node<S, V> {
     surplus_links: bool,
     /// The alias the plan gives this node's microphone.
     mic_alias: Option<u64>,
+    /// The neighbour on the way to each node of the meeting, as last worked out: a
+    /// way is kept while it is still among the shortest.
+    ways: BTreeMap<ParticipantId, ParticipantId>,
     /// What the khef was last told about audio, so it is told again only on a change.
     audio: AudioPlan<ParticipantId>,
     /// The neighbours the khef last said audio is carried to and from: told in the
@@ -188,6 +191,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             mic_alias: None,
             audio: AudioPlan::default(),
             carried: BTreeSet::new(),
+            ways: BTreeMap::new(),
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
             watching: BTreeSet::new(),
@@ -282,26 +286,15 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
 
     // --- Starting ---
 
-    /// As conductor: move someone in the audio tree, for the sake of moving one. See
-    /// [`palaver_control::Node::move_someone`].
-    pub fn move_someone(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
+    /// As conductor: put another link in the place of one, for the sake of doing it.
+    /// See [`palaver_control::Node::rewire`].
+    pub fn rewire(&mut self, now: Timestamp) -> Option<[ParticipantId; 3]> {
         if !matches!(self.state, State::In(_)) {
             return None;
         }
-        let moved = self.control.move_someone(now);
+        let rewired = self.control.rewire(now);
         self.service(now);
-        moved
-    }
-
-    /// As conductor: rebalance the audio tree. See
-    /// [`palaver_control::Node::rebalance`].
-    pub fn rebalance(&mut self, now: Timestamp) -> Option<Vec<ParticipantId>> {
-        if !matches!(self.state, State::In(_)) {
-            return None;
-        }
-        let who = self.control.rebalance(now);
-        self.service(now);
-        who
+        rewired
     }
 
     /// How often this node's khef has given up something asked of a neighbour and
@@ -894,34 +887,75 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             .collect()
     }
 
-    /// For each node the overlay reaches from `me`, the neighbour of `me` on the way to it.
-    fn first_hops(overlay: &[Edge], me: &ParticipantId) -> BTreeMap<ParticipantId, ParticipantId> {
-        let beside = |at: &ParticipantId| -> Vec<ParticipantId> {
-            overlay
-                .iter()
-                .filter_map(|edge| {
-                    if edge.0 == *at {
-                        Some(edge.1.clone())
-                    } else if edge.1 == *at {
-                        Some(edge.0.clone())
-                    } else {
-                        None
+    /// For each node the links of `overlay` reach from `me`, the neighbour of `me` on
+    /// the way to it: one from which it is fewer links away than from here.
+    ///
+    /// Where several are, the one the way has gone by till now (`self.ways`) is kept,
+    /// so that a way does not turn because the plan changed somewhere else; before
+    /// any other, one the link to which is up. Which of the rest is by the node's id,
+    /// so that the ways to different nodes go by different neighbours.
+    fn first_hops(
+        &self,
+        overlay: &[Edge],
+        me: &ParticipantId,
+    ) -> BTreeMap<ParticipantId, ParticipantId> {
+        let mut beside: BTreeMap<&ParticipantId, Vec<&ParticipantId>> = BTreeMap::new();
+        for Edge(a, b) in overlay {
+            beside.entry(a).or_default().push(b);
+            beside.entry(b).or_default().push(a);
+        }
+        let far_from = |start: &ParticipantId| -> BTreeMap<&ParticipantId, usize> {
+            let Some((start, _)) = beside.get_key_value(start) else {
+                return BTreeMap::new();
+            };
+            let mut far = BTreeMap::from([(*start, 0_usize)]);
+            let mut edge = VecDeque::from([(*start, 0_usize)]);
+            while let Some((at, hops)) = edge.pop_front() {
+                for next in beside.get(at).into_iter().flatten() {
+                    if !far.contains_key(next) {
+                        far.insert(*next, hops.saturating_add(1));
+                        edge.push_back((*next, hops.saturating_add(1)));
                     }
-                })
-                .collect()
-        };
-        let mut hops = BTreeMap::new();
-        let mut edge: VecDeque<(ParticipantId, ParticipantId)> = beside(me)
-            .into_iter()
-            .map(|first| (first.clone(), first))
-            .collect();
-        while let Some((at, first)) = edge.pop_front() {
-            if at == *me || hops.contains_key(&at) {
-                continue;
+                }
             }
-            hops.insert(at.clone(), first.clone());
-            for further in beside(&at) {
-                edge.push_back((further, first.clone()));
+            far
+        };
+        let from_here = far_from(me);
+        let mut neighbours: Vec<&ParticipantId> = beside.get(me).cloned().unwrap_or_default();
+        neighbours.sort();
+        neighbours.dedup();
+        let from_each: Vec<BTreeMap<&ParticipantId, usize>> =
+            neighbours.iter().map(|near| far_from(near)).collect();
+        let mut hops = BTreeMap::new();
+        for (to, far) in from_here.iter().filter(|(to, _)| **to != me) {
+            let nearer: Vec<&ParticipantId> = neighbours
+                .iter()
+                .zip(&from_each)
+                .filter(|(_, theirs)| theirs.get(to).is_some_and(|f| f.saturating_add(1) == *far))
+                .map(|(near, _)| *near)
+                .collect();
+            let held = self.ways.get(*to).filter(|held| nearer.contains(held));
+            let up: Vec<&ParticipantId> = nearer
+                .iter()
+                .copied()
+                .filter(|near| self.links.contains_key(*near))
+                .collect();
+            let turn = to
+                .as_bytes()
+                .iter()
+                .map(|byte| usize::from(*byte))
+                .sum::<usize>();
+            let pick = |among: &[&'_ ParticipantId]| -> Option<ParticipantId> {
+                let at = turn.checked_rem(among.len())?;
+                among.get(at).map(|chosen| (*chosen).clone())
+            };
+            let held_up = held.filter(|held| self.links.contains_key(*held)).cloned();
+            let chosen = held_up
+                .or_else(|| pick(&up))
+                .or_else(|| held.cloned())
+                .or_else(|| pick(&nearer));
+            if let Some(chosen) = chosen {
+                hops.insert((*to).clone(), chosen);
             }
         }
         hops
@@ -989,15 +1023,19 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         &self,
         plan: &Plan,
         me: &ParticipantId,
-    ) -> (VideoPlan<ParticipantId>, Vec<VideoTrack>) {
+    ) -> (
+        VideoPlan<ParticipantId>,
+        Vec<VideoTrack>,
+        BTreeMap<ParticipantId, ParticipantId>,
+    ) {
         // A node that is leaving is not of the tree: what crossed it goes on crossing
         // it by the links on their way out, until the plan names none.
         let hops = if plan.member(me, &self.verifier).is_some() {
-            Self::first_hops(&plan.audio_overlay, me)
+            self.first_hops(&plan.audio_overlay, me)
         } else {
             let mut ways = plan.audio_overlay.clone();
             ways.extend(plan.audio_retiring.iter().cloned());
-            Self::first_hops(&ways, me)
+            self.first_hops(&ways, me)
         };
         let mut video = VideoPlan::default();
         let mut listed = Vec::new();
@@ -1038,7 +1076,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     .insert(assigned.alias, VideoRoute { name, from });
             }
         }
-        (video, listed)
+        (video, listed, hops)
     }
 
     /// Bring this node into line with the plan it holds, as far as its phase has it
@@ -1063,7 +1101,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         };
         let me = self.control.me().clone();
         let (audio, mic_alias) = self.audio_plan(plan, &me);
-        let (video, video_tracks) = self.video_plan(plan, &me);
+        let (video, video_tracks, ways) = self.video_plan(plan, &me);
+        self.ways = ways;
         self.mic_alias = mic_alias;
         if audio != self.audio {
             self.audio = audio.clone();

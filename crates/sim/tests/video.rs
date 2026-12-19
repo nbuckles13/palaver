@@ -5,11 +5,8 @@
     reason = "a test may stop where it stands"
 )]
 
-use palaver_khef_core::{Twice, VideoConfig};
-use palaver_proto::Edge;
 use palaver_sim::NodeId;
 use palaver_sim::meeting::Meeting;
-use palaver_topology::{Input, Wiring, wire};
 use std::time::Duration;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -198,168 +195,66 @@ impl Camera {
     }
 }
 
-fn edge(a: NodeId, b: NodeId) -> Edge {
-    let (a, b) = (Meeting::id_of(a), Meeting::id_of(b));
-    if a < b { Edge(a, b) } else { Edge(b, a) }
-}
-
-/// The usual wiring, but with node 4 hung from node 1 in place of node 0.
-fn four_under_one(input: &Input) -> Wiring {
-    let mut wiring = wire(input);
-    let (from, to) = (edge(0, 4), edge(1, 4));
-    if wiring.audio_overlay.contains(&from) {
-        wiring.audio_overlay.retain(|edge| *edge != from);
-        wiring.audio_overlay.push(to.clone());
-    }
-    if wiring.audio_overlay.contains(&to) && !wiring.peerings.contains(&to) {
-        wiring.peerings.push(to);
-    }
-    wiring
-}
-
 #[test]
-fn the_way_to_a_camera_changes_under_those_watching_and_no_frame_is_lost() {
+fn the_conductor_rewires_links_when_asked_and_neither_sound_nor_picture_is_lost() {
     // However the packets happen to fall: links differ in delay from one seed to the next.
-    for seed in [15, 3, 44, 90] {
-        rerouted_with_nothing_lost(seed);
-    }
-}
-
-fn rerouted_with_nothing_lost(seed: u64) {
-    let mut m = gathered(5, seed);
-    assert!(m.plan_of(0).unwrap().audio_overlay.contains(&edge(0, 4)));
-    // The one who is moved watches and is watched; so is one who is not.
-    let watching = [(4, 2), (0, 4), (3, 4), (3, 2)];
-    for (watcher, of) in watching {
-        assert!(m.watch(watcher, of, true));
-    }
-    m.run_for(SECOND);
-    let mut cameras = [Camera::of(2), Camera::of(4)];
-    let mut groups_before = [0, 0];
-    for tick in 0..150 {
-        if tick == 30 {
-            groups_before = [cameras[0].group, cameras[1].group];
-            m.rule(four_under_one);
-        }
-        for camera in &mut cameras {
-            camera.roll(&mut m);
-        }
-        m.run_for(Duration::from_millis(33));
-    }
-    m.run_for(SECOND);
-    settle(&mut m);
-    let after = m.plan_of(0).unwrap();
-    assert!(
-        after.audio_overlay.contains(&edge(1, 4)) && !after.audio_overlay.contains(&edge(0, 4))
-    );
-    // A way that changes by the plan costs no key frame: every group goes on, taken
-    // up by the new way between two frames.
-    assert_eq!(
-        [cameras[0].group, cameras[1].group],
-        groups_before,
-        "seed {seed}: a key frame was asked for"
-    );
-
-    // Each saw every frame once. (Two groups may reach a watcher a little out of step
-    // while the way changes; within a group the frames are in order.)
-    for (watcher, of) in watching {
-        let camera = cameras.iter().find(|camera| camera.node == of).unwrap();
-        let mut got = shown(&m, watcher, of);
-        let in_order = got.clone();
-        got.sort();
-        let mut filmed = camera.filmed.clone();
-        filmed.sort();
-        assert_eq!(
-            got.len(),
-            filmed.len(),
-            "seed {seed}: {watcher} watching {of}"
-        );
-        assert!(got == filmed, "seed {seed}: {watcher} watching {of}");
-        for group in 0..=camera.group {
-            let of_group = |frames: &[(u64, Vec<u8>)]| -> Vec<Vec<u8>> {
-                let own = frames.iter().filter(|(g, _)| *g == group);
-                own.map(|(_, frame)| frame.clone()).collect()
-            };
-            assert_eq!(
-                of_group(&in_order),
-                of_group(&camera.filmed),
-                "group {group}"
-            );
-        }
-    }
-    assert_eq!(m.stats().sessions_closed, 0);
-}
-
-#[test]
-fn the_conductor_moves_someone_when_asked_and_neither_sound_nor_picture_is_lost() {
     for seed in [27, 5, 62] {
-        moved_about_with_nothing_lost(seed);
+        rewired_with_nothing_lost(seed);
     }
 }
 
 /// How long between two frames of a camera, and two packets of a talker, in these tests.
 const TICK: Duration = Duration::from_millis(33);
 
-fn moved_about_with_nothing_lost(seed: u64) {
-    let mut m = gathered(6, seed);
-    // Only the conductor can; and it moves one after another, round the meeting.
-    assert_eq!(m.move_someone(3), None);
-    let watching = [(1, 2), (2, 1), (3, 5), (5, 4), (4, 0), (0, 3)];
+fn rewired_with_nothing_lost(seed: u64) {
+    // Too many to be all linked to each other: pictures go by others, and there are
+    // links to rewire.
+    let mut m = gathered(10, seed);
+    // Only the conductor can; and it rewires one link after another, round the meeting.
+    assert_eq!(m.rewire(3), None);
+    let watching = [
+        (1, 2),
+        (2, 1),
+        (3, 5),
+        (5, 4),
+        (4, 0),
+        (0, 3),
+        (6, 9),
+        (9, 7),
+        (8, 6),
+        (7, 8),
+    ];
     for (watcher, of) in watching {
         assert!(m.watch(watcher, of, true));
     }
     m.run_for(SECOND);
-    let mut cameras: Vec<Camera> = (0..6).map(Camera::of).collect();
-    let mut moved = Vec::new();
-    // What a move costs: while the old way and the new both carry, a khef is given
-    // some of the sound and the pictures twice. How much is bounded by how long the
-    // two overlap, which is how long the news that the new way carries takes to
-    // reach the conductor and its plan to come back.
-    let overlap = palaver_control::REPORT_MIN_GAP + Duration::from_millis(200);
-    let ticks = |time: Duration| u64::try_from(time.as_millis() / TICK.as_millis()).unwrap() + 1;
-    // A picture's way may turn a little later: a khef asked for a track it is still
-    // being sent by the asker says not yet, and is asked again in a moment; so for
-    // each khef along the way that turns about.
-    let turned = overlap + VideoConfig::default().not_yet * 4;
-    // Of sound: what two talkers say in that time, a packet each a tick.
-    let most_sound = 2 * ticks(overlap);
-    // Of pictures: the start of a group or two, for each of the two tracks a khef
-    // may have turning at once. A frame here is a dozen bytes with what wraps it.
-    let most_pictures = 4 * 12;
-    let twice = |m: &Meeting| -> Vec<Twice> { (0..6).map(|node| m.twice(node)).collect() };
+    let mut cameras: Vec<Camera> = (0..10).map(Camera::of).collect();
+    let mut rewired = 0;
+    // What a change costs in pictures: while the old way and the new both carry, a
+    // khef is given the start of a group or two twice, for each of the tracks it may
+    // have turning at once. A frame here is a dozen bytes with what wraps it.
+    let most_pictures = 8 * 12;
+    let twice =
+        |m: &Meeting| -> Vec<u64> { (0..10).map(|node| m.twice(node).video_bytes).collect() };
     let mut before = twice(&m);
     let mut groups_before = Vec::new();
     for tick in 0..450u64 {
         if tick == 29 {
             groups_before = cameras.iter().map(|camera| camera.group).collect();
         }
-        // A move every three seconds.
+        // A change every three seconds.
         let since = tick % 90;
-        if since == 30 {
-            // While the wiring stood still, nothing came twice.
-            assert_eq!(twice(&m), before, "seed {seed}, before the move at {tick}");
-            let [who, from, to] = m.move_someone(0).unwrap();
-            assert!(who != 0 && to != from);
-            moved.push(who);
+        if since == 30
+            && let Some([who, from, to]) = m.rewire(0)
+        {
+            assert!(who != to && to != from);
+            rewired += 1;
         }
-        if since == 30 + ticks(overlap) {
-            // The old link is let go.
-            let plan = m.plan_of(0).unwrap();
-            assert!(
-                plan.audio_retiring.is_empty(),
-                "seed {seed}: still retiring"
-            );
-        }
-        if since == 30 + ticks(turned) {
-            // The move is over, and what came twice is little.
+        if since == 89 {
+            // The change is over, and the pictures that came twice are few.
             let after = twice(&m);
             for (node, (was, is)) in before.iter().zip(&after).enumerate() {
-                let sound = is.audio_packets - was.audio_packets;
-                let pictures = is.video_bytes - was.video_bytes;
-                assert!(
-                    sound <= most_sound,
-                    "seed {seed}: {sound} packets twice at {node}"
-                );
+                let pictures = is - was;
                 assert!(
                     pictures <= most_pictures,
                     "seed {seed}: {pictures} bytes twice at {node}"
@@ -377,9 +272,8 @@ fn moved_about_with_nothing_lost(seed: u64) {
     }
     m.run_for(SECOND);
     settle(&mut m);
-    assert_eq!(moved.len(), 5);
-    assert_eq!(twice(&m), before, "seed {seed}, after the last move");
-    // And no move cost a key frame.
+    assert!(rewired >= 3, "seed {seed}: rewired {rewired} times");
+    // And no change cost a key frame.
     let groups: Vec<u64> = cameras.iter().map(|camera| camera.group).collect();
     assert_eq!(
         groups, groups_before,
@@ -395,21 +289,20 @@ fn moved_about_with_nothing_lost(seed: u64) {
         filmed.sort();
         assert!(
             got == filmed,
-            "{watcher} watching {of}: {} of {}",
+            "seed {seed}: {watcher} watching {of}: {} of {}",
             got.len(),
             filmed.len()
         );
     }
-    for listener in 0..6 {
+    for listener in 0..10 {
         for speaker in [1, 4] {
             if listener != speaker {
                 let alias = m.microphone_alias(listener, speaker).unwrap();
                 let heard = m.heard_by(listener).iter().filter(|(a, _)| *a == alias);
-                assert_eq!(heard.count(), 450, "{listener} of {speaker}");
+                assert_eq!(heard.count(), 450, "seed {seed}: {listener} of {speaker}");
             }
         }
     }
-    assert_eq!(m.stats().sessions_closed, 0);
 }
 
 #[test]

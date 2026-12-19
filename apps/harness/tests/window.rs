@@ -1259,28 +1259,20 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     assert!(desk.shows("Duplicate data: audio 12 packets (240 ms) · video 34 kB"));
     desk.click("Lab");
     // Bo conducts: the button is there, and says why it cannot be pressed.
-    assert!(desk.shows(words::MOVE_SOMEONE));
-    assert!(desk.shows(&words::move_not_here(Some("Bo"))));
-    desk.click(words::MOVE_SOMEONE);
+    assert!(desk.shows(words::REWIRE));
+    assert!(desk.shows(&words::conductor_only(Some("Bo"))));
+    desk.click(words::REWIRE);
     assert!(desk.order().is_none());
     // Ana conducts: it asks, and what came of it is said under it.
     desk.show(|view| wired(view, true));
-    assert!(!desk.shows(&words::move_not_here(Some("Bo"))));
-    desk.click(words::MOVE_SOMEONE);
-    assert!(matches!(desk.order(), Some(Order::Move)));
-    let said = words::moved_said("Cy", "Bo", "Ana");
-    desk.show(|view| view.moved = Some(said.clone()));
-    assert!(desk.shows(&said));
-    // And beside it, to have the whole tree put in shape.
-    desk.click(words::REBALANCE);
-    assert!(matches!(desk.order(), Some(Order::Rebalance)));
-    let who = [String::from("Cy"), String::from("Dee"), String::from("Eve")];
+    assert!(!desk.shows(&words::conductor_only(Some("Bo"))));
+    desk.click(words::REWIRE);
+    assert!(matches!(desk.order(), Some(Order::Rewire)));
+    let said = words::rewired_said("Cy", "Bo", "Ana");
     assert_eq!(
-        words::rebalanced_said(Some(&who[..1])),
-        "Cy is being moved nearer the middle."
+        said,
+        "Cy is being given a link to Ana in place of the one to Bo."
     );
-    let said = words::rebalanced_said(Some(&who));
-    assert_eq!(said, "Cy, Dee and Eve are being moved nearer the middle.");
     desk.show(|view| view.moved = Some(said.clone()));
     assert!(desk.shows(&said));
     // And to have whoever is next conduct instead.

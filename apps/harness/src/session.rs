@@ -55,10 +55,8 @@ pub enum Order {
     Mute(bool),
     /// Another microphone or speaker was chosen: start the sound again on it.
     Devices,
-    /// As conductor: move someone in the meeting's wiring, to see that nothing is lost.
-    Move,
-    /// As conductor: hang everyone at the edge of the wiring nearer its middle.
-    Rebalance,
+    /// As conductor: put another link in the place of one, to see that nothing is lost.
+    Rewire,
     /// As conductor: ask whoever is next to conduct in this machine's place.
     HandOver,
     Leave,
@@ -929,15 +927,8 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             let said = reach(participant, &text).await;
             set(view, |view| view.notice = Some(said));
         }
-        Order::Move => {
-            let said = move_someone(participant).await;
-            set(view, |view| view.moved = Some(said));
-        }
-        Order::Rebalance => {
-            let who = participant.control().rebalance().await;
-            let name_of = name_in(&participant.control().status().borrow());
-            let who: Option<Vec<String>> = who.map(|who| who.iter().map(name_of).collect());
-            let said = crate::words::rebalanced_said(who.as_deref());
+        Order::Rewire => {
+            let said = rewire(participant).await;
             set(view, |view| view.moved = Some(said));
         }
         Order::HandOver => {
@@ -964,13 +955,15 @@ fn name_in(status: &Status) -> impl Fn(&ParticipantId) -> String + use<> {
     }
 }
 
-/// As conductor, move someone in the meeting's wiring; what to say came of it.
-async fn move_someone(participant: &Participant) -> String {
-    let moved = participant.control().move_someone().await;
+/// As conductor, put another link in the place of one; what to say came of it.
+async fn rewire(participant: &Participant) -> String {
+    let rewired = participant.control().rewire().await;
     let name_of = name_in(&participant.control().status().borrow());
-    moved.map_or_else(
-        || String::from(crate::words::NO_MOVE),
-        |[who, from, to]| crate::words::moved_said(&name_of(&who), &name_of(&from), &name_of(&to)),
+    rewired.map_or_else(
+        || String::from(crate::words::NO_REWIRE),
+        |[who, from, to]| {
+            crate::words::rewired_said(&name_of(&who), &name_of(&from), &name_of(&to))
+        },
     )
 }
 

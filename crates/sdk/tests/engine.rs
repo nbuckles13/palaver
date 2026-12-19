@@ -148,7 +148,7 @@ async fn three_nodes_form_a_meeting_and_agree_on_the_plan() {
         // Each knows who conducts, and how the meeting is wired.
         assert_eq!(status.conducts, Some(members[0].id()));
         assert_eq!(status.peerings.len(), 3, "three nodes, each joined to both");
-        assert_eq!(status.audio_tree.len(), 2, "a tree of three has two links");
+        assert_eq!(status.audio_tree.len(), 3, "three are linked each to each");
         assert!(
             status
                 .audio_tree

@@ -85,13 +85,13 @@ fn two_halves_cut_apart_are_two_meetings_and_one_again_when_they_can_be() {
 #[test]
 fn those_cut_off_together_with_no_link_between_them_find_each_other_at_once() {
     for seed in [61, 62, 63] {
-        let mut m = gathered(12, seed);
+        let mut m = gathered(16, seed);
         // A dial nobody answers is long in giving up, as on a real network.
         m.dial_timeout = 10 * SECOND;
         // Four of whom no two hold a link to each other are cut off together: each
         // is alone, and none of them conducts or is looked for by one who does.
         let mut piece: Vec<u32> = Vec::new();
-        for node in 1..12 {
+        for node in 1..16 {
             let links = m.links_of(node);
             if piece.len() < 4 && piece.iter().all(|other| !links.contains(other)) {
                 piece.push(node);
@@ -552,8 +552,8 @@ impl Run {
             }
             6 => {
                 if let Some(conductor) = self.m.conductor_of(someone) {
-                    let moved = self.m.move_someone(conductor);
-                    self.note(&format!("{conductor} moves someone: {moved:?}"));
+                    let moved = self.m.rewire(conductor);
+                    self.note(&format!("{conductor} rewires a link: {moved:?}"));
                 }
             }
             _ => {
@@ -616,9 +616,9 @@ impl Run {
         self.note(&format!("one meeting again, {took:?} on"));
         self.a_voice_reaches_everyone();
         self.pictures_reach_whoever_watches();
-        let stamp = self.m.settled().unwrap().stamp;
+        let stamp = self.settled_soon().unwrap().stamp;
         self.pass(10 * SECOND);
-        match self.m.settled().map(|plan| plan.stamp) {
+        match self.settled_soon().map(|plan| plan.stamp) {
             Ok(now) if now.term == stamp.term => {}
             Ok(now) => self.fail(&format!("the term went from {stamp:?} to {now:?}")),
             Err(why) => self.fail(&format!("it did not stay one meeting: {why}")),
@@ -647,6 +647,19 @@ impl Run {
     }
 
     /// Whether the meeting has settled, with nobody still on their way out of it.
+    /// The plan the meeting is settled on, now or within a few seconds: a meeting that
+    /// is one goes on being rewired a link at a time, and between a plan and the links
+    /// it asks for there is a moment.
+    fn settled_soon(&mut self) -> Result<palaver_proto::Plan, String> {
+        for _ in 0..100 {
+            if let Ok(plan) = self.m.settled() {
+                return Ok(plan.clone());
+            }
+            self.pass(Duration::from_millis(50));
+        }
+        self.m.settled().cloned()
+    }
+
     fn one_meeting(&self) -> Result<(), String> {
         let live = self.m.live();
         if let Some(node) = live.into_iter().find(|node| self.m.leaving(*node)) {
