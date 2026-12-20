@@ -24,6 +24,7 @@
 //! the endpoint's business: wrap it in [`palaver_net::admission::Admitted`] and only
 //! holders of the meeting secret get that far.
 
+use crate::rates::Minute;
 use bytes::Bytes;
 use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind};
 pub use palaver_khef_core::{Afresh, Twice};
@@ -34,7 +35,9 @@ use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
 };
 use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Phase, Succession, VideoTrack};
-use palaver_proto::{Edge, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp};
+use palaver_proto::{
+    Edge, LinkRates, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
@@ -64,6 +67,8 @@ const ANSWER_DELAY: Duration = Duration::from_millis(200);
 /// enough that a router along the way still remembers its last try when the other end
 /// starts to dial back.
 const KNOCK_PAUSE: Duration = Duration::from_secs(1);
+/// How often what each link has carried is taken, for the report.
+const MEASURE_EVERY: Duration = Duration::from_secs(1);
 
 /// What the engine is told once, at start.
 #[derive(Debug, Clone)]
@@ -140,6 +145,18 @@ pub struct Status {
     /// Where the node stands with its meeting: told nothing yet, joining, in,
     /// leaving, or gone, when it may be stopped.
     pub phase: Phase,
+}
+
+/// What one node says of itself to the meeting.
+///
+/// How much it can upload in all, in kbit/s (nothing for not said), and what each of
+/// its links has carried over the last minute, by the peer. A link it has not
+/// measured yet is not listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub node: ParticipantId,
+    pub upload: u64,
+    pub links: Vec<(ParticipantId, LinkRates)>,
 }
 
 /// How one connection is faring, as its transport measures it.
@@ -238,6 +255,8 @@ enum Command {
     Rewire(oneshot::Sender<Option<[ParticipantId; 3]>>),
     HandOver(oneshot::Sender<Option<ParticipantId>>),
     LinkCeiling(u64, oneshot::Sender<Option<u64>>),
+    Upload(u64),
+    Told(oneshot::Sender<Vec<Told>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
         group: u64,
@@ -434,6 +453,8 @@ impl Engine {
             next_number: 0,
             inputs,
             started: Instant::now(),
+            minutes: BTreeMap::new(),
+            measured: Instant::now(),
             audio_out,
             video_out,
             video_wake: Arc::clone(&video_wake),
@@ -597,6 +618,23 @@ impl Controller {
     #[must_use]
     pub fn status(&self) -> watch::Receiver<Status> {
         self.status.clone()
+    }
+
+    /// Say how much this node can upload in all, in kbit/s; nothing for not known.
+    /// The meeting is told in its next report.
+    pub async fn set_upload(&self, upload: u64) {
+        let _ = self.commands.send(Command::Upload(upload)).await;
+    }
+
+    /// What every node of the meeting says it can upload and its links have carried
+    /// over the last minute, this node first. What the others say is as old as their
+    /// last report: up to half a minute. Empty once the node has stopped.
+    pub async fn told(&self) -> Vec<Told> {
+        let (answer, answered) = oneshot::channel();
+        if self.commands.send(Command::Told(answer)).await.is_err() {
+            return Vec::new();
+        }
+        answered.await.unwrap_or_default()
     }
 
     /// How each connection is faring at the moment. These change all the time, so they
@@ -783,6 +821,9 @@ struct Run<E: Endpoint> {
     next_number: u64,
     inputs: mpsc::Sender<Input<E::Connection>>,
     started: Instant,
+    /// What each link has carried, taken a second apart; and when last.
+    minutes: BTreeMap<ParticipantId, Minute>,
+    measured: Instant,
     audio_out: mpsc::Sender<AudioIn>,
     video_out: mpsc::UnboundedSender<VideoIn>,
     video_wake: Arc<OnceLock<Wake>>,
@@ -804,6 +845,8 @@ impl<E: Endpoint> Run<E> {
         mut camera: mpsc::UnboundedReceiver<Command>,
         mut inputs: mpsc::Receiver<Input<E::Connection>>,
     ) {
+        let mut second = tokio::time::interval(MEASURE_EVERY);
+        second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let now = self.now();
             let wake = self.node.next_wake(now).map(|at| {
@@ -824,6 +867,7 @@ impl<E: Endpoint> Run<E> {
                     let now = self.now();
                     self.node.poll(now);
                 }
+                _ = second.tick() => self.measure(),
             }
             self.carry_out();
         }
@@ -868,6 +912,29 @@ impl<E: Endpoint> Run<E> {
             .collect()
     }
 
+    /// Take what each link has carried since last time, for the report.
+    fn measure(&mut self) {
+        let over = self.measured.elapsed();
+        self.measured = Instant::now();
+        let gauges = self.link_gauges();
+        self.minutes
+            .retain(|peer, _| gauges.iter().any(|gauge| gauge.peer == *peer));
+        let mut rates = BTreeMap::new();
+        for gauge in gauges {
+            let minute = self.minutes.entry(gauge.peer.clone()).or_default();
+            minute.note(
+                gauge.bytes_sent,
+                gauge.passed_on,
+                gauge.bytes_received,
+                over,
+            );
+            if let Some(told) = minute.rates() {
+                rates.insert(gauge.peer, told);
+            }
+        }
+        self.node.set_link_rates(rates);
+    }
+
     fn command(&mut self, command: Command) {
         let now = self.now();
         match command {
@@ -886,6 +953,19 @@ impl<E: Endpoint> Run<E> {
             }
             Command::LinkCeiling(links, answer) => {
                 let _ = answer.send(self.node.set_link_ceiling(links, now));
+            }
+            Command::Upload(upload) => self.node.set_upload(upload, now),
+            Command::Told(answer) => {
+                let told = self.node.told_rates(now).into_iter();
+                let told = told.map(|(node, upload, links)| Told {
+                    node,
+                    upload,
+                    links: links
+                        .into_iter()
+                        .filter_map(|link| Some((link.peer, link.rates?)))
+                        .collect(),
+                });
+                let _ = answer.send(told.collect());
             }
             Command::Links(answer) => {
                 // Whoever asked may have gone.

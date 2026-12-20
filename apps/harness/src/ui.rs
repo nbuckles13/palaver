@@ -2260,6 +2260,9 @@ impl Window {
             }
             Some(details::Ask::Rewire) => self.session.order(Order::Rewire),
             Some(details::Ask::HandOver) => self.session.order(Order::HandOver),
+            Some(details::Ask::Upload(kilobits)) => {
+                self.session.order(Order::Upload(kilobits));
+            }
             Some(details::Ask::LinkCeiling(links)) => {
                 self.session.order(Order::LinkCeiling(links));
             }

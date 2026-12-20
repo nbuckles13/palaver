@@ -19,10 +19,10 @@ use palaver_media::Channels;
 use palaver_net::quic::QuicOptions;
 use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
-use palaver_proto::{ParticipantId, Secret, Ticket};
+use palaver_proto::{LinkRates, ParticipantId, Secret, Ticket};
 use palaver_sdk::{
     Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, SEEK_FOR, Status,
-    Twice, entry_points,
+    Told, Twice, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -61,6 +61,8 @@ pub enum Order {
     HandOver,
     /// As conductor: give everyone so many links at most.
     LinkCeiling(u64),
+    /// Say how much this machine can upload, in kbit/s.
+    Upload(u64),
     Leave,
 }
 
@@ -176,6 +178,10 @@ pub struct Details {
     pub shown: Vec<PictureLine>,
     /// Who conducts, and how the meeting is wired.
     pub map: Map,
+    /// Every link of the meeting as the machine at one end of it measures it, this
+    /// machine's own first; and what this machine says it can upload, in kbit/s.
+    pub meeting_links: Vec<MeetingLink>,
+    pub upload: u64,
     /// The sound that comes to this machine by a second way: in kbit/s, in hundredths
     /// of the sound that arrives, and in hundredths of all that arrives.
     pub twice_sound: (u32, u32, u32),
@@ -354,6 +360,8 @@ struct Gauges {
     wall: Option<Arc<Wall>>,
     /// What has come to this node twice, when last asked.
     twice: Twice,
+    /// What every node says of its links and its upload, when last asked.
+    told: Vec<Told>,
     /// Every name the meeting has had for anyone: whoever is gone is still named.
     names: BTreeMap<ParticipantId, String>,
     /// How many changes of conductor have been noted, and what they were.
@@ -491,6 +499,7 @@ impl Gauges {
             history: History::default(),
             began: tokio::time::Instant::now(),
             twice: Twice::default(),
+            told: Vec::new(),
             names: BTreeMap::new(),
             succeeded: 0,
             changes: Vec::new(),
@@ -812,6 +821,33 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
 }
 
 /// Bring the view up to date with what the node and the sound report.
+/// One link of the meeting as the machine `from` measures it over the last minute,
+/// with what that machine says it can upload, in kbit/s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingLink {
+    pub from: String,
+    pub to: String,
+    pub rates: LinkRates,
+    pub upload: u64,
+}
+
+fn meeting_links(told: &[Told], name_of: impl Fn(&ParticipantId) -> String) -> Vec<MeetingLink> {
+    let links = told.iter().flat_map(|node| {
+        let from = name_of(&node.node);
+        node.links
+            .iter()
+            .map(move |(peer, rates)| (from.clone(), peer, *rates, node.upload))
+    });
+    links
+        .map(|(from, peer, rates, upload)| MeetingLink {
+            from,
+            to: name_of(peer),
+            rates,
+            upload,
+        })
+        .collect()
+}
+
 fn refresh(
     view: &Mutex<View>,
     participant: &Participant,
@@ -877,6 +913,8 @@ fn refresh(
         sent: gauges.history.sent(),
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of),
+        meeting_links: meeting_links(&gauges.told, name_of),
+        upload: gauges.told.first().map_or(0, |own| own.upload),
         twice_sound: gauges.history.again(),
         twice_pictures: gauges.twice.video_bytes,
         afresh: (
@@ -944,6 +982,7 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             let said = rewire(participant).await;
             set(view, |view| view.moved = Some(said));
         }
+        Order::Upload(kilobits) => participant.control().set_upload(kilobits).await,
         Order::LinkCeiling(links) => {
             let given = participant.control().set_link_ceiling(links).await;
             let said = crate::words::link_ceiling_said(given);
@@ -1192,6 +1231,7 @@ async fn meeting<W: World>(
             });
         }
         gauges.twice = participant.control().twice().await;
+        gauges.told = participant.control().told().await;
         refresh(
             view,
             &participant,

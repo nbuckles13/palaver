@@ -16,7 +16,8 @@ pub use names::{
 };
 pub use plan::{AssignedTrack, Edge, Member, Plan, PlanStamp};
 pub use report::{
-    Link, MAX_ADDRESSES, MAX_NAME_BYTES, MAX_TRACKS, MAX_WATCHING, Report, advertisable,
+    Link, LinkRates, MAX_ADDRESSES, MAX_NAME_BYTES, MAX_TRACKS, MAX_WATCHING, Report, Span,
+    advertisable,
 };
 pub use sensitive::{Redacted, Secret};
 pub use sign::{PublicKey, SIGNATURE_BYTES, Signature, Signer, Verifier};

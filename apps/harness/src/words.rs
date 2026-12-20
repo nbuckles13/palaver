@@ -803,6 +803,63 @@ pub fn link_ceiling_said(set: Option<u64>) -> String {
     )
 }
 
+/// The Lab's way to say what this machine can upload, and what it is for.
+pub const UPLOAD: &str = "This machine can upload";
+pub const UPLOAD_SAID: &str = "How much this machine's connection carries upward in all. The meeting is told, and it is shown with every link in the Network tab. Nothing is done with it yet: it is to be what decides how many links a machine is given and how much it passes on for others.";
+pub const LESS: &str = "Lower";
+pub const MORE: &str = "Higher";
+/// What can be said, in kbit/s; nothing is "not said".
+pub const UPLOAD_STEPS: [u64; 9] = [0, 1_000, 2_000, 3_500, 5_000, 8_000, 12_000, 20_000, 50_000];
+/// The step below and the step above what is said now.
+#[must_use]
+pub fn upload_steps(now: u64) -> (Option<u64>, Option<u64>) {
+    let below = UPLOAD_STEPS.iter().rev().find(|step| **step < now);
+    let above = UPLOAD_STEPS.iter().find(|step| **step > now);
+    (below.copied(), above.copied())
+}
+/// What a machine can upload, as it is shown.
+#[must_use]
+pub fn upload_shown(kilobits: u64) -> String {
+    match kilobits {
+        0 => String::from("not said"),
+        n if n % 1000 == 0 => format!("{} Mbit/s", n / 1000),
+        n => format!("{}.{} Mbit/s", n / 1000, n % 1000 / 100),
+    }
+}
+/// What a press would say.
+#[must_use]
+pub fn upload_to(kilobits: u64) -> String {
+    format!("Say: {}", upload_shown(kilobits))
+}
+
+/// The least, the mean and the most of a rate over the last minute, in one cell.
+#[must_use]
+pub fn span_cell(least: u32, mean: u32, most: u32) -> String {
+    format!("{least} / {mean} / {most}")
+}
+pub const MEETING_LINKS: &str = "Every link of the meeting, over the last minute";
+pub const MEETING_LINKS_UNITS: &str = "Least / mean / most, in kbit/s, as the machine in From measures it. What others say is as old as their last word to the meeting: up to half a minute.";
+pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
+    (
+        "From",
+        "The machine that measured: each link is listed twice, once from each end.",
+    ),
+    ("To", "The machine at the other end of the link."),
+    (
+        "Up",
+        "Everything From sent to To: sound, pictures and what keeps the meeting together.",
+    ),
+    (
+        "For others",
+        "The part of Up that is other people's sound and pictures, which From passed on.",
+    ),
+    ("Down", "Everything From received from To."),
+    (
+        "Can upload",
+        "How much From says its connection carries upward in all. Set in the Lab on that machine.",
+    ),
+];
+
 pub const HAND_OVER: &str = "Hand over conducting";
 pub const HAND_OVER_SAID: &str = "Asks whoever is next to conduct the meeting in your client's place. Nothing of the wiring changes and nothing should be heard or seen of it.";
 
@@ -1677,6 +1734,22 @@ mod tests {
         );
         assert_eq!(usual_kbit(Some((640, 360)), 0), 500);
         assert_eq!(usual_kbit(None, 0), 1500);
+    }
+
+    #[test]
+    fn what_a_machine_can_upload_is_said_a_step_at_a_time() {
+        assert_eq!(
+            upload_steps(0),
+            (None, Some(1_000)),
+            "nothing is not said, and the least to say"
+        );
+        assert_eq!(upload_steps(3_500), (Some(2_000), Some(5_000)));
+        assert_eq!(upload_steps(50_000), (Some(20_000), None));
+        assert_eq!(upload_shown(0), "not said");
+        assert_eq!(upload_shown(8_000), "8 Mbit/s");
+        assert_eq!(upload_shown(3_500), "3.5 Mbit/s");
+        assert_eq!(upload_to(1_000), "Say: 1 Mbit/s");
+        assert_eq!(span_cell(40, 900, 2_400), "40 / 900 / 2400");
     }
 
     #[test]

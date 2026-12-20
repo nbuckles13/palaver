@@ -18,8 +18,8 @@
 //! Sans-IO: the caller hands in received objects and the current time, and asks what to send.
 
 use palaver_proto::{
-    AssignedTrack, DecodeError, Edge, Link, MediaTrack, MeetingTag, Member, ParticipantId, Plan,
-    PlanStamp, Redacted, Report, Signer, Timestamp, Verifier,
+    AssignedTrack, DecodeError, Edge, Link, LinkRates, MediaTrack, MeetingTag, Member,
+    ParticipantId, Plan, PlanStamp, Redacted, Report, Signer, Timestamp, Verifier,
 };
 pub use palaver_topology::Rule;
 use palaver_topology::{
@@ -185,6 +185,10 @@ pub struct Node<S, V> {
     /// A tree to start the next plan from in place of the one in force: how a move
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
+    /// What each link has carried of late, and what this node can upload in all, in
+    /// kbit/s: told in the report.
+    rates: BTreeMap<ParticipantId, LinkRates>,
+    upload: u64,
     /// As conductor: each link on its way out, with the first plan that said so.
     retired: Vec<(Edge, PlanStamp)>,
     moves: usize,
@@ -260,6 +264,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             barred: BTreeMap::new(),
             nudge: None,
             retired: Vec::new(),
+            rates: BTreeMap::new(),
+            upload: 0,
             moves: 0,
             ceiling_asked: None,
             conducting: None,
@@ -471,6 +477,42 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             }
         }
         seen
+    }
+
+    /// Tell the node what its links have carried over the last minute. It is told in
+    /// the next report there is another reason to send, and is none itself: it moves
+    /// all the time, and a report goes round the whole meeting.
+    pub fn set_rates(&mut self, rates: BTreeMap<ParticipantId, LinkRates>) {
+        self.rates = rates;
+    }
+
+    /// Tell the node how much it can upload in all, in kbit/s; nothing for not known.
+    /// A change is reported at once.
+    pub const fn set_upload(&mut self, upload: u64) {
+        if upload != self.upload {
+            self.stirred = true;
+            self.upload = upload;
+            self.changed = true;
+        }
+    }
+
+    /// This node's links as the report tells them: with what each has carried.
+    fn links_told(&self) -> Vec<Link> {
+        let links = self.view.links.iter().map(|link| Link {
+            rates: self.rates.get(&link.peer).copied(),
+            ..link.clone()
+        });
+        links.collect()
+    }
+
+    /// What every node says its links have carried and how much it can upload, this
+    /// node's own first: for whoever looks at the meeting as a whole.
+    pub fn told_rates(&self, now: Timestamp) -> Vec<(ParticipantId, u64, Vec<Link>)> {
+        let own = (self.me.clone(), self.upload, self.links_told());
+        let theirs = self
+            .fresh(now)
+            .map(|(id, report)| (id.clone(), report.upload, report.links.clone()));
+        core::iter::once(own).chain(theirs).collect()
     }
 
     /// Tell the node what its links and addresses are now. A change is reported at once.
@@ -1161,12 +1203,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             name: self.config.name.clone(),
             applied_plan: self.plan.as_ref().map(|plan| plan.stamp),
             follows: self.plan.as_ref().map(|plan| plan.conductor.clone()),
-            links: self.view.links.clone(),
+            links: self.links_told(),
             unreachable: self.view.unreachable.clone(),
             addresses: self.view.addresses.clone(),
             tracks: self.view.tracks.clone(),
             watching: self.view.watching.clone(),
             leaving: self.says_leaving(),
+            upload: self.upload,
         };
         if let Parting::Leaving { said } = &mut self.parting {
             *said = report.leaving;
@@ -1357,6 +1400,7 @@ mod tests {
                 hidden: None,
                 audio: false,
                 pictures: false,
+                rates: None,
             }],
             addresses: vec![Redacted::new("192.168.1.5:4433".parse().unwrap())],
             ..LocalView::default()
@@ -1570,6 +1614,7 @@ mod tests {
             hidden: None,
             audio: true,
             pictures: false,
+            rates: None,
         }
     }
 
@@ -1633,6 +1678,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn what_a_link_carried_is_told_with_the_next_report_and_is_no_reason_for_one() {
+        let [mut c, mut j, _] = three();
+        drain(&mut j, at(300));
+        let rates = LinkRates {
+            up: palaver_proto::Span {
+                least: 10,
+                mean: 200,
+                most: 900,
+            },
+            ..LinkRates::default()
+        };
+        j.set_rates(BTreeMap::from([(id_of(1), rates)]));
+        assert!(drain(&mut j, at(2_000)).is_empty(), "it moves all the time");
+        // What it can upload is another matter: that is said once, and at once.
+        j.set_upload(8_000);
+        report(&mut j, &mut c, at(2_100));
+        let told = c.told_rates(at(2_100));
+        let (_, upload, links) = told.iter().find(|(id, ..)| *id == id_of(2)).unwrap();
+        assert_eq!(*upload, 8_000);
+        assert_eq!(links[0].rates, Some(rates));
+        // And the conductor's own are there, first, with nothing measured yet.
+        assert_eq!(told[0].0, id_of(1));
+        assert!(told[0].2.iter().all(|link| link.rates.is_none()));
+        // Told again, the same: nothing to say.
+        j.set_upload(8_000);
+        assert!(drain(&mut j, at(3_000)).is_empty());
     }
 
     #[test]
