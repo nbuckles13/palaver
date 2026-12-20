@@ -575,6 +575,18 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// The neighbours pictures are taken from: a track comes to this khef from each, or
+    /// still does while it turns to another way.
+    #[must_use]
+    pub fn pictures_taken_from(&self) -> BTreeSet<N> {
+        let ways = self.watching.values().flat_map(|watched| {
+            let now = watched.upstream.as_ref().map(|(peer, _)| peer);
+            now.into_iter()
+                .chain(watched.leaving.as_ref().map(|(peer, _)| peer))
+        });
+        ways.cloned().collect()
+    }
+
     /// Whether a neighbour is being sent pictures that are not this node's own client's:
     /// it asked for a track that comes to this khef from another neighbour. Such a
     /// track would stop for it, until it had found another way, if this node went.

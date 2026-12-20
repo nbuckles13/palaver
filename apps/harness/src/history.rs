@@ -379,9 +379,10 @@ pub struct History {
     spoken: SpokenLine,
     spoken_past: Track,
     /// The bytes of sound that had come already by another way, and what they come
-    /// to: in kbit/s, and in hundredths of all that arrives.
+    /// to: in kbit/s, in hundredths of the sound that arrives, and of all that does.
     again: Since,
-    again_now: (u32, u32),
+    sound_arrived: Since,
+    again_now: (u32, u32, u32),
     voices: BTreeMap<u64, Voice>,
     links: BTreeMap<ParticipantId, Link>,
     /// The sizes of this machine's camera, by what each is called.
@@ -552,10 +553,12 @@ impl History {
             link.up_past.push(Some(link.line.up));
             link.down_past.push(Some(link.line.down));
         }
-        let again = kilobits(self.again.take(), over);
+        let (again, sound) = (self.again.take(), self.sound_arrived.take());
+        let of_sound = again.saturating_mul(100).checked_div(sound).unwrap_or(0);
+        let again = kilobits(again, over);
         let arrives: u32 = self.links.values().map(|link| link.line.down).sum();
-        let share = again.saturating_mul(100).checked_div(arrives).unwrap_or(0);
-        self.again_now = (again, share.min(100));
+        let of_all = again.saturating_mul(100).checked_div(arrives).unwrap_or(0);
+        self.again_now = (again, count(of_sound.min(100)), of_all.min(100));
     }
 
     /// The sound thread's longest wait in each second, in milliseconds.
@@ -598,16 +601,18 @@ impl History {
         self.spoken_bytes.now = bytes;
     }
 
-    /// How many bytes of sound have come to this machine that it had already. Told
-    /// before [`note`](Self::note), which takes it with the rest.
-    pub const fn note_again(&mut self, bytes: u64) {
+    /// How many bytes of sound have come to this machine that it had already, `of`
+    /// so many of sound in all. Told before [`note`](Self::note), which takes them
+    /// with the rest.
+    pub const fn note_again(&mut self, bytes: u64, of: u64) {
         self.again.now = bytes;
+        self.sound_arrived.now = of;
     }
 
-    /// The sound that came by a second way: in kbit/s, and in hundredths of all that
-    /// arrives by every connection.
+    /// The sound that came by a second way: in kbit/s, in hundredths of the sound
+    /// that arrives, and in hundredths of all that arrives by every connection.
     #[must_use]
-    pub const fn again(&self) -> (u32, u32) {
+    pub const fn again(&self) -> (u32, u32, u32) {
         self.again_now
     }
 
@@ -781,14 +786,14 @@ mod tests {
             bytes_received: down,
             ..link(10, 0)
         };
-        assert_eq!(history.again(), (0, 0), "nothing yet, and nothing to share");
-        history.note_again(5_000);
+        assert_eq!(history.again(), (0, 0, 0), "nothing yet, and no share");
+        history.note_again(5_000, 10_000);
         history.note(seconds(0), ms(0), ms(0), vec![], vec![arrived(40_000)]);
-        history.note_again(17_500);
+        history.note_again(17_500, 60_000);
         history.note(seconds(1), ms(0), ms(0), vec![], vec![arrived(165_000)]);
         // Of a million bits that arrived in the second, a hundred thousand were sound
-        // that had come already.
-        assert_eq!(history.again(), (100, 10));
+        // that had come already: a quarter of the sound.
+        assert_eq!(history.again(), (100, 25, 10));
     }
 
     #[test]

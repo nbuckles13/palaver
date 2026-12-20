@@ -709,8 +709,8 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         ui.label(RichText::new(line).monospace().small().color(ember::EMBER))
             .on_hover_text(words::LOOKING_SAID);
     }
-    let (rate, share) = view.details.twice_sound;
-    ui.label(number(words::twice_sound_line(rate, share)))
+    let (rate, of_sound, of_all) = view.details.twice_sound;
+    ui.label(number(words::twice_sound_line(rate, of_sound, of_all)))
         .on_hover_text(words::TWICE_SOUND_SAID);
     ui.label(number(words::twice_pictures_line(
         view.details.twice_pictures,

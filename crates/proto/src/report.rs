@@ -38,6 +38,7 @@ const LINK_OBSERVED: u64 = 3;
 const LINK_RTT_MS: u64 = 4;
 const LINK_HIDDEN: u64 = 6;
 const LINK_AUDIO: u64 = 8;
+const LINK_PICTURES: u64 = 10;
 
 /// One connection the node holds to another node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +60,11 @@ pub struct Link {
     /// the peer has asked for its own and been offered them. The conductor lets go of
     /// a link the tree no longer needs only once what replaces it is carrying.
     pub audio: bool,
+    /// Whether this node takes pictures from the peer: a video track it watches, or
+    /// passes on, comes to it over the link, or still does while it turns to another
+    /// way. The conductor lets go of a link the graph no longer needs only once
+    /// neither end takes anything over it.
+    pub pictures: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,12 +163,15 @@ impl Link {
         if self.audio {
             w.int(LINK_AUDIO, 1);
         }
+        if self.pictures {
+            w.int(LINK_PICTURES, 1);
+        }
         w.finish()
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let (mut peer, mut rtt) = (None, Duration::ZERO);
-        let (mut observed, mut hidden, mut audio) = (None, None, false);
+        let (mut observed, mut hidden, mut audio, mut pictures) = (None, None, false, false);
         for pair in fields(bytes) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -174,6 +183,7 @@ impl Link {
                 }
                 (LINK_HIDDEN, Value::Int(v)) => hidden = Some(v != 0),
                 (LINK_AUDIO, Value::Int(v)) => audio = v != 0,
+                (LINK_PICTURES, Value::Int(v)) => pictures = v != 0,
                 _ => {}
             }
         }
@@ -183,6 +193,7 @@ impl Link {
             observed,
             hidden,
             audio,
+            pictures,
         })
     }
 }
@@ -374,6 +385,7 @@ mod tests {
                     observed: Some(addr("203.0.113.9:50123")),
                     hidden: Some(true),
                     audio: true,
+                    pictures: false,
                 },
                 Link {
                     peer: id_of(3),
@@ -381,6 +393,7 @@ mod tests {
                     observed: None,
                     hidden: None,
                     audio: false,
+                    pictures: false,
                 },
             ],
             unreachable: vec![id_of(4)],
@@ -452,6 +465,7 @@ mod tests {
                 observed: None,
                 hidden: None,
                 audio: false,
+                pictures: false,
             }]
         );
         assert_eq!(decoded.sequence, 42);

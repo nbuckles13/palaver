@@ -176,9 +176,9 @@ pub struct Details {
     pub shown: Vec<PictureLine>,
     /// Who conducts, and how the meeting is wired.
     pub map: Map,
-    /// The sound that comes to this machine by a second way: in kbit/s, and in
-    /// hundredths of all that arrives.
-    pub twice_sound: (u32, u32),
+    /// The sound that comes to this machine by a second way: in kbit/s, in hundredths
+    /// of the sound that arrives, and in hundredths of all that arrives.
+    pub twice_sound: (u32, u32, u32),
     /// The bytes of pictures that have come to this machine twice since it got in.
     /// None while the wiring stands still.
     pub twice_pictures: u64,
@@ -854,7 +854,9 @@ fn refresh(
     let (filmed, shown) = gauges.pictures(status, name_of);
     gauges.history.note_pictures(filmed, shown);
     gauges.history.note_spoken(sound.sent, sound.sent_bytes);
-    gauges.history.note_again(gauges.twice.audio_bytes);
+    gauges
+        .history
+        .note_again(gauges.twice.audio_bytes, gauges.twice.audio_arrived);
     let late = gauges.note_machine(sound.stalls);
     gauges
         .history

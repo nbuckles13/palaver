@@ -122,6 +122,8 @@ pub struct KhefConfig {
 pub struct Twice {
     pub audio_packets: u64,
     pub audio_bytes: u64,
+    /// All the bytes of audio that came by a link, those included.
+    pub audio_arrived: u64,
     pub video_bytes: u64,
 }
 
@@ -291,6 +293,8 @@ pub struct Khef<N> {
     video_unused: u64,
     /// Bytes of audio that had come already by another link.
     audio_again: u64,
+    /// Bytes of audio that came by a link at all.
+    audio_arrived: u64,
     watching: BTreeMap<u64, video::Watched<N>>,
     /// When every link was last looked over.
     looked_over: Option<Timestamp>,
@@ -319,6 +323,7 @@ impl<N: Ord + Clone> Khef<N> {
             video: VideoPlan::default(),
             video_unused: 0,
             audio_again: 0,
+            audio_arrived: 0,
             watching: BTreeMap::new(),
             looked_over: None,
             afresh: Afresh::default(),
@@ -662,6 +667,7 @@ impl<N: Ord + Clone> Khef<N> {
         Twice {
             audio_packets: self.dedupe.duplicates(),
             audio_bytes: self.audio_again,
+            audio_arrived: self.audio_arrived,
             video_bytes: self.video_unused,
         }
     }
@@ -811,8 +817,11 @@ impl<N: Ord + Clone> Khef<N> {
         payload: Range<usize>,
         now: Timestamp,
     ) -> Option<AudioOut<N>> {
+        let bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+        if from.is_some() {
+            self.audio_arrived = self.audio_arrived.saturating_add(bytes);
+        }
         if !self.dedupe.accept(&alias, group, 0) {
-            let bytes = u64::try_from(payload.len()).unwrap_or(u64::MAX);
             self.audio_again = self.audio_again.saturating_add(bytes);
             return None;
         }
