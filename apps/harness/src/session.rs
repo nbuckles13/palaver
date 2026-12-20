@@ -251,6 +251,9 @@ pub struct Map {
     /// Those of them sound still travels along beside its tree, on their way out of
     /// it: there only while the wiring is being changed under the meeting.
     pub retiring: Vec<(usize, usize)>,
+    /// Those of them sound has only just begun to travel along: drawn apart for a
+    /// few seconds, so that a change to the wiring can be seen for what it is.
+    pub fresh: Vec<(usize, usize)>,
     /// Who would conduct next, first whoever is first: each by name, or `None` for
     /// this machine.
     pub successors: Vec<Option<String>>,
@@ -259,7 +262,12 @@ pub struct Map {
 }
 
 impl Map {
-    fn of(status: &Status, me: &ParticipantId, name_of: impl Fn(&ParticipantId) -> String) -> Self {
+    fn of(
+        status: &Status,
+        me: &ParticipantId,
+        name_of: impl Fn(&ParticipantId) -> String,
+        rewired: &Rewired,
+    ) -> Self {
         let places = status
             .roster
             .iter()
@@ -274,7 +282,7 @@ impl Map {
                     other: &(ParticipantId, ParticipantId)| {
             (one.0 == other.0 && one.1 == other.1) || (one.0 == other.1 && one.1 == other.0)
         };
-        let links = status
+        let mut links: Vec<(usize, usize, bool)> = status
             .peerings
             .iter()
             .filter_map(|link| {
@@ -282,11 +290,24 @@ impl Map {
                 Some((place(&link.0)?, place(&link.1)?, sound))
             })
             .collect();
-        let retiring = status
-            .audio_retiring
-            .iter()
-            .filter_map(|link| Some((place(&link.0)?, place(&link.1)?)))
-            .collect();
+        let by_number = |pairs: &[(ParticipantId, ParticipantId)]| -> Vec<(usize, usize)> {
+            let both = pairs.iter();
+            both.filter_map(|link| Some((place(&link.0)?, place(&link.1)?)))
+                .collect()
+        };
+        // What sound has just ceased to travel along is drawn a moment longer as on
+        // its way out, though the plan may have let it go already: a link given up
+        // where nothing crossed it is gone before it could be seen.
+        let mut retiring = by_number(&status.audio_retiring);
+        for gone in by_number(&rewired.gone) {
+            let known =
+                |link: &(usize, usize, bool)| (link.0, link.1) == gone || (link.1, link.0) == gone;
+            if !links.iter().any(known) {
+                links.push((gone.0, gone.1, false));
+            }
+            retiring.push(gone);
+        }
+        let fresh = by_number(&rewired.fresh);
         let successors = status
             .successors
             .iter()
@@ -296,9 +317,16 @@ impl Map {
             places,
             links,
             retiring,
+            fresh,
             successors,
             link_ceiling: status.link_ceiling,
         }
+    }
+
+    /// Whether sound has only just begun to travel between these two.
+    #[must_use]
+    pub fn is_fresh(&self, one: usize, other: usize) -> bool {
+        self.fresh.contains(&(one, other)) || self.fresh.contains(&(other, one))
     }
 
     /// Whether sound still travels between these two beside its tree.
@@ -360,6 +388,8 @@ struct Gauges {
     wall: Option<Arc<Wall>>,
     /// What has come to this node twice, when last asked.
     twice: Twice,
+    /// The links sound travels along, and which of them are new or just gone.
+    wiring: Wiring,
     /// What every node says of its links and its upload, when last asked.
     told: Vec<Told>,
     /// Every name the meeting has had for anyone: whoever is gone is still named.
@@ -499,6 +529,7 @@ impl Gauges {
             history: History::default(),
             began: tokio::time::Instant::now(),
             twice: Twice::default(),
+            wiring: Wiring::default(),
             told: Vec::new(),
             names: BTreeMap::new(),
             succeeded: 0,
@@ -821,6 +852,63 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
 }
 
 /// Bring the view up to date with what the node and the sound report.
+/// How long a link is drawn as new, or as gone, after the wiring changed.
+pub const CHANGE_SHOWN: Duration = Duration::from_secs(4);
+
+/// The links sound has just begun to travel along, and those it has just ceased to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rewired {
+    pub fresh: Vec<(ParticipantId, ParticipantId)>,
+    pub gone: Vec<(ParticipantId, ParticipantId)>,
+}
+
+/// The links sound travels along as last seen, and what has changed of late.
+#[derive(Debug, Clone, Default)]
+pub struct Wiring {
+    known: Option<Vec<(ParticipantId, ParticipantId)>>,
+    /// Each change: the link, whether it is a new one, and when.
+    changes: Vec<((ParticipantId, ParticipantId), bool, Duration)>,
+}
+
+impl Wiring {
+    /// The links are now these, `at` this long into the meeting. Says which have
+    /// come and gone within [`CHANGE_SHOWN`]. The first telling is no change, and a
+    /// link that comes back is no longer gone.
+    pub fn note(&mut self, links: &[(ParticipantId, ParticipantId)], at: Duration) -> Rewired {
+        let ordered = |link: &(ParticipantId, ParticipantId)| {
+            if link.0 <= link.1 {
+                link.clone()
+            } else {
+                (link.1.clone(), link.0.clone())
+            }
+        };
+        let now: Vec<(ParticipantId, ParticipantId)> = links.iter().map(ordered).collect();
+        if let Some(was) = &self.known {
+            let came = now.iter().filter(|link| !was.contains(link));
+            let went = was.iter().filter(|link| !now.contains(link));
+            let new: Vec<_> = came
+                .map(|link| (link.clone(), true, at))
+                .chain(went.map(|link| (link.clone(), false, at)))
+                .collect();
+            // A link said again is said afresh: what was said of it before is over.
+            self.changes
+                .retain(|(link, ..)| !new.iter().any(|(again, ..)| again == link));
+            self.changes.extend(new);
+        }
+        self.known = Some(now);
+        self.changes
+            .retain(|(_, _, since)| at.saturating_sub(*since) < CHANGE_SHOWN);
+        let of = |fresh: bool| {
+            let changes = self.changes.iter().filter(move |(_, new, _)| *new == fresh);
+            changes.map(|(link, ..)| link.clone()).collect()
+        };
+        Rewired {
+            fresh: of(true),
+            gone: of(false),
+        }
+    }
+}
+
 /// One link of the meeting as the machine `from` measures it over the last minute,
 /// with what that machine says it can upload, in kbit/s.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -921,6 +1009,7 @@ fn refresh(
         .collect();
     let speaker_lead = gauges.speaker_lead.after(sound.lead);
     let at = gauges.began.elapsed();
+    let rewired = gauges.wiring.note(&status.audio_tree, at);
     let took_over = gauges.note_successions(status, participant.control().me(), at);
     let looking = gauges.note_sought(status, at);
     let (filmed, shown) = gauges.pictures(status, name_of);
@@ -948,7 +1037,7 @@ fn refresh(
         links: gauges.history.links(),
         sent: gauges.history.sent(),
         shown: gauges.history.shown(),
-        map: Map::of(status, participant.control().me(), name_of),
+        map: Map::of(status, participant.control().me(), name_of, &rewired),
         meeting_links: meeting_links(&gauges.told, name_of),
         upload: gauges.told.first().map_or(0, |own| own.upload),
         twice_sound: gauges.history.again(),
@@ -1455,5 +1544,49 @@ mod tests {
         assert_eq!(order(2, true), ["Ana", "bo", "Cy"]);
         assert_eq!(order(2, false), ["bo", "Cy", "Ana"]);
         assert_eq!(order(5, true), ["bo", "Cy", "Ana"]);
+    }
+
+    #[test]
+    fn a_link_just_added_and_one_just_given_up_are_told_for_a_few_seconds() {
+        let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+        let link = |one: u8, other: u8| (id(one), id(other));
+        let at = Duration::from_secs;
+        let mut wiring = Wiring::default();
+        // What is there when first looked at is not new.
+        let first = wiring.note(&[link(1, 2), link(2, 3)], at(0));
+        assert_eq!(first, Rewired::default());
+        // A link rewired: one comes and one goes, whichever way round each is told.
+        let after = [link(2, 1), link(1, 3)];
+        let changed = wiring.note(&after, at(10));
+        assert_eq!(changed.fresh, [link(1, 3)]);
+        assert_eq!(changed.gone, [link(2, 3)]);
+        assert_eq!(wiring.note(&after, at(13)), changed, "still shown");
+        assert_eq!(wiring.note(&after, at(14)), Rewired::default());
+        // One that comes back at once is new, and no longer gone.
+        let gone = wiring.note(&[link(1, 2)], at(20));
+        assert_eq!(gone.gone, [link(1, 3)]);
+        let back = wiring.note(&after, at(21));
+        assert_eq!((back.fresh, back.gone), (vec![link(1, 3)], vec![]));
+    }
+
+    #[test]
+    fn the_map_draws_what_was_just_given_up_though_the_plan_has_let_it_go() {
+        let id = |seed: u8| ParticipantId::from_key_hash([seed; 16]);
+        let status = Status {
+            roster: vec![id(1), id(2), id(3)],
+            names: vec![Redacted::new(String::new()); 3],
+            peerings: vec![(id(1), id(2)), (id(1), id(3))],
+            audio_tree: vec![(id(1), id(2)), (id(1), id(3))],
+            ..Status::default()
+        };
+        let rewired = Rewired {
+            fresh: vec![(id(1), id(3))],
+            gone: vec![(id(2), id(3))],
+        };
+        let map = Map::of(&status, &id(1), |_| String::new(), &rewired);
+        assert!(map.is_fresh(0, 2) && !map.is_fresh(0, 1));
+        // The link given up is among those drawn, as one on its way out.
+        assert!(map.links.contains(&(1, 2, false)));
+        assert!(map.is_retiring(2, 1));
     }
 }

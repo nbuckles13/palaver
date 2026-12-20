@@ -82,6 +82,7 @@ pub fn rewired_said(who: &str, from: &str, to: &str) -> String {
     format!("{who} is being given a link to {to} in place of the one to {from}.")
 }
 pub const LEGEND_RETIRING: &str = "Sound, on its way out";
+pub const LEGEND_FRESH: &str = "Just added";
 /// Said in the Lab while everything is as usual.
 /// The Lab's way back, what it does, and why it cannot be pressed when it cannot.
 pub const LAB_BACK: &str = "Back to the usual";

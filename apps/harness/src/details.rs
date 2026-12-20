@@ -945,6 +945,8 @@ fn small_map(ui: &mut Ui, map: &Map) {
     for (one, other, sound) in &map.links {
         let stroke = if map.is_retiring(*one, *other) {
             Stroke::new(1.5, ember::EMBER)
+        } else if map.is_fresh(*one, *other) {
+            Stroke::new(2.5, ember::GOOD)
         } else if *sound {
             Stroke::new(1.5, ember::QUIET)
         } else {
@@ -967,7 +969,7 @@ fn small_map(ui: &mut Ui, map: &Map) {
             ember::QUIET,
         );
     }
-    legend(ui, !map.retiring.is_empty());
+    legend(ui, !map.retiring.is_empty(), !map.fresh.is_empty());
 }
 
 /// What a place's dot on the map is filled with, and its ring.
@@ -988,7 +990,7 @@ fn dot_of(place: &Place) -> (egui::Color32, Stroke) {
 }
 
 /// What the lines and dots of the map mean, each beside one drawn as it is there.
-fn legend(ui: &mut Ui, retiring: bool) {
+fn legend(ui: &mut Ui, retiring: bool, fresh: bool) {
     let line = |ui: &mut Ui, stroke: Stroke, what: &str| {
         let (area, _) = ui.allocate_exact_size(Vec2::new(22.0, 12.0), Sense::hover());
         ui.painter()
@@ -1008,6 +1010,9 @@ fn legend(ui: &mut Ui, retiring: bool) {
         // Drawn only while the wiring is being changed: and only then explained.
         if retiring {
             line(ui, Stroke::new(1.5, ember::EMBER), words::LEGEND_RETIRING);
+        }
+        if fresh {
+            line(ui, Stroke::new(2.5, ember::GOOD), words::LEGEND_FRESH);
         }
         dot(ui, ember::GROUND, Stroke::new(2.0, ember::EMBER), "You");
         dot(ui, ember::TEXT, Stroke::NONE, words::LEGEND_CONDUCTS);
