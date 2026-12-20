@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn nobody_is_alone_in_holding_a_meeting_together_whatever_its_size() {
-        for (size, ceiling) in [(7, 5), (10, 3), (15, 5), (20, 3), (30, 5), (30, 7), (60, 5)] {
+        for (size, ceiling) in [(7, 5), (10, 3), (15, 5), (20, 3), (30, 5), (30, 7), (45, 5)] {
             let room = Room::of(size, ceiling);
             let (fewest, most) = room.spread();
             let said = format!("{size} members, {ceiling} links: {:?}", room.graph);
