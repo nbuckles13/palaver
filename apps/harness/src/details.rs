@@ -946,7 +946,7 @@ fn small_map(ui: &mut Ui, map: &Map) {
         let stroke = if map.is_retiring(*one, *other) {
             Stroke::new(1.5, ember::EMBER)
         } else if map.is_fresh(*one, *other) {
-            Stroke::new(2.5, ember::GOOD)
+            Stroke::new(3.0, ember::FRESH)
         } else if *sound {
             Stroke::new(1.5, ember::QUIET)
         } else {
@@ -1012,7 +1012,7 @@ fn legend(ui: &mut Ui, retiring: bool, fresh: bool) {
             line(ui, Stroke::new(1.5, ember::EMBER), words::LEGEND_RETIRING);
         }
         if fresh {
-            line(ui, Stroke::new(2.5, ember::GOOD), words::LEGEND_FRESH);
+            line(ui, Stroke::new(3.0, ember::FRESH), words::LEGEND_FRESH);
         }
         dot(ui, ember::GROUND, Stroke::new(2.0, ember::EMBER), "You");
         dot(ui, ember::TEXT, Stroke::NONE, words::LEGEND_CONDUCTS);
