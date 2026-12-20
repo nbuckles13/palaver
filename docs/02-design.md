@@ -189,6 +189,13 @@ catalog track lists each participant's available tracks.
 - **Report** (per node, signed, sequenced): identity, name, capabilities, power/thermal/CPU
   headroom, uplink estimate, metered flag, NAT class, candidate addresses, links held with
   RTT / loss / utilisation, peers it failed to reach, tracks it carries, last plan generation *applied*.
+  Built so far of the uplink estimate and utilisation (2026-12-20): what the node can upload
+  in all, in kbit/s, as its user sets it; and for each link the least, mean and most over
+  the last minute of what it sent, of what in that it passed on for others, and of what it
+  received, as the node counts them a second at a time. Those figures go with a report
+  sent for another reason and are never a reason themselves: they change every second, and
+  a report goes round the whole meeting. Anyone can so show every link of the meeting, up
+  to half a minute old.
 - **Plan** (conductor, signed, stamped (term, generation)): roster; khef peering graph; video
   routing tables; audio overlay and N; priority classes; budgets, caps and per-subscriber limits;
   entitlements; contingency next-hops; conductor successor list.

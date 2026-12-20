@@ -122,6 +122,7 @@ pub enum Ask {
     HandOver,
     /// And to give everyone so many links at most.
     LinkCeiling(u64),
+    Upload(u64),
 }
 
 impl Chosen {
@@ -732,6 +733,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
     if links.is_empty() {
         ui.label(dim("No links yet."));
+        meeting_links(ui, view);
         return;
     }
     let picked = chosen
@@ -785,6 +787,29 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     {
         link_plots(ui, link);
     }
+    meeting_links(ui, view);
+}
+
+/// Every link of the meeting, as the machine at each end of it says.
+fn meeting_links(ui: &mut Ui, view: &View) {
+    let links = &view.details.meeting_links;
+    if links.is_empty() {
+        return;
+    }
+    heading(ui, words::MEETING_LINKS);
+    table_said(ui, "meeting links", &words::MEETING_LINK_HEADS, |ui| {
+        for link in links {
+            ui.label(number(link.from.as_str()));
+            ui.label(number(link.to.as_str()));
+            for span in [link.rates.up, link.rates.others, link.rates.down] {
+                let cell = words::span_cell(span.least, span.mean, span.most);
+                ui.label(number(cell));
+            }
+            ui.label(number(words::upload_shown(link.upload)));
+            ui.end_row();
+        }
+    });
+    ui.label(dim(words::MEETING_LINKS_UNITS));
 }
 
 fn link_plots(ui: &mut Ui, link: &LinkLine) {
@@ -1324,6 +1349,24 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             }
         });
     }
+    // What this machine can upload: a step down or a step up at a press. Anyone may.
+    ui.horizontal(|ui| {
+        let now = view.details.upload;
+        ui.label(words::UPLOAD).on_hover_text(words::UPLOAD_SAID);
+        let (below, above) = words::upload_steps(now);
+        for (label, to) in [(words::LESS, below), (words::MORE, above)] {
+            let said = to.map_or_else(String::new, words::upload_to);
+            let button = ui
+                .add_enabled(to.is_some(), egui::Button::new(label))
+                .on_hover_text(said);
+            if let Some(to) = to.filter(|_| button.clicked()) {
+                chosen.asked = Some(Ask::Upload(to));
+            }
+            if label == words::LESS {
+                ui.label(number(words::upload_shown(now)));
+            }
+        }
+    });
     if !conducts {
         let why = words::conductor_only(map.conductor());
         ui.label(RichText::new(why).small().color(ember::TEXT));
