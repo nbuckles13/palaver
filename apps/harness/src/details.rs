@@ -709,11 +709,13 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         ui.label(RichText::new(line).monospace().small().color(ember::EMBER))
             .on_hover_text(words::LOOKING_SAID);
     }
-    let (packets, bytes) = view.details.twice;
-    ui.label(number(words::twice_sound_line(packets)))
+    let (rate, share) = view.details.twice_sound;
+    ui.label(number(words::twice_sound_line(rate, share)))
         .on_hover_text(words::TWICE_SOUND_SAID);
-    ui.label(number(words::twice_pictures_line(bytes)))
-        .on_hover_text(words::TWICE_PICTURES_SAID);
+    ui.label(number(words::twice_pictures_line(
+        view.details.twice_pictures,
+    )))
+    .on_hover_text(words::TWICE_PICTURES_SAID);
     let (control, sound, pictures) = view.details.afresh;
     let line = words::afresh_line(control, sound, pictures);
     let line = if words::afresh_is_trouble(control, sound) {
