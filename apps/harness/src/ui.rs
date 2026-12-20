@@ -1830,6 +1830,8 @@ impl Window {
             } else if map.is_retiring(*one, *other) {
                 // Sound still crosses it, beside its tree, until what replaces it does.
                 Stroke::new(1.5, ember::EMBER)
+            } else if map.is_fresh(*one, *other) {
+                Stroke::new(2.5, ember::GOOD)
             } else if *sound {
                 Stroke::new(1.5, ember::QUIET)
             } else {
