@@ -40,6 +40,8 @@ pub(crate) mod ember {
     pub const EMBER: Color32 = Color32::from_rgb(0xF0, 0x69, 0x2B);
     pub const EMBER_LOW: Color32 = Color32::from_rgb(0x8A, 0x4A, 0x2A);
     pub const GOOD: Color32 = Color32::from_rgb(0x9D, 0xB8, 0x9A);
+    /// A link just added to the map: to be seen at a glance against the ground.
+    pub const FRESH: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x6E);
 }
 
 /// How often the window is drawn again when nothing is touched: the meters move.
@@ -1831,7 +1833,7 @@ impl Window {
                 // Sound still crosses it, beside its tree, until what replaces it does.
                 Stroke::new(1.5, ember::EMBER)
             } else if map.is_fresh(*one, *other) {
-                Stroke::new(2.5, ember::GOOD)
+                Stroke::new(3.0, ember::FRESH)
             } else if *sound {
                 Stroke::new(1.5, ember::QUIET)
             } else {

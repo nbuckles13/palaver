@@ -858,7 +858,10 @@ pub fn upload_shown(kilobits: u64) -> String {
 /// What this machine is sending now, said under its limit.
 #[must_use]
 pub fn upload_using(kilobits: u64) -> String {
-    format!("This machine is sending {} now.", rate_shown(kilobits))
+    format!(
+        "This machine is sending {} now. The limit is told to the meeting; nothing acts on it yet.",
+        rate_shown(kilobits)
+    )
 }
 /// What a press would say.
 #[must_use]
@@ -1813,7 +1816,7 @@ mod tests {
         assert_eq!(upload_shown(500), "500 kbit/s");
         assert_eq!(
             upload_using(2_430),
-            "This machine is sending 2.4 Mbit/s now."
+            "This machine is sending 2.4 Mbit/s now. The limit is told to the meeting; nothing acts on it yet."
         );
         assert_eq!(upload_to(1_000), "Set the limit: 1 Mbit/s");
         assert_eq!(span_cell(40, 900, 2_400), "40 / 900 / 2400");
