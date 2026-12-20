@@ -974,6 +974,10 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     assert!(!desk.shows(words::LEGEND_RETIRING));
     desk.show(|view| view.details.map.retiring = vec![(0, 1)]);
     assert!(desk.shows(words::LEGEND_RETIRING));
+    // And so is one sound has only just begun to travel along.
+    assert!(!desk.shows(words::LEGEND_FRESH));
+    desk.show(|view| view.details.map.fresh = vec![(0, 1)]);
+    assert!(desk.shows(words::LEGEND_FRESH));
 
     desk.click("System");
     for cell in [
