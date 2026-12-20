@@ -63,12 +63,6 @@ pub const AUDIO_PATIENCE: Duration = Duration::from_secs(5);
 /// How long a link found not to carry audio is left out of the tree before it is
 /// given another chance.
 pub const AUDIO_BAR: Duration = Duration::from_secs(30);
-/// How long a link the graph has no more use for is kept, at the least.
-///
-/// Pictures that crossed it are taken another way by whoever watches them, once the
-/// plan that says so has come; the old way carries until the new one does. Sound needs
-/// no such time: it comes by every link.
-pub const RETIRE_HOLD: Duration = Duration::from_secs(1);
 /// The term of a meeting's first conductor, its creator.
 pub const FIRST_TERM: u32 = 1;
 /// The N of top-N audio selection that a conductor puts in its plans.
@@ -146,10 +140,13 @@ struct Heard {
 /// unreachable nodes. Round-trip
 /// times are left out: they move all the time, and matter only when an edge is next chosen.
 fn same_for_planning(old: &Report, new: &Report) -> bool {
-    // That a link has begun to carry audio is what lets the link it replaces go.
+    // That a link has begun to carry audio, and that pictures are no more taken over
+    // the link it replaces, is what lets that one go.
     let paths = |report: &Report| -> Vec<_> {
         let links = report.links.iter();
-        links.map(|link| (link.peer.clone(), link.audio)).collect()
+        links
+            .map(|link| (link.peer.clone(), link.audio, link.pictures))
+            .collect()
     };
     old.key == new.key
         && old.name == new.name
@@ -188,10 +185,8 @@ pub struct Node<S, V> {
     /// A tree to start the next plan from in place of the one in force: how a move
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
-    /// As conductor: since when each link on its way out has been so.
-    retired: Vec<(Edge, Timestamp)>,
-    /// As conductor: when to see whether the links on their way out can be let go.
-    retire_due: Option<Timestamp>,
+    /// As conductor: each link on its way out, with the first plan that said so.
+    retired: Vec<(Edge, PlanStamp)>,
     moves: usize,
     /// How many links each node is to be given at most from the next plan on, where
     /// that has been asked of this node as conductor and no plan says so yet.
@@ -265,7 +260,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             barred: BTreeMap::new(),
             nudge: None,
             retired: Vec::new(),
-            retire_due: None,
             moves: 0,
             ceiling_asked: None,
             conducting: None,
@@ -588,10 +582,12 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 let latest = self.reports.get(participant).map(|heard| &heard.report);
                 // Most reports are the once-a-second repeat. The conductor looks at its plan
                 // again only when one says something the plan depends on.
-                if !previous
-                    .zip(latest)
-                    .is_some_and(|(old, new)| same_for_planning(&old.report, new))
-                {
+                // While a link is on its way out, so does which plan each end follows.
+                let waited = !self.retired.is_empty();
+                if !previous.zip(latest).is_some_and(|(old, new)| {
+                    same_for_planning(&old.report, new)
+                        && (!waited || old.report.applied_plan == new.applied_plan)
+                }) {
                     self.mark_stale();
                     self.unjudged = true;
                 }
@@ -993,13 +989,10 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         });
         let held: Vec<Edge> = held.collect();
         // Every link on its way out; and once what replaces them carries sound, those
-        // still within the time they are given for the pictures to turn.
+        // that pictures are still taken over, or may be.
         let mut going = retiring(&wiring.edges, &held, |edge| both(listed, edge), |_| false);
         if wiring.edges.iter().all(|edge| both(carrying, edge)) {
-            going.retain(|edge| {
-                let since = self.retired.iter().find(|(was, _)| was == edge);
-                since.is_none_or(|(_, since)| now.saturating_since(*since) < RETIRE_HOLD)
-            });
+            going.retain(|edge| !self.done_with(edge, now));
         }
         let mut peerings = wiring.edges.clone();
         for edge in &going {
@@ -1009,6 +1002,42 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         }
         peerings.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         (peerings, going)
+    }
+
+    /// Keep, for each link `next` has on its way out, the first plan that said so.
+    fn note_retired(&mut self, next: &Plan) {
+        self.retired
+            .retain(|(edge, _)| next.audio_retiring.contains(edge));
+        for edge in &next.audio_retiring {
+            if !self.retired.iter().any(|(was, _)| was == edge) {
+                self.retired.push((edge.clone(), next.stamp));
+            }
+        }
+    }
+
+    /// Whether a link on its way out can be let go: both its ends follow a plan that
+    /// has it so, and so take their pictures another way from then on, and neither
+    /// takes any over it still. Whoever watches is who says when: there is no time
+    /// by which a link is dropped under pictures that cross it.
+    fn done_with(&self, edge: &Edge, now: Timestamp) -> bool {
+        let Some((_, since)) = self.retired.iter().find(|(was, _)| was == edge) else {
+            return false;
+        };
+        let turned = |id: &ParticipantId, peer: &ParticipantId| {
+            let (applied, links) = if *id == self.me {
+                let applied = self.plan.as_ref().map(|held| held.stamp);
+                (applied, self.view.links.as_slice())
+            } else {
+                let Some((_, report)) = self.fresh(now).find(|(from, _)| *from == id) else {
+                    // Whoever is not heard from takes nothing.
+                    return true;
+                };
+                (report.applied_plan, report.links.as_slice())
+            };
+            applied.is_some_and(|applied| applied >= *since)
+                && !links.iter().any(|link| link.peer == *peer && link.pictures)
+        };
+        turned(&edge.0, &edge.1) && turned(&edge.1, &edge.0)
     }
 
     /// Whether the roster of the plan held is exactly the nodes present at `now`, less
@@ -1045,11 +1074,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         }
         // Successors rest from when this node began to conduct, too.
         conducting.swapped.get_or_insert(now);
-        let due = self.retire_due.is_some_and(|due| due <= now);
-        if due {
-            self.retire_due = None;
-        }
-        let stale = core::mem::replace(&mut conducting.stale, false) || audio || given_up || due;
+        let stale = core::mem::replace(&mut conducting.stale, false) || audio || given_up;
         let term = conducting.term;
         if !stale && self.roster_is_current(now) {
             return None;
@@ -1059,21 +1084,13 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         // says from now on how many links each is given.
         self.nudge = None;
         self.ceiling_asked = None;
-        // What is on its way out is given its time from when it was first seen so:
-        // here, or by this node when it took over from another.
-        self.retired
-            .retain(|(edge, _)| next.audio_retiring.contains(edge));
-        for edge in &next.audio_retiring {
-            if !self.retired.iter().any(|(was, _)| was == edge) {
-                self.retired.push((edge.clone(), now));
-                self.retire_due = Some(now.saturating_add(RETIRE_HOLD));
-            }
-        }
         // The first plan of a term is issued whatever it says: it is how the meeting
         // learns who conducts.
         if let Some(held) = self.plan.as_ref().filter(|_| !self.begins_term(term)) {
             next.stamp = held.stamp;
             if next == *held {
+                // What it took over on its way out from another is so by this plan.
+                self.note_retired(&next);
                 return None;
             }
             // A term with no generations left cannot issue; a later term is another node's.
@@ -1088,6 +1105,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
                 conducting.swapped = Some(now);
             }
         }
+        self.note_retired(&next);
         let object = next.seal(&self.config.meeting, &self.signer);
         let group_id = next.stamp.group_id();
         self.adopt(next);
@@ -1203,7 +1221,6 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .chain(reports)
             .chain(quiet)
             .chain(barred)
-            .chain(self.retire_due)
             .filter(|expiry| *expiry > now)
             .fold(report, Timestamp::min)
     }
@@ -1339,6 +1356,7 @@ mod tests {
                 observed: None,
                 hidden: None,
                 audio: false,
+                pictures: false,
             }],
             addresses: vec![Redacted::new("192.168.1.5:4433".parse().unwrap())],
             ..LocalView::default()
@@ -1551,6 +1569,7 @@ mod tests {
             observed: None,
             hidden: None,
             audio: true,
+            pictures: false,
         }
     }
 
@@ -1599,6 +1618,66 @@ mod tests {
         drain(&mut c, at(0));
         assert_eq!(roster_of(c.plan().unwrap()), ids(&[1, 2, 3]));
         [c, j, k]
+    }
+
+    /// A round: everyone's report to the conductor, and its plans to everyone.
+    fn round(all: &mut [Node<FakeIdentity, FakeVerifier>; 4], now: Timestamp) {
+        let [c, rest @ ..] = all;
+        for from in rest.iter_mut() {
+            report(from, c, now);
+        }
+        for output in drain(c, now) {
+            if let Output::PublishPlan { group_id, object } = output {
+                for to in rest.iter_mut() {
+                    to.on_plan(group_id, &object);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_given_up_is_kept_while_either_end_takes_pictures_over_it() {
+        // Four, each linked to each; then each is given two links, and two are given up.
+        let mut all = [node(1), node(2), node(3), node(4)];
+        all[0].create_meeting();
+        for n in 0..4u8 {
+            let others: Vec<u8> = (1..=4).filter(|peer| *peer != n + 1).collect();
+            links(&mut all[usize::from(n)], &others);
+        }
+        round(&mut all, at(0));
+        round(&mut all, at(300));
+        assert_eq!(all[0].plan().unwrap().audio_overlay.len(), 6);
+        assert_eq!(all[0].set_link_ceiling(2), Some(2));
+        round(&mut all, at(600));
+        let going = all[0].plan().unwrap().audio_retiring.clone();
+        assert_eq!(going.len(), 2, "{going:?}");
+        // One end of the first takes pictures over it still. Everyone follows the plan
+        // and says so; the other link is let go, and this one is not.
+        let n_of = |id: &ParticipantId| (0..4).find(|n| *all[*n].me() == *id).unwrap();
+        let (taker, peer) = (n_of(&going[0].0), going[0].1.clone());
+        let taking = |node: &mut Node<FakeIdentity, FakeVerifier>, pictures: bool| {
+            let mut view = node.view().clone();
+            for link in &mut view.links {
+                if link.peer == peer {
+                    link.pictures = pictures;
+                }
+            }
+            node.set_view(view);
+        };
+        taking(&mut all[taker], true);
+        round(&mut all, at(900));
+        round(&mut all, at(1_200));
+        let held = |all: &[Node<FakeIdentity, FakeVerifier>; 4]| {
+            all[0].plan().unwrap().audio_retiring.clone()
+        };
+        assert_eq!(held(&all), [going[0].clone()]);
+        // However long it takes: nothing but its word lets the link go.
+        round(&mut all, at(60_000));
+        assert_eq!(held(&all), [going[0].clone()]);
+        taking(&mut all[taker], false);
+        round(&mut all, at(60_300));
+        round(&mut all, at(60_600));
+        assert_eq!(held(&all), []);
     }
 
     #[test]

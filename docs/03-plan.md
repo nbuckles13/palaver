@@ -842,11 +842,34 @@ everything working:
    whoever conducts, links added before any is given up. (Done: the plan's
    `link_ceiling`, between 2 and 12; the Lab's "Links each, at most", one fewer or
    one more at a press.)
-6. What each node can upload: said in its report (set by hand at first), its allowance
-   from that, a mark for one that passes no pictures on, and ways for pictures that
-   prefer the neighbour with upload to spare.
-7. Each link's bit rates in the reports, and the Lab's network page showing the least,
-   most and mean of the last minute for every link of the meeting, on any client.
+6. Each link's bit rates in the reports (this node's own and what it passes on for
+   others), with what the node can upload (set by hand at first); and the Lab's
+   network page showing the least, most and mean of the last minute for every link
+   of the meeting, on any client.
+7. Whoever is asked for a track may say no (agreed 2026-12-20). A khef asked for a
+   track over a link refuses when that link, or what is left of its upload, has no
+   room. Whoever asked tries another neighbour among the nearest to the camera, then
+   one a hop farther, then the next size down. So a camera with little upload sends
+   its large size once, to one neighbour, who passes it to the others; and whoever is
+   behind a thin link has a smaller picture while the rest keep the large one. A
+   camera stops offering a size only when it cannot send it even once.
+   - The request carries who it has passed through, and a khef on that list refuses:
+     each on the way may turn aside, and nothing may come round to itself. It also
+     carries how many hops more than the shortest way are left to it, so that the
+     turnings aside of several do not add up without end.
+   - A khef that said yes and then runs short tells whoever takes the track from it
+     to take it elsewhere, others' tracks before its own camera's, the largest first,
+     and goes on sending until they have: they turn as they do at a change of plan,
+     or take a smaller size, which there always is, down to none.
+   - Whoever is refused by all for the smallest size shows the avatar, and asks again
+     when a neighbour's report says there is room. The conductor hears of it: it is
+     a meeting with too few links where it happened.
+8. Ways for pictures that prefer the neighbour with upload to spare, by the figures
+   of step 6: asked first, so that fewer are refused. A way is kept unless whoever
+   passes it on is short or another is better by a clear margin.
+9. How many links each is given follows what its links have carried over the last
+   minute or so against what it can upload: added to quickly, taken from slowly. The
+   graph does not change as speakers take turns; the ways for pictures do.
 
 After those: measuring what a node can upload instead of being told; links made for
 what happens in a meeting (those who talk most brought near each other, whoever shares
