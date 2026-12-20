@@ -378,6 +378,10 @@ pub struct History {
     spoken_bytes: Since,
     spoken: SpokenLine,
     spoken_past: Track,
+    /// The bytes of sound that had come already by another way, and what they come
+    /// to: in kbit/s, and in hundredths of all that arrives.
+    again: Since,
+    again_now: (u32, u32),
     voices: BTreeMap<u64, Voice>,
     links: BTreeMap<ParticipantId, Link>,
     /// The sizes of this machine's camera, by what each is called.
@@ -548,6 +552,10 @@ impl History {
             link.up_past.push(Some(link.line.up));
             link.down_past.push(Some(link.line.down));
         }
+        let again = kilobits(self.again.take(), over);
+        let arrives: u32 = self.links.values().map(|link| link.line.down).sum();
+        let share = again.saturating_mul(100).checked_div(arrives).unwrap_or(0);
+        self.again_now = (again, share.min(100));
     }
 
     /// The sound thread's longest wait in each second, in milliseconds.
@@ -588,6 +596,19 @@ impl History {
     pub const fn note_spoken(&mut self, frames: u64, bytes: u64) {
         self.spoken_frames.now = frames;
         self.spoken_bytes.now = bytes;
+    }
+
+    /// How many bytes of sound have come to this machine that it had already. Told
+    /// before [`note`](Self::note), which takes it with the rest.
+    pub const fn note_again(&mut self, bytes: u64) {
+        self.again.now = bytes;
+    }
+
+    /// The sound that came by a second way: in kbit/s, and in hundredths of all that
+    /// arrives by every connection.
+    #[must_use]
+    pub const fn again(&self) -> (u32, u32) {
+        self.again_now
     }
 
     /// This machine's own voice as it is sent.
@@ -751,6 +772,23 @@ mod tests {
         let line = history.links().remove(0);
         // Of a million bits sent in the second, two hundred thousand were others'.
         assert_eq!((line.up, line.others), (1000, 200));
+    }
+
+    #[test]
+    fn sound_that_came_already_is_told_as_a_share_of_all_that_arrives() {
+        let mut history = History::default();
+        let arrived = |down| Linked {
+            bytes_received: down,
+            ..link(10, 0)
+        };
+        assert_eq!(history.again(), (0, 0), "nothing yet, and nothing to share");
+        history.note_again(5_000);
+        history.note(seconds(0), ms(0), ms(0), vec![], vec![arrived(40_000)]);
+        history.note_again(17_500);
+        history.note(seconds(1), ms(0), ms(0), vec![], vec![arrived(165_000)]);
+        // Of a million bits that arrived in the second, a hundred thousand were sound
+        // that had come already.
+        assert_eq!(history.again(), (100, 10));
     }
 
     #[test]

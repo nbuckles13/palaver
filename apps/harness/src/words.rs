@@ -1017,13 +1017,13 @@ pub fn idrs_cell(got: u64, asked: u64) -> String {
     format!("{got} ({asked})")
 }
 
-/// The sound that has come to this machine again since it got in: so many packets of
-/// it. And what that means.
+/// The sound that comes to this machine again: so many kbit/s, which is so many
+/// hundredths of all that arrives. And what that means.
 #[must_use]
-pub fn twice_sound_line(packets: u64) -> String {
-    format!("Sound that came by a second way: {packets} packets")
+pub fn twice_sound_line(rate: u32, share: u32) -> String {
+    format!("Sound that comes by a second way: {rate} kbit/s, {share}% of all that arrives")
 }
-pub const TWICE_SOUND_SAID: &str = "Sound is sent round by every link, so a packet reaches this machine by several ways. The first to come is played and passed on; this counts the rest, which are dropped. It is by design: it is why nobody's sound stops when a machine or a link is lost.";
+pub const TWICE_SOUND_SAID: &str = "Sound is sent round by every link, so a packet reaches this machine by several ways. The first to come is played and passed on; this is the rest, which are dropped, and how much of everything this machine receives they are. It is by design: it is why nobody's sound stops when a machine or a link is lost.";
 
 /// The pictures that have come to this machine twice since it got in: so many bytes.
 #[must_use]
@@ -1757,8 +1757,8 @@ mod tests {
             ["Seen from outside: not known"]
         );
         assert_eq!(
-            twice_sound_line(7),
-            "Sound that came by a second way: 7 packets"
+            twice_sound_line(38, 6),
+            "Sound that comes by a second way: 38 kbit/s, 6% of all that arrives"
         );
         assert_eq!(twice_pictures_line(312), "Pictures that came twice: 312 B");
         assert_eq!(
