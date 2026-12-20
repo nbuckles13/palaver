@@ -84,6 +84,8 @@ pub struct Chosen {
     pub asked: Option<Ask>,
     /// Which of the things this machine has to keep up with is shown over time.
     load: Load,
+    /// The column the table of every link is sorted by, and whether from the most.
+    meeting_sort: Option<(usize, bool)>,
 }
 
 /// Something this machine has to do in time, whose past the System tab can show.
@@ -733,7 +735,7 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
     if links.is_empty() {
         ui.label(dim("No links yet."));
-        meeting_links(ui, view);
+        meeting_links(ui, view, chosen);
         return;
     }
     let picked = chosen
@@ -787,29 +789,130 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     {
         link_plots(ui, link);
     }
-    meeting_links(ui, view);
+    meeting_links(ui, view, chosen);
 }
 
-/// Every link of the meeting, as the machine at each end of it says.
-fn meeting_links(ui: &mut Ui, view: &View) {
+/// Every link of the meeting, as the machine at each end of it says: a table sorted
+/// by whichever heading was clicked, and one of its rates drawn link by link.
+fn meeting_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.meeting_links;
     if links.is_empty() {
         return;
     }
     heading(ui, words::MEETING_LINKS);
-    table_said(ui, "meeting links", &words::MEETING_LINK_HEADS, |ui| {
-        for link in links {
-            ui.label(number(link.from.as_str()));
-            ui.label(number(link.to.as_str()));
-            for span in [link.rates.up, link.rates.others, link.rates.down] {
-                let cell = words::span_cell(span.least, span.mean, span.most);
-                ui.label(number(cell));
+    let rows = match chosen.meeting_sort {
+        Some((column, down)) => crate::session::meeting_sorted(links, column, down),
+        None => links.iter().collect(),
+    };
+    egui::Grid::new("meeting links")
+        .num_columns(words::MEETING_LINK_HEADS.len())
+        .spacing(Vec2::new(10.0, 4.0))
+        .min_col_width(0.0)
+        .show(ui, |ui| {
+            for (column, (head, said)) in words::MEETING_LINK_HEADS.iter().enumerate() {
+                let sorted = chosen.meeting_sort.filter(|(by, _)| *by == column);
+                let text = dim(&words::sorted_head(head, sorted.map(|(_, down)| down)));
+                let shown = ui.add(egui::Label::new(text).sense(Sense::click()));
+                if shown
+                    .on_hover_text(format!("{said} {}", words::SORT_SAID))
+                    .clicked()
+                {
+                    // Names from A first, numbers from the most; then the other way.
+                    let first = column >= 2;
+                    chosen.meeting_sort = Some((column, sorted.map_or(first, |(_, down)| !down)));
+                }
             }
-            ui.label(number(words::upload_shown(link.upload)));
             ui.end_row();
-        }
-    });
+            for link in &rows {
+                ui.label(number(link.from.as_str()));
+                ui.label(number(link.to.as_str()));
+                for span in [link.rates.up, link.rates.others, link.rates.down] {
+                    let cell = words::span_cell(span.least, span.mean, span.most);
+                    ui.label(number(cell));
+                }
+                ui.label(number(words::upload_shown(link.upload)));
+                ui.end_row();
+            }
+        });
     ui.label(dim(words::MEETING_LINKS_UNITS));
+    // The rate the table is sorted by, or what is sent, drawn for each link.
+    let column = chosen
+        .meeting_sort
+        .map_or(2, |(column, _)| column)
+        .clamp(2, 4);
+    let what = words::MEETING_LINK_HEADS
+        .get(column)
+        .map_or("", |head| head.0);
+    heading(ui, &words::meeting_bars(what));
+    let top = rows
+        .iter()
+        .filter_map(|link| link.span(column))
+        .map(|span| span.most)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    egui::Grid::new("meeting bars")
+        .num_columns(2)
+        .spacing(Vec2::new(10.0, 2.0))
+        .min_col_width(0.0)
+        .show(ui, |ui| {
+            for link in &rows {
+                let Some(span) = link.span(column) else {
+                    continue;
+                };
+                let name = format!(
+                    "{} → {}",
+                    words::shortened(&link.from, 12),
+                    words::shortened(&link.to, 12)
+                );
+                ui.label(number(name));
+                range_bar(ui, span, top).on_hover_text(words::meeting_bar_said(
+                    &link.from, &link.to, span.least, span.mean, span.most,
+                ));
+                ui.end_row();
+            }
+        });
+}
+
+/// A bar from the least to the most of a rate, with its mean marked, on a scale that
+/// ends at `top`.
+fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> egui::Response {
+    let (area, cell) = ui.allocate_exact_size(Vec2::new(SPARK_WIDTH, 12.0), Sense::hover());
+    let inner = area.shrink(1.0);
+    let at = |value: u32| {
+        let share = f64::from(value) / f64::from(top.max(1));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a share of a width on the screen"
+        )]
+        let across = share.min(1.0) as f32;
+        inner.left() + across * inner.width()
+    };
+    let middle = inner.center().y;
+    let painter = ui.painter();
+    painter.line_segment(
+        [
+            Pos2::new(inner.left(), middle),
+            Pos2::new(inner.right(), middle),
+        ],
+        Stroke::new(1.0, ember::LINE),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(at(span.least), middle),
+            Pos2::new(at(span.most), middle),
+        ],
+        Stroke::new(4.0, ember::QUIET),
+    );
+    let mean = at(span.mean);
+    painter.line_segment(
+        [
+            Pos2::new(mean, inner.top()),
+            Pos2::new(mean, inner.bottom()),
+        ],
+        Stroke::new(2.0, ember::EMBER),
+    );
+    cell
 }
 
 fn link_plots(ui: &mut Ui, link: &LinkLine) {
