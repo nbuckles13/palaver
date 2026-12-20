@@ -845,7 +845,12 @@ everything working:
 6. Each link's bit rates in the reports (this node's own and what it passes on for
    others), with what the node can upload (set by hand at first); and the Lab's
    network page showing the least, most and mean of the last minute for every link
-   of the meeting, on any client.
+   of the meeting, on any client. (Done. Each node keeps its own minute, a second at
+   a time, and tells it with whatever report it has another reason to send: the
+   figures move all the time and are never themselves a reason, since a report goes
+   round the whole meeting. So what others say is up to half a minute old. What a
+   node can upload is set in the Lab, a step at a time, and nothing is done with it
+   yet.)
 7. Whoever is asked for a track may say no (agreed 2026-12-20). A khef asked for a
    track over a link refuses when that link, or what is left of its upload, has no
    room. Whoever asked tries another neighbour among the nearest to the camera, then
@@ -856,11 +861,17 @@ everything working:
    - The request carries who it has passed through, and a khef on that list refuses:
      each on the way may turn aside, and nothing may come round to itself. It also
      carries how many hops more than the shortest way are left to it, so that the
-     turnings aside of several do not add up without end.
+     turnings aside of several do not add up without end: two to begin with, said
+     in the plan beside the links each is given and changed from the Lab likewise.
    - A khef that said yes and then runs short tells whoever takes the track from it
      to take it elsewhere, others' tracks before its own camera's, the largest first,
      and goes on sending until they have: they turn as they do at a change of plan,
-     or take a smaller size, which there always is, down to none.
+     or take a smaller size, which there always is, down to none. It is the one that
+     is short that pushes, one track for one neighbour at a time, and waits to see
+     what that did: nobody moves a way that works because of what a report says, or
+     everyone behind a khef would leave it at once and crowd the next. Reports are
+     for choosing whom to ask. And a khef takes new requests only with room to spare,
+     and pushes only when it is over: two marks, so that it does not swing.
    - Whoever is refused by all for the smallest size shows the avatar, and asks again
      when a neighbour's report says there is room. The conductor hears of it: it is
      a meeting with too few links where it happened.

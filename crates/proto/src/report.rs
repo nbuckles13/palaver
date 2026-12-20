@@ -39,6 +39,71 @@ const LINK_RTT_MS: u64 = 4;
 const LINK_HIDDEN: u64 = 6;
 const LINK_AUDIO: u64 = 8;
 const LINK_PICTURES: u64 = 10;
+const LINK_RATES: u64 = 11;
+const UPLOAD: u64 = 10;
+
+/// The least, the mean and the most of a bit rate over the last minute, in kbit/s.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Span {
+    pub least: u32,
+    pub mean: u32,
+    pub most: u32,
+}
+
+/// What a link has carried over the last minute, as the node at this end measures it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkRates {
+    /// Everything sent to the peer, as it is on the wire.
+    pub up: Span,
+    /// Of that, other people's sound and pictures, which this node passed on.
+    pub others: Span,
+    /// Everything received from the peer.
+    pub down: Span,
+}
+
+impl LinkRates {
+    const fn spans(&self) -> [&Span; 3] {
+        [&self.up, &self.others, &self.down]
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        let mut field = 2;
+        for span in self.spans() {
+            for value in [span.least, span.mean, span.most] {
+                w.int(field, u64::from(value));
+                field += 2;
+            }
+        }
+        w.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut values = [0u32; 9];
+        for pair in fields(bytes) {
+            let pair = pair?;
+            if let Value::Int(v) = pair.value
+                && pair.ty % 2 == 0
+                && let Some(slot) = usize::try_from(pair.ty / 2)
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|n| values.get_mut(n))
+            {
+                *slot = u32::try_from(v).unwrap_or(u32::MAX);
+            }
+        }
+        let span = |first: usize| Span {
+            least: values[first],
+            mean: values[first + 1],
+            most: values[first + 2],
+        };
+        Ok(Self {
+            up: span(0),
+            others: span(3),
+            down: span(6),
+        })
+    }
+}
 
 /// One connection the node holds to another node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +130,10 @@ pub struct Link {
     /// way. The conductor lets go of a link the graph no longer needs only once
     /// neither end takes anything over it.
     pub pictures: bool,
+    /// What the link has carried over the last minute, where this end measures it.
+    /// It is told with whatever else there is to tell, and is never why a report is
+    /// sent: it moves all the time.
+    pub rates: Option<LinkRates>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +168,9 @@ pub struct Report {
     /// It is leaving the meeting: it offers nothing more, and passes on what crosses
     /// it only until the meeting is wired round it. Nobody looks for it once it is gone.
     pub leaving: bool,
+    /// How much the node can send to the meeting in all, in kbit/s: what its user's
+    /// connection carries upward. Nothing where it has not been said.
+    pub upload: u64,
 }
 
 /// An address on the wire: the IP's 4 or 16 bytes, then the port, big-endian.
@@ -148,6 +220,7 @@ pub const fn advertisable(address: &SocketAddr, allow_loopback: bool) -> bool {
 impl Link {
     fn encode(&self) -> Vec<u8> {
         let observed = self.observed.as_ref().map(|a| encode_address(a.reveal()));
+        let rates = self.rates.as_ref().map(LinkRates::encode);
         let mut w = Writer::default();
         w.bytes(LINK_PEER, self.peer.as_bytes());
         w.int(
@@ -166,12 +239,16 @@ impl Link {
         if self.pictures {
             w.int(LINK_PICTURES, 1);
         }
+        if let Some(rates) = &rates {
+            w.bytes(LINK_RATES, rates);
+        }
         w.finish()
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let (mut peer, mut rtt) = (None, Duration::ZERO);
         let (mut observed, mut hidden, mut audio, mut pictures) = (None, None, false, false);
+        let mut rates = None;
         for pair in fields(bytes) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -184,6 +261,7 @@ impl Link {
                 (LINK_HIDDEN, Value::Int(v)) => hidden = Some(v != 0),
                 (LINK_AUDIO, Value::Int(v)) => audio = v != 0,
                 (LINK_PICTURES, Value::Int(v)) => pictures = v != 0,
+                (LINK_RATES, Value::Bytes(b)) => rates = Some(LinkRates::decode(b)?),
                 _ => {}
             }
         }
@@ -194,6 +272,7 @@ impl Link {
             hidden,
             audio,
             pictures,
+            rates,
         })
     }
 }
@@ -230,6 +309,9 @@ impl Report {
         if self.leaving {
             w.int(LEAVING, 1);
         }
+        if self.upload > 0 {
+            w.int(UPLOAD, self.upload);
+        }
         for alias in self.watching.iter().take(MAX_WATCHING) {
             w.int(WATCHING, *alias);
         }
@@ -256,7 +338,7 @@ impl Report {
         let (mut key, mut sequence, mut name, mut applied_plan) = (None, None, None, None);
         let (mut links, mut unreachable, mut addresses) = (vec![], vec![], vec![]);
         let (mut tracks, mut watching) = (vec![], vec![]);
-        let (mut follows, mut leaving) = (None, false);
+        let (mut follows, mut leaving, mut upload) = (None, false, 0);
         for pair in fields(payload) {
             let pair = pair?;
             match (pair.ty, pair.value) {
@@ -275,6 +357,7 @@ impl Report {
                 (APPLIED_PLAN, Value::Int(v)) => applied_plan = Some(PlanStamp::from_group_id(v)),
                 (FOLLOWS, Value::Bytes(b)) => follows = ParticipantId::new(b),
                 (LEAVING, Value::Int(v)) => leaving = v != 0,
+                (UPLOAD, Value::Int(v)) => upload = v,
                 (LINK, Value::Bytes(b)) => push(&mut links, Link::decode(b)?, "too many links")?,
                 (UNREACHABLE, Value::Bytes(b)) => {
                     let peer =
@@ -315,6 +398,7 @@ impl Report {
             tracks,
             watching,
             leaving,
+            upload,
         })
     }
 
@@ -386,6 +470,23 @@ mod tests {
                     hidden: Some(true),
                     audio: true,
                     pictures: false,
+                    rates: Some(LinkRates {
+                        up: Span {
+                            least: 40,
+                            mean: 900,
+                            most: 2_400,
+                        },
+                        others: Span {
+                            least: 0,
+                            mean: 300,
+                            most: 1_500,
+                        },
+                        down: Span {
+                            least: 30,
+                            mean: 70,
+                            most: 5_000_000,
+                        },
+                    }),
                 },
                 Link {
                     peer: id_of(3),
@@ -394,6 +495,7 @@ mod tests {
                     hidden: None,
                     audio: false,
                     pictures: false,
+                    rates: None,
                 },
             ],
             unreachable: vec![id_of(4)],
@@ -414,6 +516,7 @@ mod tests {
             ],
             watching: vec![16_384, 16_390],
             leaving: true,
+            upload: 8_000,
         }
     }
 
@@ -433,6 +536,7 @@ mod tests {
             tracks: vec![],
             watching: vec![],
             leaving: false,
+            upload: 0,
             ..sample()
         };
         assert_eq!(Report::decode(&minimal.encode()), Ok(minimal));
@@ -466,6 +570,7 @@ mod tests {
                 hidden: None,
                 audio: false,
                 pictures: false,
+                rates: None,
             }]
         );
         assert_eq!(decoded.sequence, 42);

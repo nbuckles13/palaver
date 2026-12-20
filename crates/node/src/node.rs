@@ -357,6 +357,27 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         set
     }
 
+    /// What this node's links have carried over the last minute, for its report. See
+    /// [`palaver_control::Node::set_rates`].
+    pub fn set_link_rates(&mut self, rates: BTreeMap<ParticipantId, palaver_proto::LinkRates>) {
+        self.control.set_rates(rates);
+    }
+
+    /// How much this node can upload in all, in kbit/s; nothing for not known.
+    pub fn set_upload(&mut self, upload: u64, now: Timestamp) {
+        self.control.set_upload(upload);
+        self.service(now);
+    }
+
+    /// What every node says its links have carried and how much it can upload. See
+    /// [`palaver_control::Node::told_rates`].
+    pub fn told_rates(
+        &self,
+        now: Timestamp,
+    ) -> Vec<(ParticipantId, u64, Vec<palaver_proto::Link>)> {
+        self.control.told_rates(now)
+    }
+
     /// Wire meetings by `rule` when this node conducts, in place of the usual one.
     pub fn set_rule(&mut self, rule: palaver_control::Rule, now: Timestamp) {
         self.control.set_rule(rule);
@@ -765,6 +786,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     hidden: info.hidden,
                     audio: self.carried.contains(peer),
                     pictures: self.pictured.contains(peer),
+                    rates: None,
                 })
                 .collect(),
             unreachable: self.state.dialler().map_or_else(Vec::new, |dialler| {

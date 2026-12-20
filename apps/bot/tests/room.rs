@@ -163,3 +163,29 @@ async fn a_bot_that_leaves_is_dropped_and_the_rest_carry_on() {
         3
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn everyone_learns_what_each_can_upload_and_what_its_links_have_carried() {
+    let scripts = [
+        Script::silent(0),
+        Script::talking(1, 0.5),
+        Script::silent(2),
+    ];
+    let mut bots = room(&scripts).await;
+    run(&mut bots, 3).await;
+    // Its own links it knows second by second. (How much they carried is the
+    // transport's to count, and the one in memory counts nothing.)
+    let own = bots[1].participant().control().told().await;
+    assert_eq!(&own[0].node, bots[1].participant().control().me());
+    assert_eq!(own[0].links.len(), 2);
+    // What it can upload goes round at once, and what its links carried with it.
+    bots[1].participant().control().set_upload(8_000).await;
+    run(&mut bots, 1).await;
+    let me = bots[1].participant().control().me().clone();
+    let told = bots[0].participant().control().told().await;
+    let talker = told.iter().find(|told| told.node == me).unwrap();
+    assert_eq!(talker.upload, 8_000);
+    assert_eq!(talker.links.len(), 2);
+    let silent = told.iter().find(|told| told.node != me).unwrap();
+    assert_eq!(silent.upload, 0, "not said");
+}

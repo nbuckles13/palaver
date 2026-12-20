@@ -16,11 +16,12 @@ pub mod call;
 pub mod engine;
 pub mod participant;
 pub mod pictures;
+pub mod rates;
 pub mod video;
 
 pub use call::{Call, VoiceGauge};
 pub use engine::{
-    Afresh, AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, Twice,
+    Afresh, AudioIn, Controller, Engine, EngineConfig, LinkGauge, Open, Reach, Status, Told, Twice,
     VideoIn, VideoPort,
 };
 pub use palaver_node::{LEAVE_MOST, Passing, Phase, SEEK_FOR, Succession, VideoTrack};

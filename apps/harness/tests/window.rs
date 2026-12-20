@@ -1303,6 +1303,41 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     desk.show(|view| wired(view, false));
     desk.click("+");
     assert!(desk.order().is_none());
+    // What this machine can upload is anyone's to say, a step at a time.
+    assert!(desk.shows(words::UPLOAD) && desk.shows("not said"));
+    desk.click(words::LESS);
+    assert!(desk.order().is_none(), "nothing is less than not said");
+    desk.click(words::MORE);
+    assert!(matches!(desk.order(), Some(Order::Upload(1_000))));
+    desk.show(|view| view.details.upload = 8_000);
+    assert!(desk.shows("8 Mbit/s"));
+    desk.click(words::LESS);
+    assert!(matches!(desk.order(), Some(Order::Upload(5_000))));
+    // And every link of the meeting is in the Network tab, as each end measures it.
+    desk.click("Network");
+    assert!(!desk.shows(words::MEETING_LINKS), "none told yet");
+    desk.show(|view| {
+        let span = |least, mean, most| palaver_proto::Span { least, mean, most };
+        view.details.meeting_links = vec![palaver_harness::session::MeetingLink {
+            from: String::from("Bo"),
+            to: String::from("Cy"),
+            rates: palaver_proto::LinkRates {
+                up: span(40, 900, 2_400),
+                others: span(0, 300, 1_500),
+                down: span(30, 70, 110),
+            },
+            upload: 3_500,
+        }];
+    });
+    assert!(desk.shows(words::MEETING_LINKS));
+    for cell in [
+        "40 / 900 / 2400",
+        "0 / 300 / 1500",
+        "30 / 70 / 110",
+        "3.5 Mbit/s",
+    ] {
+        assert!(desk.shows(cell), "{cell}");
+    }
 }
 
 #[test]
