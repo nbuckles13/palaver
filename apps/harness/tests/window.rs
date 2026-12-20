@@ -1303,6 +1303,14 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     desk.show(|view| wired(view, false));
     desk.click("+");
     assert!(desk.order().is_none());
+}
+
+#[test]
+fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
+    let mut desk = Desk::named("Ana");
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click("Lab");
     // What this machine can upload is anyone's to say, a step at a time.
     assert!(desk.shows(words::UPLOAD) && desk.shows("not said"));
     desk.click(words::LESS);
@@ -1338,6 +1346,15 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
+    // What is sent is drawn link by link under it; a heading clicked sorts the table
+    // by its column, numbers from the most, and what is drawn is then that column's.
+    assert!(desk.shows(&words::meeting_bars("Up")));
+    desk.click("Down");
+    assert!(desk.shows("Down (falling)") && desk.shows(&words::meeting_bars("Down")));
+    desk.click("Down (falling)");
+    assert!(desk.shows("Down (rising)"));
+    desk.click("From");
+    assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up")));
 }
 
 #[test]

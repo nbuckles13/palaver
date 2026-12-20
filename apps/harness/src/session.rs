@@ -831,6 +831,42 @@ pub struct MeetingLink {
     pub upload: u64,
 }
 
+impl MeetingLink {
+    /// The three rates by the column of the table each is in, if `column` is one.
+    #[must_use]
+    pub const fn span(&self, column: usize) -> Option<palaver_proto::Span> {
+        match column {
+            2 => Some(self.rates.up),
+            3 => Some(self.rates.others),
+            4 => Some(self.rates.down),
+            _ => None,
+        }
+    }
+}
+
+/// `links` in the order of one column of their table.
+///
+/// The names from A, the rates by their mean and what can be uploaded from the least;
+/// or all of it the other way about with `down`. Rows alike in that column keep the
+/// order they came in.
+#[must_use]
+pub fn meeting_sorted(links: &[MeetingLink], column: usize, down: bool) -> Vec<&MeetingLink> {
+    let mut rows: Vec<&MeetingLink> = links.iter().collect();
+    rows.sort_by(|a, b| {
+        let order = match column {
+            0 => a.from.to_lowercase().cmp(&b.from.to_lowercase()),
+            1 => a.to.to_lowercase().cmp(&b.to.to_lowercase()),
+            5 => a.upload.cmp(&b.upload),
+            _ => {
+                let mean = |link: &MeetingLink| link.span(column).map(|span| span.mean);
+                mean(a).cmp(&mean(b))
+            }
+        };
+        if down { order.reverse() } else { order }
+    });
+    rows
+}
+
 fn meeting_links(told: &[Told], name_of: impl Fn(&ParticipantId) -> String) -> Vec<MeetingLink> {
     let links = told.iter().flat_map(|node| {
         let from = name_of(&node.node);
@@ -1387,5 +1423,37 @@ mod tests {
         assert_eq!(gauges.note_sought(&status, at(101)).unwrap().names, ["Bo"]);
         status.sought.clear();
         assert_eq!(gauges.note_sought(&status, at(102)), None);
+    }
+
+    #[test]
+    fn every_link_of_the_meeting_is_sorted_by_the_column_asked_for() {
+        let link = |from: &str, to: &str, up: u32, upload: u64| MeetingLink {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            rates: LinkRates {
+                up: palaver_proto::Span {
+                    least: 0,
+                    mean: up,
+                    most: 9_000,
+                },
+                ..LinkRates::default()
+            },
+            upload,
+        };
+        let links = [
+            link("bo", "Ana", 300, 8_000),
+            link("Ana", "bo", 900, 0),
+            link("Cy", "Ana", 300, 2_000),
+        ];
+        let order = |column, down| -> Vec<String> {
+            let rows = meeting_sorted(&links, column, down);
+            rows.iter().map(|link| link.from.clone()).collect()
+        };
+        // By name, whatever the case; by the mean of a rate, those alike as they came;
+        // by what can be uploaded.
+        assert_eq!(order(0, false), ["Ana", "bo", "Cy"]);
+        assert_eq!(order(2, true), ["Ana", "bo", "Cy"]);
+        assert_eq!(order(2, false), ["bo", "Cy", "Ana"]);
+        assert_eq!(order(5, true), ["bo", "Cy", "Ana"]);
     }
 }

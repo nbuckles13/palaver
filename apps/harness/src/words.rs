@@ -838,6 +838,26 @@ pub fn span_cell(least: u32, mean: u32, most: u32) -> String {
     format!("{least} / {mean} / {most}")
 }
 pub const MEETING_LINKS: &str = "Every link of the meeting, over the last minute";
+/// A heading of that table as it is shown: with which way the table is sorted by it.
+#[must_use]
+pub fn sorted_head(head: &str, sorted: Option<bool>) -> String {
+    match sorted {
+        None => head.to_owned(),
+        Some(false) => format!("{head} (rising)"),
+        Some(true) => format!("{head} (falling)"),
+    }
+}
+pub const SORT_SAID: &str = "Click to sort by this; again for the other way about.";
+/// What is drawn under the table: one of its rates, link by link.
+#[must_use]
+pub fn meeting_bars(what: &str) -> String {
+    format!("{what}, link by link: from the least to the most, the mean marked")
+}
+/// What a bar says when pointed at.
+#[must_use]
+pub fn meeting_bar_said(from: &str, to: &str, least: u32, mean: u32, most: u32) -> String {
+    format!("{from} to {to}: least {least}, mean {mean}, most {most} kbit/s")
+}
 pub const MEETING_LINKS_UNITS: &str = "Least / mean / most, in kbit/s, as the machine in From measures it. What others say is as old as their last word to the meeting: up to half a minute.";
 pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
     (
