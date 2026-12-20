@@ -276,22 +276,23 @@ fn a_joiner_keeps_its_entry_link_until_its_planned_links_are_up() {
 }
 
 #[test]
-fn forty_nodes_form_a_meeting() {
+fn thirty_nodes_form_a_meeting() {
     // (Fifty, while sound went by a tree. A graph has two or three times the links,
     // and every report crosses each of them: the same meeting is four times the work
-    // for the simulator, and forty is what fits the time a test is given.)
-    let mut m = gathered_every(Duration::from_millis(40), 40, 23);
+    // for the simulator. Forty took two seconds here and timed out on the slower
+    // machines that check every change; thirty takes under one.)
+    let mut m = gathered_every(Duration::from_millis(40), 30, 23);
     let took = settle(&mut m, 5 * SECOND);
     assert!(took <= SECOND, "took {took:?}");
     let plan = m.settled().unwrap();
-    assert_eq!(plan.roster.len(), 40);
+    assert_eq!(plan.roster.len(), 30);
     // A plan for each join, one for the link whoever let them in then gives up, and
     // some that make the graph less wide: not many times as many.
     let plans = m.stats().plans_issued;
-    assert!((40..=120).contains(&plans), "{plans} plans");
+    assert!((30..=90).contains(&plans), "{plans} plans");
     // Nobody hangs by one link, though whoever let them all in still has more than
     // its share for a moment.
-    for node in 0..40 {
+    for node in 0..30 {
         assert!(links_in(plan, node) >= 2, "{node}");
     }
 }
