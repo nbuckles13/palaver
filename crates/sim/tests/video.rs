@@ -354,3 +354,59 @@ fn someone_the_pictures_cross_leaves_and_no_frame_is_lost_nor_a_key_frame_asked(
         assert_eq!(m.stats().sessions_closed, 0);
     }
 }
+
+#[test]
+fn the_links_each_is_given_change_while_everyone_watches_everyone_and_no_frame_is_lost() {
+    for seed in [31, 32, 33] {
+        ceiling_changed_with_nothing_lost(seed);
+    }
+}
+
+fn ceiling_changed_with_nothing_lost(seed: u64) {
+    // Few enough to be all linked to each other, until they are given fewer links.
+    let mut m = gathered(6, seed);
+    let watching: Vec<(NodeId, NodeId)> = (0..6)
+        .flat_map(|watcher| (0..6).map(move |of| (watcher, of)))
+        .filter(|(watcher, of)| watcher != of)
+        .collect();
+    for (watcher, of) in &watching {
+        assert!(m.watch(*watcher, *of, true));
+    }
+    m.run_for(SECOND);
+    let mut cameras: Vec<Camera> = (0..6).map(Camera::of).collect();
+    let mut groups_before = Vec::new();
+    let asked = [4, 3, 4, 5];
+    for tick in 0..600u64 {
+        if tick == 29 {
+            groups_before = cameras.iter().map(|camera| camera.group).collect();
+        }
+        if tick % 150 == 30 {
+            let links = asked[usize::try_from(tick / 150).unwrap()];
+            assert_eq!(m.link_ceiling(0, links), Some(links));
+        }
+        for camera in &mut cameras {
+            camera.roll(&mut m);
+        }
+        m.run_for(TICK);
+    }
+    m.run_for(SECOND);
+    settle(&mut m);
+    let groups: Vec<u64> = cameras.iter().map(|camera| camera.group).collect();
+    assert_eq!(
+        groups, groups_before,
+        "seed {seed}: a key frame was asked for"
+    );
+    for (watcher, of) in watching {
+        let camera = cameras.iter().find(|camera| camera.node == of).unwrap();
+        let mut got = shown(&m, watcher, of);
+        got.sort();
+        let mut filmed = camera.filmed.clone();
+        filmed.sort();
+        assert!(
+            got == filmed,
+            "seed {seed}: {watcher} watching {of}: {} of {}",
+            got.len(),
+            filmed.len()
+        );
+    }
+}
