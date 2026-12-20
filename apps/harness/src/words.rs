@@ -333,31 +333,32 @@ pub fn shortened(text: &str, most: usize) -> String {
 /// How far across a person's disc on a map may be, for people at `places` in a room
 /// `width` by `height`.
 ///
-/// As large as leaves each clear of its neighbours, beside it in the fullest row and
-/// above and below it with its name; no more than 140, and no less than 36.
+/// As large as leaves each clear of whoever is nearest it, with room for a name under
+/// one that stands over another; no more than 140, and no less than 36.
 #[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "counts of people in a meeting, as sizes on the screen"
-)]
 pub fn map_disc(places: &[(f32, f32)], width: f32, height: f32) -> f32 {
-    // How many share the fullest row, and how many rows there are.
-    let alike = |one: f32, other: f32| (one - other).abs() < 1e-4;
-    let mut rows: Vec<(f32, usize)> = Vec::new();
-    for (_, down) in places {
-        match rows.iter_mut().find(|(row, _)| alike(*row, *down)) {
-            Some((_, count)) => *count += 1,
-            None => rows.push((*down, 1)),
+    // The room the centres are spread over is what the discs and names leave of it:
+    // see where the map is drawn.
+    let fits = |across: f32| {
+        let wide = width - across - 60.0;
+        let tall = height - across - GRID_NAME - 8.0;
+        if wide < 0.0 || tall < 0.0 {
+            return false;
         }
+        places.iter().enumerate().all(|(n, one)| {
+            places.iter().skip(n + 1).all(|other| {
+                let (over, down) = ((one.0 - other.0) * wide, (one.1 - other.1) * tall);
+                // Beside each other a gap is enough; one over the other, a name too.
+                let name = GRID_NAME * (down.abs() / (over.abs() + down.abs()).max(1.0));
+                over.hypot(down) >= across + GRID_GAP + name
+            })
+        })
+    };
+    let mut across = 140.0;
+    while across > 36.0 && !fits(across) {
+        across -= 2.0;
     }
-    let fullest = rows.iter().map(|(_, count)| *count).max().unwrap_or(1) as f32;
-    let rows = rows.len().max(1) as f32;
-    // Those of a row stand a share of the room apart, less a disc's own width: the
-    // row is one more share wide than it has people. The rows fill the height.
-    let wide = (width - GRID_GAP * (fullest + 1.0)) / (fullest + 2.0);
-    let tall = (height - (GRID_NAME + GRID_GAP) * (rows - 1.0) - GRID_NAME) / rows;
-    let across = wide.min(tall).min(140.0);
-    if across > 36.0 { across } else { 36.0 }
+    across
 }
 
 /// What the map's two kinds of line and its filled dot stand for.
@@ -1204,10 +1205,12 @@ pub const TWICE_PICTURES_SAID: &str = "Pictures come by one way only. Nothing he
 /// Where each of `count` people is drawn on a map, across and down, each from nought to
 /// one.
 ///
-/// `me` is at the bottom; everyone else stands a row higher for each link sound takes
-/// to reach them, those of a row spread evenly across. `links` are pairs of people by
-/// number, with whether sound travels along each. Someone sound does not reach is put
-/// by the spare links, and failing that in a row above everyone.
+/// `me` is at the bottom; everyone else stands an arc farther out for each link sound
+/// takes to reach them, those of an arc spread evenly round it. On an arc no three are
+/// in a line, so a link between any two of them is seen for itself: six linked each
+/// to each look it. `links` are pairs of people by number, with whether sound travels
+/// along each. Someone sound does not reach is put by the spare links, and failing
+/// that on an arc beyond everyone.
 #[must_use]
 #[expect(
     clippy::cast_precision_loss,
@@ -1218,30 +1221,26 @@ pub fn map_places(count: usize, links: &[(usize, usize, bool)], me: usize) -> Ve
     if let Some(mine) = row.get_mut(me) {
         *mine = Some(0);
     }
-    // Rows by sound's links first, then by the spare ones for whoever is left.
+    // Arcs by sound's links first, then by the spare ones for whoever is left. One
+    // arc at a time: whoever is found is a link beyond the nearest that reaches them.
     for sound_only in [true, false] {
-        loop {
-            let mut reached = false;
+        for from in 0..count {
+            let at = |who: &usize| row.get(*who).copied().flatten();
+            let mut found = Vec::new();
             for (one, other, sound) in links {
                 if sound_only && !sound {
                     continue;
                 }
-                let rows = (
-                    row.get(*one).copied().flatten(),
-                    row.get(*other).copied().flatten(),
-                );
-                let (found, from) = match rows {
-                    (Some(from), None) => (*other, from),
-                    (None, Some(from)) => (*one, from),
-                    _ => continue,
-                };
-                if let Some(place) = row.get_mut(found) {
-                    *place = Some(from + 1);
-                    reached = true;
+                match (at(one), at(other)) {
+                    (Some(near), None) if near == from => found.push(*other),
+                    (None, Some(near)) if near == from => found.push(*one),
+                    _ => {}
                 }
             }
-            if !reached {
-                break;
+            for who in found {
+                if let Some(place) = row.get_mut(who) {
+                    *place = Some(from + 1);
+                }
             }
         }
     }
@@ -1256,8 +1255,10 @@ pub fn map_places(count: usize, links: &[(usize, usize, bool)], me: usize) -> Ve
             if let Some(count) = seen.get_mut(*which) {
                 *count += 1;
             }
-            let across = (place + 1) as f32 / (in_row(*which) + 1) as f32;
-            (across, 1.0 - *which as f32 / most as f32)
+            // From the left round over the top to the right, clear of both ends.
+            let turn = core::f32::consts::PI * (place + 1) as f32 / (in_row(*which) + 1) as f32;
+            let out = *which as f32 / most as f32;
+            (0.5 - 0.5 * out * turn.cos(), 1.0 - out * turn.sin())
         })
         .collect()
 }
@@ -1928,18 +1929,46 @@ mod tests {
             (got.0 - want.0).abs() < 0.001 && (got.1 - want.1).abs() < 0.001
         };
         assert!(near(places[0], (0.5, 1.0)), "{places:?}");
-        // The two beside me share a row, a third and two thirds across.
-        assert!(near(places[1], (1.0 / 3.0, 0.5)), "{places:?}");
-        assert!(near(places[2], (2.0 / 3.0, 0.5)), "{places:?}");
-        // Two links away, by sound or by a spare link.
-        assert!(near(places[3], (1.0 / 3.0, 0.0)), "{places:?}");
-        assert!(near(places[4], (2.0 / 3.0, 0.0)), "{places:?}");
+        // The two beside me are on the nearer arc, a third and two thirds round it.
+        assert!(near(places[1], (0.375, 0.567)), "{places:?}");
+        assert!(near(places[2], (0.625, 0.567)), "{places:?}");
+        // Two links away, by sound or by a spare link: on the arc beyond.
+        assert!(near(places[3], (0.25, 0.134)), "{places:?}");
+        assert!(near(places[4], (0.75, 0.134)), "{places:?}");
         // Alone is in the middle at the bottom; nobody is nothing.
         assert!(near(map_places(1, &[], 0)[0], (0.5, 1.0)));
         assert!(map_places(0, &[], 0).is_empty());
-        // Someone no link reaches is put above the rest.
+        // Someone no link reaches is put beyond the rest.
         let apart = map_places(3, &[(0, 1, true)], 0);
         assert!(near(apart[2], (0.5, 0.0)), "{apart:?}");
+    }
+
+    #[test]
+    fn a_map_of_everyone_linked_to_everyone_shows_every_link_and_in_whatever_order() {
+        // Six, each linked to each: the links told in an order that leads from one to
+        // the next before it comes to mine.
+        let mut links = Vec::new();
+        for one in (0..6).rev() {
+            for other in (0..one).rev() {
+                links.push((one, other, true));
+            }
+        }
+        let places = map_places(6, &links, 0);
+        // Everyone is one link from me, whatever the order: on the one arc.
+        let out = |place: (f32, f32)| (place.0 - 0.5).hypot((1.0 - place.1) / 2.0);
+        for place in &places[1..] {
+            assert!((out(*place) - 0.5).abs() < 0.001, "{places:?}");
+        }
+        // And no three in a line, so that no link is drawn over another.
+        for a in 0..6 {
+            for b in a + 1..6 {
+                for c in b + 1..6 {
+                    let (p, q, r) = (places[a], places[b], places[c]);
+                    let turn = (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0);
+                    assert!(turn.abs() > 0.01, "{a} {b} {c} in a line: {places:?}");
+                }
+            }
+        }
     }
 
     #[test]
