@@ -1452,11 +1452,14 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             }
         });
     }
-    // What this machine can upload: a step down or a step up at a press. Anyone may.
+    // What this machine sends now, and the most it is to: a step down or a step up
+    // at a press. Anyone may.
+    let sent = view.details.links.iter();
+    let using: u64 = sent.map(|link| u64::from(link.up)).sum();
     ui.horizontal(|ui| {
         let now = view.details.upload;
         ui.label(words::UPLOAD).on_hover_text(words::UPLOAD_SAID);
-        let (below, above) = words::upload_steps(now);
+        let (below, above) = words::upload_steps(now, using);
         for (label, to) in [(words::LESS, below), (words::MORE, above)] {
             let said = to.map_or_else(String::new, words::upload_to);
             let button = ui
@@ -1470,6 +1473,11 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             }
         }
     });
+    ui.label(
+        RichText::new(words::upload_using(using))
+            .small()
+            .color(ember::QUIET),
+    );
     if !conducts {
         let why = words::conductor_only(map.conductor());
         ui.label(RichText::new(why).small().color(ember::TEXT));

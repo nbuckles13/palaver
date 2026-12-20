@@ -803,33 +803,65 @@ pub fn link_ceiling_said(set: Option<u64>) -> String {
     )
 }
 
-/// The Lab's way to say what this machine can upload, and what it is for.
-pub const UPLOAD: &str = "This machine can upload";
-pub const UPLOAD_SAID: &str = "How much this machine's connection carries upward in all. The meeting is told, and it is shown with every link in the Network tab. Nothing is done with it yet: it is to be what decides how many links a machine is given and how much it passes on for others.";
+/// The most this machine is to upload, set in the Lab; and what it is for.
+pub const UPLOAD: &str = "Upload limit";
+pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. Lower it under what is being sent to have others' pictures taken another way. Nothing is done with it yet: it is to be what decides how many links a machine is given and how much it passes on for others.";
 pub const LESS: &str = "Lower";
 pub const MORE: &str = "Higher";
-/// What can be said, in kbit/s; nothing is "not said".
-pub const UPLOAD_STEPS: [u64; 9] = [0, 1_000, 2_000, 3_500, 5_000, 8_000, 12_000, 20_000, 50_000];
-/// The step below and the step above what is said now.
+/// The limits that can be set, in kbit/s. No limit, which is above them all, is 0.
+pub const UPLOAD_STEPS: [u64; 10] = [
+    250, 500, 1_000, 2_000, 3_500, 5_000, 8_000, 12_000, 20_000, 50_000,
+];
+/// The limit below and the limit above the one set `now`.
+///
+/// For a machine `using` so much: from no limit the next lower is the first under
+/// what is being used, so that one press is felt. Above the highest there is no
+/// limit again.
 #[must_use]
-pub fn upload_steps(now: u64) -> (Option<u64>, Option<u64>) {
-    let below = UPLOAD_STEPS.iter().rev().find(|step| **step < now);
-    let above = UPLOAD_STEPS.iter().find(|step| **step > now);
-    (below.copied(), above.copied())
+pub fn upload_steps(now: u64, using: u64) -> (Option<u64>, Option<u64>) {
+    let under = |than: u64| {
+        UPLOAD_STEPS
+            .iter()
+            .rev()
+            .find(|step| **step < than)
+            .copied()
+    };
+    if now == 0 {
+        let highest = UPLOAD_STEPS.last().copied();
+        let below = match using {
+            0 => highest,
+            using => under(using).or_else(|| UPLOAD_STEPS.first().copied()),
+        };
+        return (below, None);
+    }
+    let above = UPLOAD_STEPS.iter().find(|step| **step > now).copied();
+    (under(now), Some(above.unwrap_or(0)))
 }
-/// What a machine can upload, as it is shown.
+/// A rate of sending, as it is shown; and a limit, where nothing is none.
+#[must_use]
+pub fn rate_shown(kilobits: u64) -> String {
+    match kilobits {
+        n if n < 1000 => format!("{n} kbit/s"),
+        n if n % 1000 < 100 => format!("{} Mbit/s", n / 1000),
+        n => format!("{}.{} Mbit/s", n / 1000, n % 1000 / 100),
+    }
+}
 #[must_use]
 pub fn upload_shown(kilobits: u64) -> String {
     match kilobits {
-        0 => String::from("not said"),
-        n if n % 1000 == 0 => format!("{} Mbit/s", n / 1000),
-        n => format!("{}.{} Mbit/s", n / 1000, n % 1000 / 100),
+        0 => String::from("none"),
+        n => rate_shown(n),
     }
+}
+/// What this machine is sending now, said under its limit.
+#[must_use]
+pub fn upload_using(kilobits: u64) -> String {
+    format!("This machine is sending {} now.", rate_shown(kilobits))
 }
 /// What a press would say.
 #[must_use]
 pub fn upload_to(kilobits: u64) -> String {
-    format!("Say: {}", upload_shown(kilobits))
+    format!("Set the limit: {}", upload_shown(kilobits))
 }
 
 /// The least, the mean and the most of a rate over the last minute, in one cell.
@@ -875,8 +907,8 @@ pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
     ),
     ("Down", "Everything From received from To."),
     (
-        "Can upload",
-        "How much From says its connection carries upward in all. Set in the Lab on that machine.",
+        "Upload limit",
+        "The most From is to send in all, as set in the Lab on that machine.",
     ),
 ];
 
@@ -1758,17 +1790,30 @@ mod tests {
 
     #[test]
     fn what_a_machine_can_upload_is_said_a_step_at_a_time() {
+        // From no limit, the first press goes under what is being sent.
+        assert_eq!(upload_steps(0, 2_400), (Some(2_000), None));
+        assert_eq!(upload_steps(0, 90), (Some(250), None), "the least there is");
         assert_eq!(
-            upload_steps(0),
-            (None, Some(1_000)),
-            "nothing is not said, and the least to say"
+            upload_steps(0, 0),
+            (Some(50_000), None),
+            "nothing to go under"
         );
-        assert_eq!(upload_steps(3_500), (Some(2_000), Some(5_000)));
-        assert_eq!(upload_steps(50_000), (Some(20_000), None));
-        assert_eq!(upload_shown(0), "not said");
+        assert_eq!(upload_steps(3_500, 9_000), (Some(2_000), Some(5_000)));
+        assert_eq!(upload_steps(250, 0), (None, Some(500)));
+        assert_eq!(
+            upload_steps(50_000, 0),
+            (Some(20_000), Some(0)),
+            "then none"
+        );
+        assert_eq!(upload_shown(0), "none");
         assert_eq!(upload_shown(8_000), "8 Mbit/s");
         assert_eq!(upload_shown(3_500), "3.5 Mbit/s");
-        assert_eq!(upload_to(1_000), "Say: 1 Mbit/s");
+        assert_eq!(upload_shown(500), "500 kbit/s");
+        assert_eq!(
+            upload_using(2_430),
+            "This machine is sending 2.4 Mbit/s now."
+        );
+        assert_eq!(upload_to(1_000), "Set the limit: 1 Mbit/s");
         assert_eq!(span_cell(40, 900, 2_400), "40 / 900 / 2400");
     }
 

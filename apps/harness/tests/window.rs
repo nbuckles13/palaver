@@ -1311,12 +1311,14 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     desk.show(in_a_meeting);
     desk.click("Details");
     desk.click("Lab");
-    // What this machine can upload is anyone's to say, a step at a time.
-    assert!(desk.shows(words::UPLOAD) && desk.shows("not said"));
-    desk.click(words::LESS);
-    assert!(desk.order().is_none(), "nothing is less than not said");
+    // What this machine sends is shown beside the most it is to send, which is
+    // anyone's to set. There is no limit at first, and nothing above that.
+    assert!(desk.shows(words::UPLOAD) && desk.shows("none"));
+    assert!(desk.shows(&words::upload_using(0)));
     desk.click(words::MORE);
-    assert!(matches!(desk.order(), Some(Order::Upload(1_000))));
+    assert!(desk.order().is_none(), "nothing is above no limit");
+    desk.click(words::LESS);
+    assert!(matches!(desk.order(), Some(Order::Upload(50_000))));
     desk.show(|view| view.details.upload = 8_000);
     assert!(desk.shows("8 Mbit/s"));
     desk.click(words::LESS);
