@@ -1260,11 +1260,13 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     desk.click("Lab");
     // What has come to this machine twice is said with the wiring, in the Network tab.
     desk.show(|view| {
-        view.details.twice_sound = (38, 6);
+        view.details.twice_sound = (38, 40, 6);
         view.details.twice_pictures = 34_000;
     });
     desk.click("Network");
-    assert!(desk.shows("Sound that comes by a second way: 38 kbit/s, 6% of all that arrives"));
+    assert!(desk.shows(
+        "Sound that comes by a second way: 38 kbit/s, 40% of the sound and 6% of all that arrives"
+    ));
     assert!(desk.shows("Pictures that came twice: 34 kB"));
     desk.click("Lab");
     // Bo conducts: the button is there, and says why it cannot be pressed.

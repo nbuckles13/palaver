@@ -153,6 +153,8 @@ pub struct Node<S, V> {
     /// The neighbours the khef last said audio is carried to and from: told in the
     /// report, and so told again only on a change.
     carried: BTreeSet<ParticipantId>,
+    /// The neighbours the khef last said pictures are taken from: told likewise.
+    pictured: BTreeSet<ParticipantId>,
     /// The same for video, and the tracks it was made from.
     video: VideoPlan<ParticipantId>,
     video_tracks: Vec<VideoTrack>,
@@ -194,6 +196,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             mic_alias: None,
             audio: AudioPlan::default(),
             carried: BTreeSet::new(),
+            pictured: BTreeSet::new(),
             ways: BTreeMap::new(),
             routed: None,
             video: VideoPlan::default(),
@@ -761,6 +764,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     observed: info.observed.map(Redacted::new),
                     hidden: info.hidden,
                     audio: self.carried.contains(peer),
+                    pictures: self.pictured.contains(peer),
                 })
                 .collect(),
             unreachable: self.state.dialler().map_or_else(Vec::new, |dialler| {
@@ -785,8 +789,11 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             // That a link has begun to carry audio, or ceased to, is for the report:
             // the conductor waits for it before letting go of a link it replaces.
             let carried = self.khef.audio_carried();
-            if carried != self.carried {
+            // And so is that pictures are taken over a link, or no more.
+            let pictured = self.khef.pictures_taken_from();
+            if carried != self.carried || pictured != self.pictured {
                 self.carried = carried;
+                self.pictured = pictured;
                 self.refresh_view();
                 busy = true;
             }

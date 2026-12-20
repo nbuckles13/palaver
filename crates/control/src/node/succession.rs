@@ -507,6 +507,7 @@ mod tests {
                     observed: None,
                     hidden: None,
                     audio: true,
+                    pictures: false,
                 };
                 let links = self.peers(*seed).iter().map(link).collect();
                 let node = self.nodes.get_mut(seed).unwrap();

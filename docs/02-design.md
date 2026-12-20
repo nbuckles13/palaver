@@ -510,11 +510,15 @@ What follows from them:
     no harm. Each node says in its report, link by link, whether audio is carried over it
     both ways (it has asked for the peer's audio and been offered every track, and the
     peer has asked and been offered). When both ends of every link of the tree say so,
-    the conductor issues the plan with nothing retiring, though not before each
-    retiring link has been so for a second (2026-12-20): where links are only given up,
-    as when each is given fewer, every link of the new graph carries already, and the
-    pictures that crossed a link given up need the time to be taken another way. There
-    is no other time limit: a new
+    the conductor issues the plan with nothing retiring, though no link is let go that
+    pictures are still taken over (2026-12-20). Each node says in its report, link by
+    link, whether it takes pictures from the peer, a track on its way to another
+    neighbour included; and a retiring link is let go once both its ends follow a
+    plan that has it retiring, so that they take what is new another way, and neither
+    takes anything over it. It is whoever watches that says when, and no clock: where
+    links are only given up, as when each is given fewer, every link of the new graph
+    carries sound already, and the pictures need as long as they need. There
+    is no time limit: a new
     link that never comes up is reported unreachable, the rule wires around it, and the
     old link is still there to be taken back. A link that is up and still does not carry
     audio is another matter, and not only for a link being replaced: whoever is behind it
