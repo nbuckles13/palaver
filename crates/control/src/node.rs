@@ -63,6 +63,12 @@ pub const AUDIO_PATIENCE: Duration = Duration::from_secs(5);
 /// How long a link found not to carry audio is left out of the tree before it is
 /// given another chance.
 pub const AUDIO_BAR: Duration = Duration::from_secs(30);
+/// How long a link the graph has no more use for is kept, at the least.
+///
+/// Pictures that crossed it are taken another way by whoever watches them, once the
+/// plan that says so has come; the old way carries until the new one does. Sound needs
+/// no such time: it comes by every link.
+pub const RETIRE_HOLD: Duration = Duration::from_secs(1);
 /// The term of a meeting's first conductor, its creator.
 pub const FIRST_TERM: u32 = 1;
 /// The N of top-N audio selection that a conductor puts in its plans.
@@ -182,6 +188,10 @@ pub struct Node<S, V> {
     /// A tree to start the next plan from in place of the one in force: how a move
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
+    /// As conductor: since when each link on its way out has been so.
+    retired: Vec<(Edge, Timestamp)>,
+    /// As conductor: when to see whether the links on their way out can be let go.
+    retire_due: Option<Timestamp>,
     moves: usize,
     /// How many links each node is to be given at most from the next plan on, where
     /// that has been asked of this node as conductor and no plan says so yet.
@@ -254,6 +264,8 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             quiet: BTreeMap::new(),
             barred: BTreeMap::new(),
             nudge: None,
+            retired: Vec::new(),
+            retire_due: None,
             moves: 0,
             ceiling_asked: None,
             conducting: None,
@@ -862,7 +874,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             ceiling: usize::try_from(link_ceiling).unwrap_or(LINK_CEILING),
             ..GraphInput::default()
         });
-        let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying);
+        let (peerings, audio_retiring) = self.kept_beside(&wiring, &listed, &carrying, now);
         Plan {
             stamp: PlanStamp {
                 term,
@@ -968,6 +980,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         wiring: &Graph,
         listed: &BTreeSet<(ParticipantId, ParticipantId)>,
         carrying: &BTreeSet<(ParticipantId, ParticipantId)>,
+        now: Timestamp,
     ) -> (Vec<Edge>, Vec<Edge>) {
         let both = |set: &BTreeSet<(ParticipantId, ParticipantId)>, edge: &Edge| {
             set.contains(&(edge.0.clone(), edge.1.clone()))
@@ -979,12 +992,15 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             both.cloned()
         });
         let held: Vec<Edge> = held.collect();
-        let going = retiring(
-            &wiring.edges,
-            &held,
-            |edge| both(listed, edge),
-            |edge| both(carrying, edge),
-        );
+        // Every link on its way out; and once what replaces them carries sound, those
+        // still within the time they are given for the pictures to turn.
+        let mut going = retiring(&wiring.edges, &held, |edge| both(listed, edge), |_| false);
+        if wiring.edges.iter().all(|edge| both(carrying, edge)) {
+            going.retain(|edge| {
+                let since = self.retired.iter().find(|(was, _)| was == edge);
+                since.is_none_or(|(_, since)| now.saturating_since(*since) < RETIRE_HOLD)
+            });
+        }
         let mut peerings = wiring.edges.clone();
         for edge in &going {
             if !peerings.contains(edge) {
@@ -1029,7 +1045,11 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         }
         // Successors rest from when this node began to conduct, too.
         conducting.swapped.get_or_insert(now);
-        let stale = core::mem::replace(&mut conducting.stale, false) || audio || given_up;
+        let due = self.retire_due.is_some_and(|due| due <= now);
+        if due {
+            self.retire_due = None;
+        }
+        let stale = core::mem::replace(&mut conducting.stale, false) || audio || given_up || due;
         let term = conducting.term;
         if !stale && self.roster_is_current(now) {
             return None;
@@ -1039,6 +1059,16 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         // says from now on how many links each is given.
         self.nudge = None;
         self.ceiling_asked = None;
+        // What is on its way out is given its time from when it was first seen so:
+        // here, or by this node when it took over from another.
+        self.retired
+            .retain(|(edge, _)| next.audio_retiring.contains(edge));
+        for edge in &next.audio_retiring {
+            if !self.retired.iter().any(|(was, _)| was == edge) {
+                self.retired.push((edge.clone(), now));
+                self.retire_due = Some(now.saturating_add(RETIRE_HOLD));
+            }
+        }
         // The first plan of a term is issued whatever it says: it is how the meeting
         // learns who conducts.
         if let Some(held) = self.plan.as_ref().filter(|_| !self.begins_term(term)) {
@@ -1173,6 +1203,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
             .chain(reports)
             .chain(quiet)
             .chain(barred)
+            .chain(self.retire_due)
             .filter(|expiry| *expiry > now)
             .fold(report, Timestamp::min)
     }

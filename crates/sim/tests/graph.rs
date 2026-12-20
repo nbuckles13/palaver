@@ -96,6 +96,7 @@ fn everyone_hears_each_frame_once_though_it_comes_by_many_ways() {
 #[test]
 fn each_passes_a_frame_on_once_to_every_link_but_the_one_it_came_by() {
     let mut m = gathered(12, 2);
+    rest(&mut m, 30 * SECOND);
     let mut frame = 0;
     talk(&mut m, 7, &mut frame, 100);
     m.run_for(Duration::from_millis(300));
@@ -138,6 +139,7 @@ fn whoever_goes_without_a_word_takes_nobodys_sound_with_it() {
 #[test]
 fn pictures_come_whole_from_someone_hops_away() {
     let mut m = gathered(12, 4);
+    rest(&mut m, 30 * SECOND);
     // Someone 0 has no link to.
     let beside: BTreeSet<u32> = m.links_of(0).into_iter().collect();
     let far = (1..12).find(|node| !beside.contains(node)).unwrap();

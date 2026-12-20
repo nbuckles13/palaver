@@ -860,6 +860,9 @@ comes up. Forty forming in the simulator send some seventy thousand control obje
 most of them copies dropped on arrival. It is small beside sound and pictures, but it
 is what made the simulator four times slower for large meetings, and it grows with
 the square of the meeting. Reports could go by the two-ways rule of 3b as well.
+To be taken up together with 3b; and how many ways each thing goes by could be
+something an administrator sets, trading upload against quality and against how
+much can be lost before anyone notices.
 
 Also to weigh: where everyone is linked to everyone, a frame of sound
 still goes round. Each node passes it to every link but the one it came by, though
@@ -871,7 +874,10 @@ covers a link that drops packets.
 Also to weigh then: the rule stops adding links once nobody is farther than the
 target, so a meeting just over the size that links everyone to everyone has few links
 (seven at ceiling five: sixteen links where twenty-one would link all). Fewer links are
-fewer copies of sound and more passing on of pictures.
+fewer copies of sound and more passing on of pictures. For the same reason a
+ceiling raised from the Lab adds links only where the target asks for them: six
+at three links each are within two of each other, as they are at four, so nothing
+changes until five links everyone to everyone.
 
 ### What stands for someone whose camera is off
 
