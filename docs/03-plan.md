@@ -883,6 +883,8 @@ comes up. Forty forming in the simulator send some seventy thousand control obje
 most of them copies dropped on arrival. It is small beside sound and pictures, but it
 is what made the simulator four times slower for large meetings, and it grows with
 the square of the meeting. Reports could go by the two-ways rule of 3b as well.
+(The simulator's large meeting is of thirty until then: forty took two seconds and
+timed out on the machines that check every change.)
 To be taken up together with 3b; and how many ways each thing goes by could be
 something an administrator sets, trading upload against quality and against how
 much can be lost before anyone notices.
