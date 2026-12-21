@@ -861,24 +861,31 @@ everything working:
    some, none) and whether it wants something taken elsewhere. Sent on the link when
    it changes, in a message of its own, and not flooded: only whoever is linked to a
    khef can ask it for anything, so only they need to know, and a report goes round
-   the whole meeting. The reports keep the minute's figures for the Lab.
+   the whole meeting. The reports keep the minute's figures for the Lab. The same word
+   carries, for each track sent over the link, the way it comes (step 9).
 9. Whoever is asked for a track may say no. A khef asked for a track over a link
    refuses when that link, or what is left of its upload, has no room. Whoever asked
    tries another neighbour among the nearest to the camera, then a longer way, then
    says so to the app. So a camera with little upload sends its large size once, to
    one neighbour, who passes it to the others. A camera stops offering a size only
    when it cannot send it even once.
-   - The request carries who it has passed through, and a khef on that list refuses:
-     each on the way may turn aside, and nothing may come round to itself. That is
-     all that is needed for it to be right. No count of hops is kept by default: a
-     longer way that holds is better than a shorter that does not, sound does not
-     go by these ways, and a khef that takes a request only with room to spare is
-     limit enough to what a long way costs others in upload. The plan can still
-     name a most (nought, for none), changed from the Lab, should the figures show
-     long ways eating what room there is.
-   - The answer carries the way back to the camera, so that whoever watches can say
-     the true way a picture comes: the map's is the shortest, which it will then
-     not always be.
+   - Each khef knows the whole way a track comes to it, back to the camera, and keeps
+     it so: the answer to its request says the way, and whoever it takes the track
+     from says so again, by the word of step 8, whenever that way changes, which it
+     then tells those it sends the track to. A khef refuses a request for a track
+     from anyone on the way that track comes to it. That is what keeps a track from
+     coming round to itself. (First thought of as a list in the request of who it
+     had passed through, with the way given once in the answer. Neither holds once
+     a khef in the middle turns, by hand or because it is short: those behind it
+     would go on believing the old way, the map would draw it, and a khef asked by
+     one that is, unknown to it, on its own way would say yes.)
+   - No count of hops is kept by default: a longer way that holds is better than a
+     shorter that does not, sound does not go by these ways, and a khef that takes
+     a request only with room to spare is limit enough to what a long way costs
+     others in upload. The plan can still name a most (nought, for none), changed
+     from the Lab, should the figures show long ways eating what room there is.
+   - The map then draws the way a picture in truth comes, all of it: today only the
+     neighbour it is taken from is known, and the rest is drawn as the shortest.
    - The Lab: "Refuse new pictures here", whatever the limit says.
 10. A khef that said yes and then runs short pushes: by the word of step 8 it asks
    one neighbour to take something elsewhere, others' tracks before its own
