@@ -5,6 +5,7 @@
 //! for one user on one machine. A file that is missing, or cannot be read, or says
 //! something not understood, is no trouble: what it does not say is as usual.
 
+use crate::folds::Turned;
 use crate::lab::Lab;
 use crate::words::System;
 use std::io;
@@ -27,6 +28,8 @@ pub struct Kept {
     pub camera_off: bool,
     /// What the Lab tab changes. Only what differs from the usual is written.
     pub lab: Lab,
+    /// The parts of the details opened or folded away, where not as at first.
+    pub folds: Turned,
 }
 
 /// A name as a line can hold it: on one line, with nothing around it.
@@ -59,6 +62,7 @@ impl Kept {
                 "pattern" => kept.pattern = value == "yes",
                 "muted" => kept.muted = value == "yes",
                 "camera off" => kept.camera_off = value == "yes",
+                "folds turned" => kept.folds = Turned::parse(value),
                 _ => {}
             }
         }
@@ -87,6 +91,11 @@ impl Kept {
             .filter(|(said, usual)| said != usual)
             .map(|((name, value), _)| format!("lab {name} = {value}\n"));
         written.extend(lab);
+        if !self.folds.is_empty() {
+            written.push_str("folds turned = ");
+            written.push_str(&self.folds.written());
+            written.push('\n');
+        }
         written
     }
 
@@ -158,6 +167,7 @@ mod tests {
             muted: true,
             camera_off: false,
             lab: Lab::default(),
+            folds: Turned::parse("map, changes"),
         };
         assert_eq!(Kept::parse(&kept.written()), kept);
         assert!(!kept.written().contains("lab "));

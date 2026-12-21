@@ -6,6 +6,7 @@
 //! minutes. Nothing here measures anything: it draws what the session keeps.
 
 use crate::check::Finding;
+use crate::folds::{self, Part};
 use crate::history::{KEPT, LinkLine, Past, PictureLine, SentLine, VoiceLine, rebuilt};
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
@@ -197,6 +198,36 @@ fn heading(ui: &mut Ui, text: &str) {
             .strong()
             .color(ember::TEXT),
     );
+}
+
+/// A heading that folds what is under it away when clicked, and opens it again.
+/// Says whether it is open, for what is under it to be drawn or not.
+fn fold(ui: &mut Ui, part: Part, text: &str) -> bool {
+    ui.add_space(8.0);
+    let open = folds::is_open(ui.ctx(), part);
+    let clicked = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let (_, icon) = ui.allocate_exact_size(Vec2::splat(HEADING), Sense::click());
+            let openness = if open { 1.0 } else { 0.0 };
+            egui::collapsing_header::paint_default_icon(ui, openness, &icon);
+            let title = RichText::new(text)
+                .size(HEADING)
+                .strong()
+                .color(ember::TEXT);
+            let title = ui.add(egui::Label::new(title).sense(Sense::click()));
+            let said = if open {
+                words::FOLD_AWAY
+            } else {
+                words::FOLD_OPEN
+            };
+            icon.clicked() || title.on_hover_text(said).clicked()
+        })
+        .inner;
+    if clicked {
+        folds::turn(ui.ctx(), part);
+    }
+    open
 }
 
 /// A table: its headings, then whatever `rows` puts in, a cell at a time.
@@ -426,7 +457,18 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
 }
 
 fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
-    heading(ui, "Your microphone and speaker");
+    if fold(ui, Part::Sound, "Your microphone and speaker") {
+        sound_boxes(ui, view);
+    }
+    if fold(ui, Part::Spoken, "You send") {
+        spoken(ui, view);
+    }
+    if fold(ui, Part::Voices, "You hear") {
+        voices(ui, view, chosen);
+    }
+}
+
+fn sound_boxes(ui: &mut Ui, view: &View) {
     ui.horizontal_wrapped(|ui| {
         let noise = if view.sound.noise_high { "High" } else { "Low" };
         boxed(ui, "Noise removal", noise);
@@ -438,8 +480,9 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         boxed(ui, "Ran dry", &words::millis(view.sound.starved));
         boxed(ui, "Fell behind", &words::millis(view.sound.dropped));
     });
+}
 
-    heading(ui, "You send");
+fn spoken(ui: &mut Ui, view: &View) {
     table_said(ui, "spoken", &words::SPOKEN_HEADS, |ui| {
         let spoken = &view.details.spoken;
         ui.label(number(words::shortened(&view.microphone, 24)))
@@ -450,8 +493,9 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         spark(ui, ("Rate", "kbit/s"), &spoken.rate_past, 50);
         ui.end_row();
     });
+}
 
-    heading(ui, "You hear");
+fn voices(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let voices = &view.details.voices;
     if voices.is_empty() {
         ui.label(dim("No voices are being played."));
@@ -492,7 +536,9 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             let pasts: Vec<&[Option<u32>]> = voices.iter().map(|v| of(v).as_slice()).collect();
             words::summed(&pasts)
         };
-        heading(ui, "All voices over two minutes");
+        if !fold(ui, Part::VoicePlots, "All voices over two minutes") {
+            return;
+        }
         plot(ui, "kbit/s", &all(|voice| &voice.rate_past), 50);
         plot(
             ui,
@@ -512,7 +558,13 @@ fn audio(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .iter()
         .find(|voice| Some(&voice.name) == picked.as_ref())
     {
-        heading(ui, &format!("{} over two minutes", voice.name));
+        if !fold(
+            ui,
+            Part::VoicePlots,
+            &format!("{} over two minutes", voice.name),
+        ) {
+            return;
+        }
         ui.label(dim(&words::voice_said(voice.delay, voice.pace)));
         plot(ui, "kbit/s", &voice.rate_past, 50);
         plot(ui, "local delay, ms", &voice.delay_past, 100);
@@ -547,7 +599,9 @@ fn voice_row(
 
 /// Each size of this machine's camera, and what is made of it.
 fn you_send(ui: &mut Ui, view: &View) {
-    heading(ui, "You send");
+    if !fold(ui, Part::Sent, "You send") {
+        return;
+    }
     let sent = &view.details.sent;
     if sent.is_empty() {
         ui.label(dim("This machine offers no camera."));
@@ -591,9 +645,9 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         words::names_cell(&names)
     };
-    heading(ui, words::WAYS_SENT);
     let sent: Vec<&WayLine> = ways.iter().filter(|way| way.own).collect();
-    if sent.is_empty() {
+    if !fold(ui, Part::WaysSent, words::WAYS_SENT) {
+    } else if sent.is_empty() {
         ui.label(dim(words::NO_WAYS_SENT));
     } else {
         table_said(ui, "ways sent", &words::WAYS_SENT_HEADS, |ui| {
@@ -604,9 +658,9 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             }
         });
     }
-    heading(ui, words::WAYS_WATCHED);
     let watched: Vec<&WayLine> = ways.iter().filter(|way| way.watched && !way.own).collect();
-    if watched.is_empty() {
+    if !fold(ui, Part::WaysWatched, words::WAYS_WATCHED) {
+    } else if watched.is_empty() {
         ui.label(dim(words::NO_WAYS_WATCHED));
     } else {
         table_said(ui, "ways watched", &words::WAYS_WATCHED_HEADS, |ui| {
@@ -630,12 +684,12 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(RichText::new(moved).small().color(ember::QUIET));
         }
     }
-    heading(ui, words::WAYS_PASSED);
     let passed: Vec<&WayLine> = ways
         .iter()
         .filter(|way| !way.own && !way.to.is_empty())
         .collect();
-    if passed.is_empty() {
+    if !fold(ui, Part::WaysPassed, words::WAYS_PASSED) {
+    } else if passed.is_empty() {
         ui.label(dim(words::NO_WAYS_PASSED));
     } else {
         table_said(ui, "ways passed", &words::WAYS_PASSED_HEADS, |ui| {
@@ -659,8 +713,12 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         ui.label(dim(looped));
     }
     ways(ui, view, chosen);
+    if fold(ui, Part::Shown, "You are shown") {
+        shown(ui, view, chosen);
+    }
+}
 
-    heading(ui, "You are shown");
+fn shown(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let shown = &view.details.shown;
     if shown.is_empty() {
         ui.label(dim("Nobody else has a picture."));
@@ -706,7 +764,9 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if chosen.all_pictures {
         let rates: Vec<&[Option<u32>]> = shown.iter().map(|l| l.rate_past.as_slice()).collect();
         let paces: Vec<&[Option<u32>]> = shown.iter().map(|l| l.pace_past.as_slice()).collect();
-        heading(ui, "All pictures over two minutes");
+        if !fold(ui, Part::PicturePlots, "All pictures over two minutes") {
+            return;
+        }
         plot(ui, "kbit/s", &words::summed(&rates), 100);
         plot(ui, "frames per second", &words::summed(&paces), 30);
     } else if let Some(line) = shown.iter().find(|line| Some(&line.id) == picked.as_ref()) {
@@ -736,14 +796,22 @@ fn sent_row(ui: &mut Ui, line: &SentLine) {
 }
 
 fn picture_plots(ui: &mut Ui, line: &PictureLine) {
-    heading(ui, &format!("{} over two minutes", line.name));
+    if !fold(
+        ui,
+        Part::PicturePlots,
+        &format!("{} over two minutes", line.name),
+    ) {
+        return;
+    }
     plot(ui, "kbit/s", &line.rate_past, 100);
     plot(ui, "frames per second", &line.pace_past, 30);
 }
 
 /// Every change of conductor since this machine came in.
 fn changes(ui: &mut Ui, view: &View) {
-    heading(ui, words::CHANGES);
+    if !fold(ui, Part::Changes, words::CHANGES) {
+        return;
+    }
     if view.details.changes.is_empty() {
         ui.label(dim(words::NO_CHANGES));
     }
@@ -760,14 +828,26 @@ fn changes(ui: &mut Ui, view: &View) {
 }
 
 fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
-    let map = &view.details.map;
-    heading(ui, "Local network");
-    let public = |ip| palaver_net::reach::is_public(ip);
-    for line in words::local_network(&view.addresses, view.network, public) {
-        ui.label(number(line))
-            .on_hover_text(words::LOCAL_NETWORK_SAID);
+    if fold(ui, Part::LocalNetwork, "Local network") {
+        let public = |ip| palaver_net::reach::is_public(ip);
+        for line in words::local_network(&view.addresses, view.network, public) {
+            ui.label(number(line))
+                .on_hover_text(words::LOCAL_NETWORK_SAID);
+        }
     }
-    heading(ui, "Meeting map");
+    if fold(ui, Part::Map, "Meeting map") {
+        meeting_map(ui, view);
+    }
+    changes(ui, view);
+    if fold(ui, Part::Links, "Your links") {
+        your_links(ui, view, chosen);
+    }
+    meeting_links(ui, view, chosen);
+}
+
+/// Who conducts and who would next, what goes wrong on the way, and the map itself.
+fn meeting_map(ui: &mut Ui, view: &View) {
+    let map = &view.details.map;
     ui.label(number(words::plan_line(
         map.conductor_said(),
         map.places.len(),
@@ -800,14 +880,13 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     };
     ui.label(line).on_hover_text(words::AFRESH_SAID);
     small_map(ui, map);
+}
 
-    changes(ui, view);
-
-    heading(ui, "Your links");
+/// Each link of this machine, and one of them or all together over two minutes.
+fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
     if links.is_empty() {
         ui.label(dim("No links yet."));
-        meeting_links(ui, view, chosen);
         return;
     }
     let picked = chosen
@@ -852,7 +931,9 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if chosen.all_links {
         let ups: Vec<&[Option<u32>]> = links.iter().map(|l| l.up_past.as_slice()).collect();
         let downs: Vec<&[Option<u32>]> = links.iter().map(|l| l.down_past.as_slice()).collect();
-        heading(ui, "All links over two minutes");
+        if !fold(ui, Part::LinkPlots, "All links over two minutes") {
+            return;
+        }
         plot(ui, "up, kbit/s", &words::summed(&ups), 100);
         plot(ui, "down, kbit/s", &words::summed(&downs), 100);
     } else if let Some(link) = links
@@ -861,7 +942,6 @@ fn network(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     {
         link_plots(ui, link);
     }
-    meeting_links(ui, view, chosen);
 }
 
 /// Every link of the meeting, as the machine at each end of it says: a table sorted
@@ -871,7 +951,9 @@ fn meeting_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if links.is_empty() {
         return;
     }
-    heading(ui, words::MEETING_LINKS);
+    if !fold(ui, Part::MeetingLinks, words::MEETING_LINKS) {
+        return;
+    }
     let rows = match chosen.meeting_sort {
         Some((column, down)) => crate::session::meeting_sorted(links, column, down),
         None => links.iter().collect(),
@@ -986,7 +1068,10 @@ fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> Option<egui::R
 }
 
 fn link_plots(ui: &mut Ui, link: &LinkLine) {
-    heading(ui, &format!("The link to {} over two minutes", link.name));
+    let name = format!("The link to {} over two minutes", link.name);
+    if !fold(ui, Part::LinkPlots, &name) {
+        return;
+    }
     plot(ui, "round trip, ms", &link.rtt_past, 50);
     plot(ui, "packets lost a second", &link.lost_past, 5);
     plot(ui, "up, kbit/s", &link.up_past, 100);
@@ -1202,7 +1287,13 @@ fn microphone_heard(ui: &mut Ui, view: &View, own: &Own) {
 }
 
 fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
-    heading(ui, "Devices");
+    if fold(ui, Part::Devices, "Devices") {
+        devices(ui, view, chosen, own);
+    }
+    keeping_up(ui, view, chosen, own);
+}
+
+fn devices(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     let camera = own.camera.clone().unwrap_or_else(|| {
         own.drawn.map_or_else(
             || String::from("none"),
@@ -1240,14 +1331,14 @@ fn system(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
             chosen.camera = camera_chooser(ui, "details-camera", 240.0, &own.cameras, picked);
         }
     });
-
-    keeping_up(ui, view, chosen, own);
 }
 
 /// How this machine is keeping up: each thing it has to do in time against the time
 /// it has, and the one of them chosen over two minutes.
 fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
-    heading(ui, "How this machine is keeping up");
+    if !fold(ui, Part::KeepingUp, "How this machine is keeping up") {
+        return;
+    }
     // The speaker takes sound every 10 ms; a wait of two frames of sound is heard.
     let frame = Duration::from_millis(40);
     // The timers are looked at every 20 ms: one a whole turn late has missed its turn.
@@ -1305,8 +1396,10 @@ fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Load::Draw => (&own.drawn_past, "longest, microseconds", 1000),
         Load::Stalls => (&details.stalls_past, "stalls a second", 5),
     };
-    heading(ui, &format!("{} over two minutes", chosen.load.name()));
-    plot(ui, what, past, least);
+    let name = format!("{} over two minutes", chosen.load.name());
+    if fold(ui, Part::LoadPlots, &name) {
+        plot(ui, what, past, least);
+    }
 }
 
 /// A slider as the Lab draws them: short enough for the drawer, with a rail that can
@@ -1347,8 +1440,11 @@ fn dial(ui: &mut Ui, what: (&str, &str), value: &mut u32, range: (u32, u32, u32)
 const FRAME_MS: u32 = 20;
 
 /// A part of the Lab: its name, when a change in it takes hold, and its rows.
-fn lab_part(ui: &mut Ui, name: &str, when: &str, rows: impl FnOnce(&mut Ui)) {
-    heading(ui, name);
+fn lab_part(ui: &mut Ui, part: (Part, &str), when: &str, rows: impl FnOnce(&mut Ui)) {
+    let (part, name) = part;
+    if !fold(ui, part, name) {
+        return;
+    }
     ui.label(dim(when));
     lab_rows(ui, name, rows);
 }
@@ -1371,7 +1467,7 @@ const NEXT: &str = "A change takes hold when a meeting is next started.";
 
 /// The sound's settings.
 fn lab_sound(ui: &mut Ui, lab: &mut Lab) {
-    lab_part(ui, "Sound", NEXT, |ui| {
+    lab_part(ui, (Part::LabSound, "Sound"), NEXT, |ui| {
         named(ui, "Noise removal", hint::NOISE);
         let noise = &mut lab.tuning.noise;
         egui::ComboBox::from_id_salt("lab-noise")
@@ -1406,7 +1502,7 @@ fn lab_sound(ui: &mut Ui, lab: &mut Lab) {
 
 /// How the pictures of the others are chosen and placed.
 fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
-    lab_part(ui, "Pictures you are shown", NOW, |ui| {
+    lab_part(ui, (Part::LabShown, "Pictures you are shown"), NOW, |ui| {
         let what = ("Stretch before the next size", hint::STRETCH);
         dial(ui, what, &mut lab.stretch, (0, 100, 1), " %");
         let mut hold = millis_of(lab.hold);
@@ -1435,7 +1531,9 @@ fn lab_shown(ui: &mut Ui, lab: &mut Lab) {
 
 /// What this machine's camera offers, and how it is coded.
 fn lab_sent(ui: &mut Ui, lab: &mut Lab, camera: Option<(u32, u32)>) {
-    heading(ui, "Pictures you send");
+    if !fold(ui, Part::LabSent, "Pictures you send") {
+        return;
+    }
     ui.label(dim(NOW));
     // Above the rows, not among them: so long a name would push every slider aside.
     let name = RichText::new("Preserve camera frame rate in dim light").small();
@@ -1487,7 +1585,9 @@ pub fn lab_alone(ui: &mut Ui, own: &Own) {
 
 /// The Lab's way to try the wiring: whoever conducts rewires a link, and says whose.
 fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
-    heading(ui, "Wiring");
+    if !fold(ui, Part::LabWiring, "Wiring") {
+        return;
+    }
     let map = &view.details.map;
     let conducts = map.places.iter().any(|place| place.me && place.conducts);
     ui.horizontal_wrapped(|ui| {

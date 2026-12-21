@@ -913,6 +913,8 @@ pub fn sorted_head(head: &str, sorted: Option<bool>) -> String {
         Some(true) => format!("{head} (falling)"),
     }
 }
+pub const FOLD_AWAY: &str = "Click to fold this away.";
+pub const FOLD_OPEN: &str = "Click to open this.";
 pub const SORT_SAID: &str = "Click to sort by this; again for the other way about.";
 /// What the bars beside the table draw, and on what scale.
 #[must_use]

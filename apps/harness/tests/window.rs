@@ -55,6 +55,14 @@ impl Desk {
         })
     }
 
+    /// One tall enough for whatever is clicked on a long page to be in sight.
+    fn tall(setup: Setup) -> Self {
+        let mut desk = Self::with(setup);
+        let size = eframe::egui::Vec2::new(800.0, 1100.0);
+        desk.harness.set_size(size);
+        desk
+    }
+
     fn show(&mut self, change: impl FnOnce(&mut View)) {
         change(&mut self.view.lock().unwrap());
         self.harness.step();
@@ -598,7 +606,8 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
         assert!(desk.shows(cell), "{cell}");
     }
     // The first row's lines are drawn until another is chosen.
-    assert!(desk.shows("Bo over two minutes"));
+    assert!(!desk.shows("kbit/s · now 150 · most 150"));
+    desk.click("Bo over two minutes");
     assert!(desk.shows("kbit/s · now 150 · most 150"));
     // (Cy's name is under the picture too; the one in the table comes first.)
     desk.click_first("Cy");
@@ -903,7 +912,10 @@ fn the_map_puts_everyone_where_they_sit_and_watches_them_all() {
 
 #[test]
 fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring() {
-    let mut desk = Desk::named("Ana");
+    let mut desk = Desk::tall(Setup {
+        name: Some(String::from("Ana")),
+        ..Setup::default()
+    });
     desk.show(|view| {
         in_a_meeting(view);
         view.microphone = String::from("a microphone");
@@ -912,6 +924,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     });
     assert!(!desk.shows("Local delay"));
     desk.click("Details");
+    desk.click("Bo over two minutes");
     // Sound first: a row for each voice, with what it adds up to under them.
     let cells = [
         "Local delay",
@@ -948,6 +961,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     assert!(desk.shows("High"));
 
     desk.click("Network");
+    desk.click("The link to Bo over two minutes");
     for cell in [
         "Bo conducts · 2 here · 1 links, sound on 1",
         "Sound travels here",
@@ -980,7 +994,13 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     desk.show(|view| view.details.map.fresh = vec![(0, 1)]);
     assert!(desk.shows(words::LEGEND_FRESH));
 
+    the_system_page_says_how_this_machine_keeps_up(&mut desk);
+}
+
+/// The last part of the test above: the System tab.
+fn the_system_page_says_how_this_machine_keeps_up(desk: &mut Desk) {
     desk.click("System");
+    desk.click("Sound thread waits over two minutes");
     for cell in [
         "Microphone · a microphone",
         "Speaker · a speaker",
@@ -1203,6 +1223,8 @@ fn the_lab_changes_what_everything_reads_and_puts_it_back() {
     desk.show(in_a_meeting);
     desk.click("Details");
     desk.click("Lab");
+    desk.click("Pictures you are shown");
+    desk.click("Pictures you send");
     for row in [
         "Noise removal",
         "Stretch before the next size",
@@ -1345,6 +1367,7 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
         }];
     });
     assert!(desk.shows(words::MEETING_LINKS));
+    desk.click(words::MEETING_LINKS);
     for cell in [
         "40 / 900 / 2400",
         "0 / 300 / 1500",
@@ -1373,6 +1396,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
     // Nothing comes or goes yet.
     for heading in [words::WAYS_SENT, words::WAYS_WATCHED, words::WAYS_PASSED] {
         assert!(desk.shows(heading), "{heading}");
+        desk.click(heading);
     }
     for none in [
         words::NO_WAYS_SENT,
@@ -1435,6 +1459,7 @@ fn who_conducts_next_and_every_change_of_conductor_are_said_and_a_loss_in_the_me
     desk.click("Network");
     // A meeting whose plan names nobody says nothing of who is next.
     assert!(!desk.shows("Next to conduct: your client, then Cy"));
+    desk.click(words::CHANGES);
     assert!(desk.shows(words::CHANGES) && desk.shows(words::NO_CHANGES));
     desk.show(|view| {
         view.details.map.successors = vec![None, Some(String::from("Cy"))];
@@ -1501,6 +1526,7 @@ fn what_the_lab_changes_is_kept_for_the_next_run_and_its_tab_says_so() {
     desk.show(in_a_meeting);
     desk.click("Details");
     desk.click("Lab");
+    desk.click("Pictures you send");
     assert!(desk.shows(words::LAB_KEPT) && !desk.shows(words::LAB_CHANGED));
     desk.click("360p");
     desk.harness.step();
@@ -1538,6 +1564,39 @@ fn what_the_lab_changes_is_kept_for_the_next_run_and_its_tab_says_so() {
     assert!(kept.lab.sizes[1].on);
     assert_eq!(kept.lab, Lab::default());
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_part_of_the_details_folds_away_when_its_heading_is_clicked_and_is_kept_so() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kept-folds.txt");
+    let _ = std::fs::remove_file(&path);
+    let setup = || Setup {
+        name: Some(String::from("Ana")),
+        settings: Some(path.clone()),
+        ..Setup::default()
+    };
+    let in_it = |view: &mut View| {
+        in_a_meeting(view);
+        view.details = details_of_two_voices_and_a_link();
+    };
+    let mut desk = Desk::tall(setup());
+    desk.show(in_it);
+    desk.click("Details");
+    desk.click("Network");
+    // The map is open at first and the changes of conductor are not.
+    assert!(desk.shows("Conducts") && !desk.shows(words::NO_CHANGES));
+    desk.click("Meeting map");
+    desk.click(words::CHANGES);
+    assert!(!desk.shows("Conducts") && desk.shows(words::NO_CHANGES));
+    // The headings stay, to be clicked again; and the next run begins the same.
+    assert!(desk.shows("Meeting map"));
+    let mut desk = Desk::tall(setup());
+    desk.show(in_it);
+    desk.click("Details");
+    desk.click("Network");
+    assert!(!desk.shows("Conducts") && desk.shows(words::NO_CHANGES));
+    desk.click("Meeting map");
+    assert!(desk.shows("Conducts"));
 }
 
 #[test]
