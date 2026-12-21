@@ -20,7 +20,7 @@ pub use flood::{Cached, Flood, Offer};
 pub use group::{GroupError, GroupObject, GroupReader, GroupWriter};
 pub use khef::{
     Afresh, Amount, AudioOut, AudioPlan, Khef, KhefConfig, Output, Sent, Twice, VideoConfig,
-    VideoFrom, VideoPlan, VideoRoute,
+    VideoFrom, VideoPlan, VideoRoute, VideoWay,
 };
 pub use link_watch::{LinkWatch, LinkWatchConfig};
 pub use session::{Action, CloseCode, Event, Role, Session, StreamId, StreamKind};

@@ -25,7 +25,7 @@
 mod parts;
 mod video;
 
-pub use video::{VideoConfig, VideoFrom, VideoPlan, VideoRoute};
+pub use video::{VideoConfig, VideoFrom, VideoPlan, VideoRoute, VideoWay};
 
 use crate::session::NOT_SUPPORTED;
 use crate::{

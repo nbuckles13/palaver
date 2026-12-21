@@ -22,7 +22,7 @@ use palaver_proto::SECRET_BYTES;
 use palaver_proto::{LinkRates, ParticipantId, Secret, Ticket};
 use palaver_sdk::{
     Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, SEEK_FOR, Status,
-    Told, Twice, entry_points,
+    Told, Twice, VideoWay, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -63,6 +63,8 @@ pub enum Order {
     LinkCeiling(u64),
     /// Say how much this machine can upload, in kbit/s.
     Upload(u64),
+    /// Take someone's pictures by another neighbour.
+    AnotherWay(ParticipantId),
     Leave,
 }
 
@@ -178,6 +180,9 @@ pub struct Details {
     pub shown: Vec<PictureLine>,
     /// Who conducts, and how the meeting is wired.
     pub map: Map,
+    /// The ways pictures take through this machine: its own, those it watches and
+    /// those it passes on.
+    pub ways: Vec<WayLine>,
     /// Every link of the meeting as the machine at one end of it measures it, this
     /// machine's own first; and what this machine says it can upload, in kbit/s.
     pub meeting_links: Vec<MeetingLink>,
@@ -392,6 +397,8 @@ struct Gauges {
     wiring: Wiring,
     /// What every node says of its links and its upload, when last asked.
     told: Vec<Told>,
+    /// How every video track this node has to do with stands, when last asked.
+    ways: Vec<VideoWay<ParticipantId>>,
     /// Every name the meeting has had for anyone: whoever is gone is still named.
     names: BTreeMap<ParticipantId, String>,
     /// How many changes of conductor have been noted, and what they were.
@@ -408,6 +415,13 @@ impl Gauges {
         let late = std::mem::take(&mut self.late_now);
         self.history.note_machine(late, stalls);
         late
+    }
+
+    /// Ask the node what is asked for and not watched: it changes all the time.
+    async fn ask(&mut self, participant: &Participant) {
+        self.twice = participant.control().twice().await;
+        self.told = participant.control().told().await;
+        self.ways = participant.control().video_ways().await;
     }
 
     /// Note the changes of conductor `status` has that have not been noted yet, as
@@ -531,6 +545,7 @@ impl Gauges {
             twice: Twice::default(),
             wiring: Wiring::default(),
             told: Vec::new(),
+            ways: Vec::new(),
             names: BTreeMap::new(),
             succeeded: 0,
             changes: Vec::new(),
@@ -852,6 +867,46 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
 }
 
 /// Bring the view up to date with what the node and the sound report.
+/// The way one video track takes through this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WayLine {
+    /// Whose picture it is, and which size of it.
+    pub id: ParticipantId,
+    pub whose: String,
+    pub size: String,
+    /// This machine's own camera; and whether this machine watches it for itself.
+    pub own: bool,
+    pub watched: bool,
+    /// The neighbours it comes by: one, or two while the way changes.
+    pub by: Vec<String>,
+    /// The neighbours it goes to from here.
+    pub to: Vec<String>,
+}
+
+fn way_lines(
+    ways: &[VideoWay<ParticipantId>],
+    status: &Status,
+    name_of: impl Fn(&ParticipantId) -> String,
+) -> Vec<WayLine> {
+    let lines = ways.iter().filter_map(|way| {
+        let track = status
+            .videos
+            .iter()
+            .find(|track| track.alias == way.alias)?;
+        let by = way.from.iter().chain(&way.leaving);
+        Some(WayLine {
+            id: track.participant.clone(),
+            whose: name_of(&track.participant),
+            size: String::from_utf8_lossy(&track.rendition).into_owned(),
+            own: way.own,
+            watched: way.client,
+            by: by.map(&name_of).collect(),
+            to: way.to.iter().map(&name_of).collect(),
+        })
+    });
+    lines.collect()
+}
+
 /// How long a link is drawn as new, or as gone, after the wiring changed.
 pub const CHANGE_SHOWN: Duration = Duration::from_secs(4);
 
@@ -1038,6 +1093,7 @@ fn refresh(
         sent: gauges.history.sent(),
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of, &rewired),
+        ways: way_lines(&gauges.ways, status, name_of),
         meeting_links: meeting_links(&gauges.told, name_of),
         upload: gauges.told.first().map_or(0, |own| own.upload),
         twice_sound: gauges.history.again(),
@@ -1108,6 +1164,14 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             set(view, |view| view.moved = Some(said));
         }
         Order::Upload(kilobits) => participant.control().set_upload(kilobits).await,
+        Order::AnotherWay(whose) => {
+            let turned = participant.control().take_another_way(whose.clone()).await;
+            let name_of = name_in(&participant.control().status().borrow());
+            let names = turned.as_ref().map(|[was, is]| (name_of(was), name_of(is)));
+            let names = names.as_ref().map(|(was, is)| (was.as_str(), is.as_str()));
+            let said = crate::words::another_way_said(&name_of(&whose), names);
+            set(view, |view| view.moved = Some(said));
+        }
         Order::LinkCeiling(links) => {
             let given = participant.control().set_link_ceiling(links).await;
             let said = crate::words::link_ceiling_said(given);
@@ -1355,8 +1419,7 @@ async fn meeting<W: World>(
                 view.reply = Some(reply);
             });
         }
-        gauges.twice = participant.control().twice().await;
-        gauges.told = participant.control().told().await;
+        gauges.ask(&participant).await;
         refresh(
             view,
             &participant,

@@ -917,6 +917,60 @@ pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
     ),
 ];
 
+/// The ways pictures take, in the Video tab.
+pub const WAYS_SENT: &str = "Your camera goes to";
+pub const WAYS_SENT_HEADS: [(&str, &str); 2] = [
+    ("Size", "Each size of your camera that somebody takes."),
+    (
+        "Taken by",
+        "The machines linked to this one that take it from here: for themselves, or to pass on.",
+    ),
+];
+pub const WAYS_WATCHED: &str = "What you watch comes by";
+pub const WAYS_WATCHED_HEADS: [(&str, &str); 4] = [
+    ("Whose", "Whose picture it is."),
+    ("Size", "Which size of it this machine takes."),
+    (
+        "By",
+        "The machine linked to this one that it is taken from. Two while the way changes: the old carries until the new does.",
+    ),
+    ("", ""),
+];
+pub const WAYS_PASSED: &str = "What you pass on for others";
+pub const WAYS_PASSED_HEADS: [(&str, &str); 4] = [
+    ("Whose", "Whose picture it is."),
+    ("Size", "Which size of it."),
+    ("From", "The machine linked to this one that it comes from."),
+    (
+        "To",
+        "The machines linked to this one that it is passed on to.",
+    ),
+];
+pub const NO_WAYS_SENT: &str = "Nobody takes your camera.";
+pub const NO_WAYS_WATCHED: &str = "You watch nobody's pictures.";
+pub const NO_WAYS_PASSED: &str = "You pass nobody's pictures on.";
+pub const ANOTHER_WAY: &str = "Another way";
+pub const ANOTHER_WAY_SAID: &str = "Takes this person's pictures by another machine that is as near to them, for the sake of seeing it done. The old way carries until the new one does: nothing should be seen of it.";
+/// The machines a picture goes to or comes by, in one cell.
+#[must_use]
+pub fn names_cell(names: &[&str]) -> String {
+    if names.is_empty() {
+        String::from("nobody")
+    } else {
+        names.join(", ")
+    }
+}
+/// What came of asking for another way: by whom it came and comes now, if it turned.
+#[must_use]
+pub fn another_way_said(whose: &str, turned: Option<(&str, &str)>) -> String {
+    match turned {
+        Some((was, is)) => {
+            format!("{whose}'s pictures now come by {is} in place of {was}.")
+        }
+        None => format!("{whose}'s pictures have no other way as short."),
+    }
+}
+
 pub const HAND_OVER: &str = "Hand over conducting";
 pub const HAND_OVER_SAID: &str = "Asks whoever is next to conduct the meeting in your client's place. Nothing of the wiring changes and nothing should be heard or seen of it.";
 

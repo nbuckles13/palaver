@@ -10,6 +10,7 @@ use palaver_harness::check::Finding;
 use palaver_harness::lab::Lab;
 use palaver_harness::live::{Listed, Tuning};
 use palaver_harness::picture::Slot;
+use palaver_harness::session::WayLine;
 use palaver_harness::session::{
     Changed, Details, Flowed, LinkLine, Looking, Map, Order, Path, Person, PictureLine, Pictured,
     Place, SentLine, Session, Stage, View, VoiceLine,
@@ -1361,6 +1362,65 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     assert!(desk.shows("Down (rising)"));
     desk.click("From");
     assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up")));
+}
+
+#[test]
+fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
+    let mut desk = Desk::named("Ana");
+    desk.show(in_a_meeting);
+    desk.click("Details");
+    desk.click("Video");
+    // Nothing comes or goes yet.
+    for heading in [words::WAYS_SENT, words::WAYS_WATCHED, words::WAYS_PASSED] {
+        assert!(desk.shows(heading), "{heading}");
+    }
+    for none in [
+        words::NO_WAYS_SENT,
+        words::NO_WAYS_WATCHED,
+        words::NO_WAYS_PASSED,
+    ] {
+        assert!(desk.shows(none), "{none}");
+    }
+    assert!(!desk.shows(words::ANOTHER_WAY));
+    let cy = palaver_proto::ParticipantId::from_key_hash([3; 16]);
+    let way = |whose: &str, size: &str, by: &[&str], to: &[&str]| WayLine {
+        id: cy.clone(),
+        whose: whose.into(),
+        size: size.into(),
+        own: false,
+        watched: false,
+        by: by.iter().map(|name| (*name).into()).collect(),
+        to: to.iter().map(|name| (*name).into()).collect(),
+    };
+    desk.show(|view| {
+        view.details.ways = vec![
+            WayLine {
+                own: true,
+                ..way("Ana", "360p", &[], &["Bo", "Dee"])
+            },
+            WayLine {
+                watched: true,
+                ..way("Cy", "720p", &["Bo", "Eve"], &[])
+            },
+            way("Fay", "180p", &["Dee"], &["Bo"]),
+        ];
+    });
+    assert!(!desk.shows(words::NO_WAYS_SENT) && !desk.shows(words::NO_WAYS_PASSED));
+    // Its own goes to two; what it watches comes by two while the way changes; and
+    // one it only passes on.
+    for cell in ["360p", "Bo, Dee", "720p", "Bo, Eve", "180p", "Fay"] {
+        assert!(desk.shows(cell), "{cell}");
+    }
+    desk.click(words::ANOTHER_WAY);
+    assert!(matches!(desk.order(), Some(Order::AnotherWay(whose)) if whose == cy));
+    let said = words::another_way_said("Cy", Some(("Bo", "Eve")));
+    assert_eq!(said, "Cy's pictures now come by Eve in place of Bo.");
+    desk.show(|view| view.moved = Some(said.clone()));
+    assert!(desk.shows(&said));
+    assert_eq!(
+        words::another_way_said("Cy", None),
+        "Cy's pictures have no other way as short."
+    );
 }
 
 #[test]

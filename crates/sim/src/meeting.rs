@@ -384,6 +384,37 @@ impl Meeting {
         set
     }
 
+    /// Have `node` take `whose` pictures by another neighbour: by whom they came and
+    /// by whom they come now, or `None` if there is no other as near.
+    pub fn another_way(&mut self, node: NodeId, whose: NodeId) -> Option<[NodeId; 2]> {
+        let now = self.world.now();
+        let whose = Self::id_of(whose);
+        let turned = self
+            .nodes
+            .get_mut(&node)?
+            .node
+            .take_another_way(&whose, now);
+        self.carry_out(node);
+        let [was, is] = turned?;
+        Some([self.node_of(&was)?, self.node_of(&is)?])
+    }
+
+    /// How every video track `node` has to do with stands, by node number: the
+    /// alias, whom it is asked of, and whom it is sent to.
+    #[must_use]
+    pub fn video_ways(&self, node: NodeId) -> Vec<(u64, Option<NodeId>, Vec<NodeId>)> {
+        let Some(member) = self.nodes.get(&node) else {
+            return Vec::new();
+        };
+        let ways = member.node.video_ways().into_iter();
+        ways.map(|way| {
+            let from = way.from.as_ref().and_then(|peer| self.node_of(peer));
+            let to = way.to.iter().filter_map(|peer| self.node_of(peer));
+            (way.alias, from, to.collect())
+        })
+        .collect()
+    }
+
     /// Ask `node`, as conductor, to hand over: to whom, or `None` if it does not
     /// conduct or has no successor in reach.
     pub fn hand_over(&mut self, node: NodeId) -> Option<NodeId> {

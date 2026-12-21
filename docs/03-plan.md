@@ -851,36 +851,63 @@ everything working:
    round the whole meeting. So what others say is up to half a minute old. What a
    node can upload is set in the Lab, a step at a time, and nothing is done with it
    yet.)
-7. Whoever is asked for a track may say no (agreed 2026-12-20). A khef asked for a
-   track over a link refuses when that link, or what is left of its upload, has no
-   room. Whoever asked tries another neighbour among the nearest to the camera, then
-   one a hop farther, then the next size down. So a camera with little upload sends
-   its large size once, to one neighbour, who passes it to the others; and whoever is
-   behind a thin link has a smaller picture while the rest keep the large one. A
-   camera stops offering a size only when it cannot send it even once.
+7. The ways pictures take, made seen and turned by hand (agreed 2026-12-20, before
+   anything refuses). The Lab's Video tab says where this machine's camera goes, by
+   which neighbour each picture it watches comes, and what it passes on for others;
+   and "Another way" has one person's pictures taken by another neighbour as near to
+   them, the old way carrying until the new does. (Done. Not yet how much each
+   track carries: only each neighbour's whole is counted.)
+8. A word between neighbours that goes no farther: how much room a khef has (plenty,
+   some, none) and whether it wants something taken elsewhere. Sent on the link when
+   it changes, in a message of its own, and not flooded: only whoever is linked to a
+   khef can ask it for anything, so only they need to know, and a report goes round
+   the whole meeting. The reports keep the minute's figures for the Lab.
+9. Whoever is asked for a track may say no. A khef asked for a track over a link
+   refuses when that link, or what is left of its upload, has no room. Whoever asked
+   tries another neighbour among the nearest to the camera, then a longer way, then
+   says so to the app. So a camera with little upload sends its large size once, to
+   one neighbour, who passes it to the others. A camera stops offering a size only
+   when it cannot send it even once.
    - The request carries who it has passed through, and a khef on that list refuses:
-     each on the way may turn aside, and nothing may come round to itself. It also
-     carries how many hops more than the shortest way are left to it, so that the
-     turnings aside of several do not add up without end: two to begin with, said
-     in the plan beside the links each is given and changed from the Lab likewise.
-   - A khef that said yes and then runs short tells whoever takes the track from it
-     to take it elsewhere, others' tracks before its own camera's, the largest first,
-     and goes on sending until they have: they turn as they do at a change of plan,
-     or take a smaller size, which there always is, down to none. It is the one that
-     is short that pushes, one track for one neighbour at a time, and waits to see
-     what that did: nobody moves a way that works because of what a report says, or
-     everyone behind a khef would leave it at once and crowd the next. Reports are
-     for choosing whom to ask. And a khef takes new requests only with room to spare,
-     and pushes only when it is over: two marks, so that it does not swing.
-   - Whoever is refused by all for the smallest size shows the avatar, and asks again
-     when a neighbour's report says there is room. The conductor hears of it: it is
-     a meeting with too few links where it happened.
-8. Ways for pictures that prefer the neighbour with upload to spare, by the figures
-   of step 6: asked first, so that fewer are refused. A way is kept unless whoever
-   passes it on is short or another is better by a clear margin.
-9. How many links each is given follows what its links have carried over the last
+     each on the way may turn aside, and nothing may come round to itself. That is
+     all that is needed for it to be right. No count of hops is kept by default: a
+     longer way that holds is better than a shorter that does not, sound does not
+     go by these ways, and a khef that takes a request only with room to spare is
+     limit enough to what a long way costs others in upload. The plan can still
+     name a most (nought, for none), changed from the Lab, should the figures show
+     long ways eating what room there is.
+   - The answer carries the way back to the camera, so that whoever watches can say
+     the true way a picture comes: the map's is the shortest, which it will then
+     not always be.
+   - The Lab: "Refuse new pictures here", whatever the limit says.
+10. A khef that said yes and then runs short pushes: by the word of step 8 it asks
+   one neighbour to take something elsewhere, others' tracks before its own
+   camera's, the largest first, goes on sending until that is done, and waits to see
+   what it did before asking another. It is the one that is short that chooses,
+   because only it sees its whole upload and its limit: those it sends to each see
+   their own link, would all see trouble at once, and would all leave at once. A
+   khef takes new requests only with room to spare and pushes only when it is over:
+   two marks, so that it does not swing. The Lab: "Push one away"; and the upload
+   limit, set under what is being sent, then moves pictures.
+11. What the app is told, and what it does. For each track it asked for, the node
+   says whether it comes and which sizes of that camera can be had now; what to do
+   is the app's: a size down, somebody else shown in its place, or the avatar. The
+   app ranks what it watches, so that whoever speaks and a shared screen keep their
+   size and the rest give way first. A size down is built first.
+12. Whoever watches looks for a better way from time to time, as well: for a khef
+   that says nothing, or a link that has got worse by itself. Only for a clear gain,
+   each track seldom, and not everyone in the same second. Asked first of the
+   neighbour with most room.
+13. How many links each is given follows what its links have carried over the last
    minute or so against what it can upload: added to quickly, taken from slowly. The
    graph does not change as speakers take turns; the ways for pictures do.
+14. Sound and picture together. Nothing keeps them so today: sound is played from
+   its buffer and a picture shown as it comes, and a longer way for pictures puts
+   them further behind. First measured: each frame of a picture carries the number
+   of the frame of sound its sender had come to, and the Lab says how far each
+   person's picture is behind their voice. Then held together: sound is kept back
+   to meet the picture, by no more than a tenth of a second or so, and past that
+   the picture is let fall behind, since sound kept back is a conversation slowed.
 
 After those: measuring what a node can upload instead of being told; links made for
 what happens in a meeting (those who talk most brought near each other, whoever shares

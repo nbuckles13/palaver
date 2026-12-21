@@ -26,7 +26,7 @@
 
 use crate::rates::Minute;
 use bytes::Bytes;
-use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind};
+use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind, VideoWay};
 pub use palaver_khef_core::{Afresh, Twice};
 use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_net::identity::{Ed25519, Identity, participant_id};
@@ -256,6 +256,8 @@ enum Command {
     HandOver(oneshot::Sender<Option<ParticipantId>>),
     LinkCeiling(u64, oneshot::Sender<Option<u64>>),
     Upload(u64),
+    Ways(oneshot::Sender<Vec<VideoWay<ParticipantId>>>),
+    AnotherWay(ParticipantId, oneshot::Sender<Option<[ParticipantId; 2]>>),
     Told(oneshot::Sender<Vec<Told>>),
     Twice(oneshot::Sender<Twice>),
     Audio {
@@ -620,6 +622,27 @@ impl Controller {
         self.status.clone()
     }
 
+    /// How every video track this node has to do with stands: its own that someone
+    /// takes, those it watches and those it passes on, each with the neighbour it is
+    /// asked of and those it is sent to. Empty once the node has stopped.
+    pub async fn video_ways(&self) -> Vec<VideoWay<ParticipantId>> {
+        let (answer, answered) = oneshot::channel();
+        if self.commands.send(Command::Ways(answer)).await.is_err() {
+            return Vec::new();
+        }
+        answered.await.unwrap_or_default()
+    }
+
+    /// Take the pictures of `whose` by another neighbour that is as near to them,
+    /// for the sake of doing it; nothing is lost on the way. Says by whom they came
+    /// and by whom they come now, or `None` if there is no other.
+    pub async fn take_another_way(&self, whose: ParticipantId) -> Option<[ParticipantId; 2]> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Command::AnotherWay(whose, answer);
+        self.commands.send(asked).await.ok()?;
+        answered.await.ok().flatten()
+    }
+
     /// Say how much this node can upload in all, in kbit/s; nothing for not known.
     /// The meeting is told in its next report.
     pub async fn set_upload(&self, upload: u64) {
@@ -955,6 +978,12 @@ impl<E: Endpoint> Run<E> {
                 let _ = answer.send(self.node.set_link_ceiling(links, now));
             }
             Command::Upload(upload) => self.node.set_upload(upload, now),
+            Command::Ways(answer) => {
+                let _ = answer.send(self.node.video_ways());
+            }
+            Command::AnotherWay(whose, answer) => {
+                let _ = answer.send(self.node.take_another_way(&whose, now));
+            }
             Command::Told(answer) => {
                 let told = self.node.told_rates(now).into_iter();
                 let told = told.map(|(node, upload, links)| Told {
