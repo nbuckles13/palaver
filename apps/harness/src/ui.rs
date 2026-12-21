@@ -2230,10 +2230,12 @@ impl Window {
                 .fill(ember::PANEL)
                 .inner_margin(egui::Margin::symmetric(16, 20));
             // In a window that could not grow for them, they leave the meeting some room.
-            let width = DETAILS_WIDTH.min((ui.available_width() - 240.0).max(200.0));
+            // Its edge can be dragged, to give a wide table the room it wants.
+            let most = (ui.available_width() - 240.0).max(200.0);
             egui::Panel::right("details")
-                .exact_size(width)
-                .resizable(false)
+                .default_size(DETAILS_WIDTH.min(most))
+                .size_range(200.0..=most)
+                .resizable(true)
                 .frame(beside)
                 .show(ui, |ui| {
                     // Whatever is wider than the room there is can be scrolled to: no
