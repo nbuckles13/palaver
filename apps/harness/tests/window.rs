@@ -1390,6 +1390,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         own: false,
         watched: false,
         by: by.iter().map(|name| (*name).into()).collect(),
+        via: None,
         to: to.iter().map(|name| (*name).into()).collect(),
     };
     desk.show(|view| {

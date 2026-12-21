@@ -427,6 +427,35 @@ pub fn map_route(
     route
 }
 
+/// The links a picture takes from `from` to `me`, when it is known to come to `me`
+/// `by` a neighbour.
+///
+/// That last link is as it is; the rest is the shortest way from `from` to that
+/// neighbour, which is how it comes unless a machine on the way has turned it too:
+/// only the neighbour a machine takes a picture from is known to it. Without `by`,
+/// the shortest way all along, as [`map_route`].
+#[must_use]
+pub fn map_route_by(
+    count: usize,
+    links: &[(usize, usize, bool)],
+    me: usize,
+    from: usize,
+    by: Option<usize>,
+) -> Vec<(usize, usize)> {
+    let Some(by) = by.filter(|by| *by != me) else {
+        return map_route(count, links, me, from);
+    };
+    // It does not come through this machine on its way to this machine.
+    let others: Vec<(usize, usize, bool)> = links
+        .iter()
+        .filter(|(one, other, _)| *one != me && *other != me)
+        .copied()
+        .collect();
+    let mut route = map_route(count, &others, by, from);
+    route.push((by, me));
+    route
+}
+
 /// How a link reaches its peer, in a word or two; nothing where it is not known.
 #[must_use]
 pub fn path_name(path: Path) -> String {
@@ -1999,6 +2028,23 @@ mod tests {
         // Someone no link reaches is put beyond the rest.
         let apart = map_places(3, &[(0, 1, true)], 0);
         assert!(near(apart[2], (0.5, 0.0)), "{apart:?}");
+    }
+
+    #[test]
+    fn the_way_a_picture_comes_is_by_the_neighbour_it_is_taken_from() {
+        // A square: 0 is me, 3 is across, 1 and 2 are between.
+        let links = [(0, 1, true), (0, 2, true), (1, 3, true), (2, 3, true)];
+        // Not told: the shortest way, which is by whichever is found first.
+        assert_eq!(map_route_by(4, &links, 0, 3, None), [(3, 1), (1, 0)]);
+        assert_eq!(map_route_by(4, &links, 0, 3, Some(1)), [(3, 1), (1, 0)]);
+        // Told it comes by the other: that way, and not the one the map would guess.
+        assert_eq!(map_route_by(4, &links, 0, 3, Some(2)), [(3, 2), (2, 0)]);
+        // From a neighbour, by another: round by that one.
+        assert_eq!(
+            map_route_by(4, &links, 0, 1, Some(2)),
+            [(1, 3), (3, 2), (2, 0)]
+        );
+        assert_eq!(map_route_by(4, &links, 0, 1, Some(1)), [(1, 0)]);
     }
 
     #[test]
