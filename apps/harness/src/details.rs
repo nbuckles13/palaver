@@ -876,15 +876,31 @@ fn meeting_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         Some((column, down)) => crate::session::meeting_sorted(links, column, down),
         None => links.iter().collect(),
     };
+    // The rate the table is sorted by, or what is sent, is drawn beside each link.
+    let column = chosen
+        .meeting_sort
+        .map_or(2, |(column, _)| column)
+        .clamp(2, 4);
+    let what = words::MEETING_LINK_HEADS
+        .get(column)
+        .map_or("", |head| head.0);
+    let top = rows
+        .iter()
+        .filter_map(|link| link.span(column))
+        .map(|span| span.most)
+        .max()
+        .unwrap_or(0)
+        .max(1);
     egui::Grid::new("meeting links")
-        .num_columns(words::MEETING_LINK_HEADS.len())
+        .num_columns(words::MEETING_LINK_HEADS.len() + 1)
         .spacing(Vec2::new(10.0, 4.0))
         .min_col_width(0.0)
         .show(ui, |ui| {
             for (column, (head, said)) in words::MEETING_LINK_HEADS.iter().enumerate() {
                 let sorted = chosen.meeting_sort.filter(|(by, _)| *by == column);
                 let text = dim(&words::sorted_head(head, sorted.map(|(_, down)| down)));
-                let shown = ui.add(egui::Label::new(text).sense(Sense::click()));
+                // A button, so that it looks like something to press.
+                let shown = ui.add(egui::Button::new(text).small());
                 if shown
                     .on_hover_text(format!("{said} {}", words::SORT_SAID))
                     .clicked()
@@ -903,53 +919,35 @@ fn meeting_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
                     ui.label(number(cell));
                 }
                 ui.label(number(words::upload_shown(link.upload)));
+                if let Some(bar) = link
+                    .span(column)
+                    .and_then(|span| Some((range_bar(ui, span, top)?, span)))
+                {
+                    let (bar, span) = bar;
+                    bar.on_hover_text(words::meeting_bar_said(
+                        &link.from, &link.to, span.least, span.mean, span.most,
+                    ));
+                }
                 ui.end_row();
             }
         });
     ui.label(dim(words::MEETING_LINKS_UNITS));
-    // The rate the table is sorted by, or what is sent, drawn for each link.
-    let column = chosen
-        .meeting_sort
-        .map_or(2, |(column, _)| column)
-        .clamp(2, 4);
-    let what = words::MEETING_LINK_HEADS
-        .get(column)
-        .map_or("", |head| head.0);
-    heading(ui, &words::meeting_bars(what));
-    let top = rows
-        .iter()
-        .filter_map(|link| link.span(column))
-        .map(|span| span.most)
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    egui::Grid::new("meeting bars")
-        .num_columns(2)
-        .spacing(Vec2::new(10.0, 2.0))
-        .min_col_width(0.0)
-        .show(ui, |ui| {
-            for link in &rows {
-                let Some(span) = link.span(column) else {
-                    continue;
-                };
-                let name = format!(
-                    "{} → {}",
-                    words::shortened(&link.from, 12),
-                    words::shortened(&link.to, 12)
-                );
-                ui.label(number(name));
-                range_bar(ui, span, top).on_hover_text(words::meeting_bar_said(
-                    &link.from, &link.to, span.least, span.mean, span.most,
-                ));
-                ui.end_row();
-            }
-        });
+    ui.label(dim(&words::meeting_bars(what, top)));
 }
 
 /// A bar from the least to the most of a rate, with its mean marked, on a scale that
 /// ends at `top`.
-fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> egui::Response {
-    let (area, cell) = ui.allocate_exact_size(Vec2::new(SPARK_WIDTH, 12.0), Sense::hover());
+///
+/// It takes the room its row has left, up to its own width, and is left out when
+/// there is none worth drawing in.
+fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> Option<egui::Response> {
+    let edge: Option<f32> = ui.data(|data| data.get_temp(right_edge()));
+    let room = edge.map_or(SPARK_WIDTH, |edge| edge - ui.cursor().left());
+    if room < SPARK_LEAST {
+        return None;
+    }
+    let size = Vec2::new(room.min(SPARK_WIDTH), 12.0);
+    let (area, cell) = ui.allocate_exact_size(size, Sense::hover());
     let inner = area.shrink(1.0);
     let at = |value: u32| {
         let share = f64::from(value) / f64::from(top.max(1));
@@ -984,7 +982,7 @@ fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> egui::Response
         ],
         Stroke::new(2.0, ember::EMBER),
     );
-    cell
+    Some(cell)
 }
 
 fn link_plots(ui: &mut Ui, link: &LinkLine) {
