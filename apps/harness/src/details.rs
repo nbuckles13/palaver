@@ -9,7 +9,7 @@ use crate::check::Finding;
 use crate::history::{KEPT, LinkLine, Past, PictureLine, SentLine, VoiceLine, rebuilt};
 use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
-use crate::session::{Map, Place, View};
+use crate::session::{Map, Place, View, WayLine};
 use crate::ui::ember;
 use crate::words;
 use crate::words::lab_hint as hint;
@@ -114,7 +114,7 @@ impl Load {
 }
 
 /// Something just asked for in the details, for the window to see to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// To play the sound the speaker is tried by.
     TrySpeaker,
@@ -125,6 +125,7 @@ pub enum Ask {
     /// And to give everyone so many links at most.
     LinkCeiling(u64),
     Upload(u64),
+    AnotherWay(ParticipantId),
 }
 
 impl Chosen {
@@ -579,6 +580,70 @@ fn you_send(ui: &mut Ui, view: &View) {
     }
 }
 
+/// The ways pictures take through this machine: where its own go, by whom those it
+/// watches come, and what it passes on for others.
+fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
+    let ways = &view.details.ways;
+    let names = |names: &[String]| {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        words::names_cell(&names)
+    };
+    heading(ui, words::WAYS_SENT);
+    let sent: Vec<&WayLine> = ways.iter().filter(|way| way.own).collect();
+    if sent.is_empty() {
+        ui.label(dim(words::NO_WAYS_SENT));
+    } else {
+        table_said(ui, "ways sent", &words::WAYS_SENT_HEADS, |ui| {
+            for way in &sent {
+                ui.label(number(way.size.as_str()));
+                ui.label(number(names(&way.to)));
+                ui.end_row();
+            }
+        });
+    }
+    heading(ui, words::WAYS_WATCHED);
+    let watched: Vec<&WayLine> = ways.iter().filter(|way| way.watched && !way.own).collect();
+    if watched.is_empty() {
+        ui.label(dim(words::NO_WAYS_WATCHED));
+    } else {
+        table_said(ui, "ways watched", &words::WAYS_WATCHED_HEADS, |ui| {
+            for way in &watched {
+                ui.label(number(words::shortened(&way.whose, 12)));
+                ui.label(number(way.size.as_str()));
+                ui.label(number(names(&way.by)));
+                let button = ui
+                    .small_button(words::ANOTHER_WAY)
+                    .on_hover_text(words::ANOTHER_WAY_SAID);
+                if button.clicked() {
+                    chosen.asked = Some(Ask::AnotherWay(way.id.clone()));
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(moved) = &view.moved {
+            ui.label(RichText::new(moved).small().color(ember::QUIET));
+        }
+    }
+    heading(ui, words::WAYS_PASSED);
+    let passed: Vec<&WayLine> = ways
+        .iter()
+        .filter(|way| !way.own && !way.to.is_empty())
+        .collect();
+    if passed.is_empty() {
+        ui.label(dim(words::NO_WAYS_PASSED));
+    } else {
+        table_said(ui, "ways passed", &words::WAYS_PASSED_HEADS, |ui| {
+            for way in &passed {
+                ui.label(number(words::shortened(&way.whose, 12)));
+                ui.label(number(way.size.as_str()));
+                ui.label(number(names(&way.by)));
+                ui.label(number(names(&way.to)));
+                ui.end_row();
+            }
+        });
+    }
+}
+
 fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if let Some(why) = &view.details.picture_trouble {
         ui.label(RichText::new(format!("Pictures stopped: {why}")).color(ember::EMBER));
@@ -587,6 +652,7 @@ fn video(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
     if let Some(looped) = &own.looped {
         ui.label(dim(looped));
     }
+    ways(ui, view, chosen);
 
     heading(ui, "You are shown");
     let shown = &view.details.shown;

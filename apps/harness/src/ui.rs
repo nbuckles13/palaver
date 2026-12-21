@@ -2264,6 +2264,9 @@ impl Window {
             }
             Some(details::Ask::Rewire) => self.session.order(Order::Rewire),
             Some(details::Ask::HandOver) => self.session.order(Order::HandOver),
+            Some(details::Ask::AnotherWay(whose)) => {
+                self.session.order(Order::AnotherWay(whose));
+            }
             Some(details::Ask::Upload(kilobits)) => {
                 self.session.order(Order::Upload(kilobits));
             }

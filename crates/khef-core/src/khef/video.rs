@@ -101,6 +101,22 @@ impl<N> Default for VideoPlan<N> {
     }
 }
 
+/// How one video track stands at a khef: where it comes from and who is sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoWay<N> {
+    pub alias: u64,
+    /// This node's own camera or screen.
+    pub own: bool,
+    /// The node's own client watches it.
+    pub client: bool,
+    /// The neighbour it is asked of; and the one it still comes from besides, while
+    /// the way to it changes.
+    pub from: Option<N>,
+    pub leaving: Option<N>,
+    /// The neighbours that asked for it here.
+    pub to: Vec<N>,
+}
+
 /// What a group being passed on is a copy of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
@@ -573,6 +589,25 @@ impl<N: Ord + Clone> Khef<N> {
             // Only what has none of the track on its way needs a group to begin.
             self.feed(alias, false, now);
         }
+    }
+
+    /// Every video track this khef has to do with: its own that someone takes, those
+    /// its client watches, and those it passes on. In order of alias.
+    #[must_use]
+    pub fn video_ways(&self) -> Vec<VideoWay<N>> {
+        let ways = self.watching.iter().map(|(alias, watched)| {
+            let route = self.video.tracks.get(alias);
+            VideoWay {
+                alias: *alias,
+                own: route.is_some_and(|route| matches!(route.from, VideoFrom::Here)),
+                client: watched.client,
+                from: watched.upstream.as_ref().map(|(peer, _)| peer.clone()),
+                leaving: watched.leaving.as_ref().map(|(peer, _)| peer.clone()),
+                to: watched.links.keys().cloned().collect(),
+            }
+        });
+        ways.filter(|way| way.client || !way.to.is_empty())
+            .collect()
     }
 
     /// The neighbours pictures are taken from: a track comes to this khef from each, or

@@ -410,3 +410,50 @@ fn ceiling_changed_with_nothing_lost(seed: u64) {
         );
     }
 }
+
+#[test]
+fn a_watcher_takes_a_picture_by_another_neighbour_when_asked_and_loses_no_frame() {
+    // Twelve at five links each: some are two links apart, by more than one way.
+    let mut m = gathered(12, 9);
+    m.run_for(2 * SECOND);
+    settle(&mut m);
+    // A watcher and a camera with two neighbours of the watcher's as near to it.
+    let mut found = None;
+    'pairs: for watcher in 0..12 {
+        for of in (0..12).filter(|of| *of != watcher) {
+            assert!(m.watch(watcher, of, true));
+            m.run_for(Duration::from_millis(300));
+            if let Some([was, is]) = m.another_way(watcher, of) {
+                found = Some((watcher, of, was, is));
+                break 'pairs;
+            }
+            assert!(m.watch(watcher, of, false));
+        }
+    }
+    let (watcher, of, was, is) = found.unwrap();
+    assert_ne!(was, is);
+    let alias = m.camera_alias(watcher, of).unwrap();
+    let mut camera = Camera::of(of);
+    for tick in 0..120u64 {
+        // Turned again and again while the camera rolls.
+        if tick % 30 == 15 {
+            assert!(m.another_way(watcher, of).is_some(), "tick {tick}");
+        }
+        camera.roll(&mut m);
+        m.run_for(TICK);
+    }
+    m.run_for(SECOND);
+    assert_eq!(camera.group, 0, "no key frame was asked for");
+    let mut got = shown(&m, watcher, of);
+    got.sort();
+    let mut filmed = camera.filmed.clone();
+    filmed.sort();
+    assert!(got == filmed, "{} of {}", got.len(), filmed.len());
+    // It is asked of one neighbour, and that one passes it on here.
+    let mine = m.video_ways(watcher);
+    let (_, from, _) = mine.iter().find(|(a, ..)| *a == alias).unwrap();
+    let from = from.unwrap();
+    let theirs = m.video_ways(from);
+    let (_, _, to) = theirs.iter().find(|(a, ..)| *a == alias).unwrap();
+    assert!(to.contains(&watcher), "{theirs:?}");
+}

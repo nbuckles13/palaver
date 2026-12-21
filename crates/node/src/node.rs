@@ -145,6 +145,9 @@ pub struct Node<S, V> {
     /// The neighbour on the way to each node of the meeting, as last worked out: a
     /// way is kept while it is still among the shortest.
     ways: BTreeMap<ParticipantId, ParticipantId>,
+    /// For a node of the meeting, a neighbour the way to it is not to go by while
+    /// there is another as short: asked for from the Lab, to see a way turn.
+    avoided: BTreeMap<ParticipantId, ParticipantId>,
     /// The plan and the links from which the khef was last told where sound and
     /// pictures go.
     routed: Option<(palaver_proto::PlanStamp, Vec<ParticipantId>)>,
@@ -198,6 +201,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             carried: BTreeSet::new(),
             pictured: BTreeSet::new(),
             ways: BTreeMap::new(),
+            avoided: BTreeMap::new(),
             routed: None,
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
@@ -302,6 +306,43 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         let rewired = self.control.rewire(now);
         self.service(now);
         rewired
+    }
+
+    /// Take the pictures of `whose` by another neighbour, for the sake of doing it:
+    /// one from which they are as few links away. The old way carries until the new
+    /// one does, and nothing is lost. Says by whom they came and by whom they come
+    /// now; `None` if this node is not in a meeting, has no way to `whose`, or there
+    /// is no other as short.
+    pub fn take_another_way(
+        &mut self,
+        whose: &ParticipantId,
+        now: Timestamp,
+    ) -> Option<[ParticipantId; 2]> {
+        if !matches!(self.state, State::In(_)) {
+            return None;
+        }
+        let was = self.ways.get(whose)?.clone();
+        let before = self.avoided.insert(whose.clone(), was.clone());
+        self.routed = None;
+        self.route(now);
+        let is = self.ways.get(whose).cloned();
+        if let Some(is) = is.filter(|is| *is != was) {
+            self.service(now);
+            return Some([was, is]);
+        }
+        // Nothing came of it: what was avoided before still is.
+        match before {
+            Some(before) => self.avoided.insert(whose.clone(), before),
+            None => self.avoided.remove(whose),
+        };
+        None
+    }
+
+    /// How every video track this node has to do with stands. See
+    /// [`Khef::video_ways`](palaver_khef_core::Khef::video_ways).
+    #[must_use]
+    pub fn video_ways(&self) -> Vec<palaver_khef_core::VideoWay<ParticipantId>> {
+        self.khef.video_ways()
     }
 
     /// How often this node's khef has given up something asked of a neighbour and
@@ -978,6 +1019,15 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 .filter(|(_, theirs)| theirs.get(to).is_some_and(|f| f.saturating_add(1) == *far))
                 .map(|(near, _)| *near)
                 .collect();
+            // Not by a neighbour that is to be avoided, where there is another.
+            let others = |avoid: &ParticipantId| -> Vec<&ParticipantId> {
+                let kept = nearer.iter().copied().filter(|near| *near != avoid);
+                kept.collect()
+            };
+            let nearer = match self.avoided.get(*to).map(others) {
+                Some(others) if !others.is_empty() => others,
+                _ => nearer,
+            };
             let held = self.ways.get(*to).filter(|held| nearer.contains(held));
             let up: Vec<&ParticipantId> = nearer
                 .iter()
