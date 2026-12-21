@@ -536,7 +536,11 @@ fn voices(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             let pasts: Vec<&[Option<u32>]> = voices.iter().map(|v| of(v).as_slice()).collect();
             words::summed(&pasts)
         };
-        if !fold(ui, Part::VoicePlots, "All voices over two minutes") {
+        if !fold(
+            ui,
+            Part::VoicePlots,
+            "Graphs: all voices together, last two minutes",
+        ) {
             return;
         }
         plot(ui, "kbit/s", &all(|voice| &voice.rate_past), 50);
@@ -561,7 +565,7 @@ fn voices(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         if !fold(
             ui,
             Part::VoicePlots,
-            &format!("{} over two minutes", voice.name),
+            &format!("Graphs: {}'s voice, last two minutes", voice.name),
         ) {
             return;
         }
@@ -764,7 +768,11 @@ fn shown(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if chosen.all_pictures {
         let rates: Vec<&[Option<u32>]> = shown.iter().map(|l| l.rate_past.as_slice()).collect();
         let paces: Vec<&[Option<u32>]> = shown.iter().map(|l| l.pace_past.as_slice()).collect();
-        if !fold(ui, Part::PicturePlots, "All pictures over two minutes") {
+        if !fold(
+            ui,
+            Part::PicturePlots,
+            "Graphs: all pictures together, last two minutes",
+        ) {
             return;
         }
         plot(ui, "kbit/s", &words::summed(&rates), 100);
@@ -799,7 +807,7 @@ fn picture_plots(ui: &mut Ui, line: &PictureLine) {
     if !fold(
         ui,
         Part::PicturePlots,
-        &format!("{} over two minutes", line.name),
+        &format!("Graphs: {}'s picture, last two minutes", line.name),
     ) {
         return;
     }
@@ -931,7 +939,11 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     if chosen.all_links {
         let ups: Vec<&[Option<u32>]> = links.iter().map(|l| l.up_past.as_slice()).collect();
         let downs: Vec<&[Option<u32>]> = links.iter().map(|l| l.down_past.as_slice()).collect();
-        if !fold(ui, Part::LinkPlots, "All links over two minutes") {
+        if !fold(
+            ui,
+            Part::LinkPlots,
+            "Graphs: all your links together, last two minutes",
+        ) {
             return;
         }
         plot(ui, "up, kbit/s", &words::summed(&ups), 100);
@@ -1068,7 +1080,7 @@ fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> Option<egui::R
 }
 
 fn link_plots(ui: &mut Ui, link: &LinkLine) {
-    let name = format!("The link to {} over two minutes", link.name);
+    let name = format!("Graphs: your link to {}, last two minutes", link.name);
     if !fold(ui, Part::LinkPlots, &name) {
         return;
     }
@@ -1396,7 +1408,7 @@ fn keeping_up(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         Load::Draw => (&own.drawn_past, "longest, microseconds", 1000),
         Load::Stalls => (&details.stalls_past, "stalls a second", 5),
     };
-    let name = format!("{} over two minutes", chosen.load.name());
+    let name = format!("Graph: {}, last two minutes", chosen.load.name());
     if fold(ui, Part::LoadPlots, &name) {
         plot(ui, what, past, least);
     }

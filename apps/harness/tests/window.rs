@@ -607,11 +607,11 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
     }
     // The first row's lines are drawn until another is chosen.
     assert!(!desk.shows("kbit/s · now 150 · most 150"));
-    desk.click("Bo over two minutes");
+    desk.click("Graphs: Bo's picture, last two minutes");
     assert!(desk.shows("kbit/s · now 150 · most 150"));
     // (Cy's name is under the picture too; the one in the table comes first.)
     desk.click_first("Cy");
-    assert!(desk.shows("Cy over two minutes"));
+    assert!(desk.shows("Graphs: Cy's picture, last two minutes"));
     assert!(desk.shows("kbit/s · now 148 · most 148"));
     // The table says its rows can be chosen, and the total is one of them: all the
     // pictures together, second by second.
@@ -624,16 +624,14 @@ fn the_others_pictures_are_shown_under_their_names_while_the_meeting_has_them() 
         .click();
     desk.harness.step();
     desk.harness.step();
-    assert!(desk.shows("All pictures over two minutes"));
+    assert!(desk.shows("Graphs: all pictures together, last two minutes"));
     assert!(desk.shows("kbit/s · now 298 · most 298"));
     assert!(desk.shows("frames per second · now 60 · most 60"));
-    assert!(
-        desk.shows("60"),
-        "the total's frames per second, in the table"
-    );
+    // (The total's frames per second, in the table.)
+    assert!(desk.shows("60"));
     // A name chosen again takes it back.
     desk.click_first("Bo");
-    assert!(desk.shows("Bo over two minutes") && !desk.shows("All pictures over two minutes"));
+    assert!(!desk.shows("Graphs: all pictures together, last two minutes"));
     desk.show(|view| view.details.picture_trouble = Some(String::from("no codec")));
     assert!(desk.shows("Pictures stopped: no codec"));
     // Where the camera is coded is said once anything is.
@@ -924,7 +922,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     });
     assert!(!desk.shows("Local delay"));
     desk.click("Details");
-    desk.click("Bo over two minutes");
+    desk.click("Graphs: Bo's voice, last two minutes");
     // Sound first: a row for each voice, with what it adds up to under them.
     let cells = [
         "Local delay",
@@ -943,16 +941,16 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         assert!(desk.shows(cell), "{cell}");
     }
     // The first voice's lines are drawn, each saying what it is and where it stands.
-    assert!(desk.shows("Bo over two minutes"));
+    assert!(desk.shows("Graphs: Bo's voice, last two minutes"));
     assert!(desk.shows("local delay, ms · now 90 · most 110"));
     assert!(desk.shows("kbit/s · now 26 · most 26"));
     assert!(desk.shows("frames lost a second · now 2 · most 2"));
     // The total is a row that can be chosen too: all the voices together.
     desk.click("Total");
-    assert!(desk.shows("All voices over two minutes"));
-    assert!(!desk.shows("Bo over two minutes"));
+    assert!(desk.shows("Graphs: all voices together, last two minutes"));
+    assert!(!desk.shows("Graphs: Bo's voice, last two minutes"));
     desk.click_first("Bo");
-    assert!(desk.shows("Bo over two minutes"));
+    assert!(desk.shows("Graphs: Bo's voice, last two minutes"));
     // A voice heard in the last two minutes and silent now is still there, and says so.
     assert!(desk.shows("Cy · not playing now"));
     // Harder noise removal is said when it is on.
@@ -961,7 +959,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
     assert!(desk.shows("High"));
 
     desk.click("Network");
-    desk.click("The link to Bo over two minutes");
+    desk.click("Graphs: your link to Bo, last two minutes");
     for cell in [
         "Bo conducts · 2 here · 1 links, sound on 1",
         "Sound travels here",
@@ -1000,7 +998,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
 /// The last part of the test above: the System tab.
 fn the_system_page_says_how_this_machine_keeps_up(desk: &mut Desk) {
     desk.click("System");
-    desk.click("Sound thread waits over two minutes");
+    desk.click("Graph: Sound thread waits, last two minutes");
     for cell in [
         "Microphone · a microphone",
         "Speaker · a speaker",
@@ -1011,7 +1009,7 @@ fn the_system_page_says_how_this_machine_keeps_up(desk: &mut Desk) {
         "Microphone stalls",
         "none lately",
         "longest wait, ms · now 12 · most 12",
-        "Sound thread waits over two minutes",
+        "Graph: Sound thread waits, last two minutes",
         "of 20 ms",
     ] {
         assert!(desk.shows(cell), "{cell}");
@@ -1023,14 +1021,14 @@ fn the_system_page_says_how_this_machine_keeps_up(desk: &mut Desk) {
     });
     assert!(!desk.shows("latest, ms · now 13 · most 13"));
     desk.click_first("Network timers late");
-    assert!(desk.shows("Network timers late over two minutes"));
+    assert!(desk.shows("Graph: Network timers late, last two minutes"));
     assert!(desk.shows("latest, ms · now 13 · most 13"));
     assert!(!desk.shows("longest wait, ms · now 12 · most 12"));
     desk.click_first("Encoding a picture");
     assert!(desk.shows("microseconds · now 3100 · most 3100"));
     desk.show(|view| view.details.stalls_past = vec![Some(0), Some(2)]);
     desk.click_first("Microphone stalls");
-    assert!(desk.shows("Microphone stalls over two minutes"));
+    assert!(desk.shows("Graph: Microphone stalls, last two minutes"));
     assert!(desk.shows("stalls a second · now 2 · most 2"));
     // And they close again.
     desk.click("Details");
