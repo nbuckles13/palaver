@@ -1353,15 +1353,15 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
-    // What is sent is drawn link by link under it; a heading clicked sorts the table
+    // What is sent is drawn beside each link; a heading clicked sorts the table
     // by its column, numbers from the most, and what is drawn is then that column's.
-    assert!(desk.shows(&words::meeting_bars("Up")));
+    assert!(desk.shows(&words::meeting_bars("Up", 2_400)));
     desk.click("Down");
-    assert!(desk.shows("Down (falling)") && desk.shows(&words::meeting_bars("Down")));
+    assert!(desk.shows("Down (falling)") && desk.shows(&words::meeting_bars("Down", 110)));
     desk.click("Down (falling)");
     assert!(desk.shows("Down (rising)"));
     desk.click("From");
-    assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up")));
+    assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up", 2_400)));
 }
 
 #[test]

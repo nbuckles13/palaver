@@ -914,17 +914,19 @@ pub fn sorted_head(head: &str, sorted: Option<bool>) -> String {
     }
 }
 pub const SORT_SAID: &str = "Click to sort by this; again for the other way about.";
-/// What is drawn under the table: one of its rates, link by link.
+/// What the bars beside the table draw, and on what scale.
 #[must_use]
-pub fn meeting_bars(what: &str) -> String {
-    format!("{what}, link by link: from the least to the most, the mean marked")
+pub fn meeting_bars(what: &str, top: u32) -> String {
+    format!(
+        "The bars draw {what} on a scale from 0 to {top} kbit/s: grey from the least to the most over the minute, the orange mark the mean."
+    )
 }
 /// What a bar says when pointed at.
 #[must_use]
 pub fn meeting_bar_said(from: &str, to: &str, least: u32, mean: u32, most: u32) -> String {
     format!("{from} to {to}: least {least}, mean {mean}, most {most} kbit/s")
 }
-pub const MEETING_LINKS_UNITS: &str = "Least / mean / most, in kbit/s, as the machine in From measures it. What others say is as old as their last word to the meeting: up to half a minute.";
+pub const MEETING_LINKS_UNITS: &str = "Click a heading to sort by it. Least / mean / most, in kbit/s, as the machine in From measures it. What others say is as old as their last word to the meeting: up to half a minute.";
 pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
     (
         "From",
@@ -979,7 +981,7 @@ pub const NO_WAYS_SENT: &str = "Nobody takes your camera.";
 pub const NO_WAYS_WATCHED: &str = "You watch nobody's pictures.";
 pub const NO_WAYS_PASSED: &str = "You pass nobody's pictures on.";
 pub const ANOTHER_WAY: &str = "Another way";
-pub const ANOTHER_WAY_SAID: &str = "Takes this person's pictures by another machine that is as near to them, for the sake of seeing it done. The old way carries until the new one does: nothing should be seen of it.";
+pub const ANOTHER_WAY_SAID: &str = "Takes this person's pictures by another machine that is as near to them, for the sake of seeing it done. The old way carries until the new one does, so the picture should not freeze or stutter.";
 /// The machines a picture goes to or comes by, in one cell.
 #[must_use]
 pub fn names_cell(names: &[&str]) -> String {
