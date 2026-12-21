@@ -435,6 +435,10 @@ pub struct Window {
     /// How long drawing this machine's own picture took, over the last two minutes.
     drawn_past: Longest,
     chosen: details::Chosen,
+    /// The parts of the details opened or folded away, as last drawn: to be kept.
+    folds: crate::folds::Turned,
+    /// Those kept from the last run, until the first drawing takes them.
+    folds_kept: Option<crate::folds::Turned>,
     ticket_file: Option<String>,
     go: Going,
     /// The ticket last written to the file, so that it is written once.
@@ -654,6 +658,7 @@ impl Window {
                 .or_else(|| absent(&self.keeping.kept.speaker, &self.speakers.names)),
             muted,
             lab: self.bench.get(),
+            folds: self.folds.clone(),
             ..self.keeping.kept.clone()
         };
         if self.keeping.tuned {
@@ -954,6 +959,7 @@ impl Window {
         let kept = setup.settings.as_deref().map(Kept::read);
         let kept = kept.unwrap_or_default();
         let (lab, tuned) = Self::lab_begun(&setup, &kept);
+        let folds = kept.folds.clone();
         Self {
             session,
             check,
@@ -1016,6 +1022,8 @@ impl Window {
             chosen: details::Chosen::on(
                 setup.shot.as_ref().map(|shot| shot.tab).unwrap_or_default(),
             ),
+            folds: folds.clone(),
+            folds_kept: Some(folds),
             details_spill: 0.0,
             drawn_past: Longest::default(),
             details: if setup.shot.is_some() {
@@ -2155,6 +2163,10 @@ impl Window {
         let view = self.session.view();
         self.leave_ticket(&view);
         let held = ui.input(|input| input.pointer.any_down());
+        if let Some(kept) = self.folds_kept.take() {
+            crate::folds::seed(ui.ctx(), kept);
+        }
+        self.folds = crate::folds::now(ui.ctx());
         self.remember(&view, held);
         // Until the field says otherwise, where it is drawn at all.
         self.keeping.typing = false;
