@@ -84,6 +84,9 @@ pub struct Chosen {
     pub asked: Option<Ask>,
     /// Which of the things this machine has to keep up with is shown over time.
     load: Load,
+    /// Whoever's row in the Video tab is pointed at: the map draws the way their
+    /// picture comes, as it does for whoever is pointed at on the map itself.
+    pub pointed: Option<ParticipantId>,
     /// The column the table of every link is sorted by, and whether from the most.
     meeting_sort: Option<(usize, bool)>,
 }
@@ -614,6 +617,9 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
                 let button = ui
                     .small_button(words::ANOTHER_WAY)
                     .on_hover_text(words::ANOTHER_WAY_SAID);
+                if button.hovered() {
+                    chosen.pointed = Some(way.id.clone());
+                }
                 if button.clicked() {
                     chosen.asked = Some(Ask::AnotherWay(way.id.clone()));
                 }

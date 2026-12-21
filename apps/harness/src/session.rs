@@ -877,8 +877,10 @@ pub struct WayLine {
     /// This machine's own camera; and whether this machine watches it for itself.
     pub own: bool,
     pub watched: bool,
-    /// The neighbours it comes by: one, or two while the way changes.
+    /// The neighbours it comes by: one, or two while the way changes. And who the
+    /// first of them is.
     pub by: Vec<String>,
+    pub via: Option<ParticipantId>,
     /// The neighbours it goes to from here.
     pub to: Vec<String>,
 }
@@ -901,6 +903,7 @@ fn way_lines(
             own: way.own,
             watched: way.client,
             by: by.map(&name_of).collect(),
+            via: way.from.clone(),
             to: way.to.iter().map(&name_of).collect(),
         })
     });

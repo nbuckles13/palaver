@@ -1810,12 +1810,22 @@ impl Window {
         // drawn on the map and said in words under it.
         let mut route: Vec<(usize, usize)> = Vec::new();
         let mut said = String::from(words::ROUTE_HINT);
+        // Or whoever is pointed at in the Video tab's table of ways.
+        let pointed = self.chosen.pointed.take();
         for (place, spot) in map.places.iter().enumerate() {
             let within = Rect::from_center_size(centre(place), Vec2::splat(across));
-            if place == me || !ui.rect_contains_pointer(within) {
+            let whose = view.people.get(place).map(|person| &person.id);
+            let asked = pointed.is_some() && whose == pointed.as_ref();
+            if place == me || !(asked || ui.rect_contains_pointer(within)) {
                 continue;
             }
-            route = words::map_route(map.places.len(), &map.links, me, place);
+            // By the neighbour it is in truth taken from, where it is watched.
+            let ways = view.details.ways.iter();
+            let by = ways
+                .filter(|way| way.watched && Some(&way.id) == whose)
+                .find_map(|way| way.via.as_ref())
+                .and_then(|via| view.people.iter().position(|person| person.id == *via));
+            route = words::map_route_by(map.places.len(), &map.links, me, place, by);
             // Whoever it passes through: every stop but this machine.
             let by: Vec<&str> = route
                 .iter()
