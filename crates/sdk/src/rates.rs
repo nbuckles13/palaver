@@ -36,6 +36,17 @@ impl Minute {
         }
     }
 
+    /// What was sent over the last `takings` of them, as a mean in kbit/s: nothing
+    /// before there is any.
+    #[must_use]
+    pub fn sending(&self, takings: usize) -> u64 {
+        let last = self.past.iter().rev().take(takings);
+        let (sum, count) = last.fold((0u64, 0u64), |(sum, count), rates| {
+            (sum.saturating_add(u64::from(rates[0])), count + 1)
+        });
+        sum.checked_div(count).unwrap_or(0)
+    }
+
     /// The rates over what is remembered; `None` before there are two takings.
     #[must_use]
     pub fn rates(&self) -> Option<LinkRates> {

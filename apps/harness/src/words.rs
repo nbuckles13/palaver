@@ -7,7 +7,7 @@ use crate::check::Finding;
 use crate::history::Path;
 use palaver_media::process::NoiseStrength;
 use palaver_media::video::Prefer;
-use palaver_sdk::{Open, Passing, Reach};
+use palaver_sdk::{Open, Passing, Reach, Room};
 use std::time::Duration;
 
 /// The quietest and the loudest level the meter shows, on the scale of
@@ -836,7 +836,7 @@ pub fn link_ceiling_said(set: Option<u64>) -> String {
 
 /// The most this machine is to upload, set in the Lab; and what it is for.
 pub const UPLOAD: &str = "Upload limit";
-pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. Lower it under what is being sent to have others' pictures taken another way. Nothing is done with it yet: it is to be what decides how many links a machine is given and how much it passes on for others.";
+pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. From what is sent against it this machine tells those linked to it how much room it has: some from six tenths, none from nine. Nothing is done with that yet: it is to be what has a machine say no to a picture asked of it, and have others' pictures taken another way.";
 pub const LESS: &str = "Lower";
 pub const MORE: &str = "Higher";
 /// The limits that can be set, in kbit/s. No limit, which is above them all, is 0.
@@ -886,11 +886,26 @@ pub fn upload_shown(kilobits: u64) -> String {
 }
 /// What this machine is sending now, said under its limit.
 #[must_use]
-pub fn upload_using(kilobits: u64) -> String {
+pub fn upload_using(kilobits: u64, room: Room) -> String {
+    let room = match room {
+        Room::Ample => "plenty of room",
+        Room::Tight => "some room",
+        Room::Full => "no room",
+    };
     format!(
-        "This machine is sending {} now. The limit is told to the meeting; nothing acts on it yet.",
+        "This machine is sending {} now, and tells the machines linked to it that it has {room}. Nothing acts on that yet.",
         rate_shown(kilobits)
     )
+}
+/// How much room a machine linked to this one says it has, in a cell.
+#[must_use]
+pub const fn room_cell(room: Option<Room>) -> &'static str {
+    match room {
+        None => "—",
+        Some(Room::Ample) => "plenty",
+        Some(Room::Tight) => "some",
+        Some(Room::Full) => "none",
+    }
 }
 /// What a press would say.
 #[must_use]
@@ -1177,7 +1192,7 @@ pub fn voice_said(delay: Duration, pace: u32) -> String {
 /// The columns of the table of this machine's links, likewise.
 /// Said under the table of links.
 pub const LINKS_UNITS: &str = "Up, for others and down are in kbit/s. For others is the part of Up that is other people's sound and pictures, passed on.";
-pub const LINK_HEADS: [(&str, &str); 8] = [
+pub const LINK_HEADS: [(&str, &str); 9] = [
     (
         "Link to",
         "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its lines below.",
@@ -1205,6 +1220,10 @@ pub const LINK_HEADS: [(&str, &str); 8] = [
     (
         "Down",
         "What is arriving on the link, in thousands of bits a second, over the last second.",
+    ),
+    (
+        "Room",
+        "How much more that machine says it can send, against its upload limit: plenty, some or none. It tells only the machines linked to it, and only when it changes.",
     ),
     (
         "2 min",
@@ -1902,9 +1921,11 @@ mod tests {
         assert_eq!(upload_shown(3_500), "3.5 Mbit/s");
         assert_eq!(upload_shown(500), "500 kbit/s");
         assert_eq!(
-            upload_using(2_430),
-            "This machine is sending 2.4 Mbit/s now. The limit is told to the meeting; nothing acts on it yet."
+            upload_using(2_430, Room::Tight),
+            "This machine is sending 2.4 Mbit/s now, and tells the machines linked to it that it has some room. Nothing acts on that yet."
         );
+        assert_eq!(room_cell(None), "—");
+        assert_eq!(room_cell(Some(Room::Full)), "none");
         assert_eq!(upload_to(1_000), "Set the limit: 1 Mbit/s");
         assert_eq!(span_cell(40, 900, 2_400), "40 / 900 / 2400");
     }

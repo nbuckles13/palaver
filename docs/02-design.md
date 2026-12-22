@@ -196,6 +196,13 @@ catalog track lists each participant's available tracks.
   sent for another reason and are never a reason themselves: they change every second, and
   a report goes round the whole meeting. Anyone can so show every link of the meeting, up
   to half a minute old.
+- **Word** (per khef, to each neighbour, not signed, not passed on; built 2026-12-21): how
+  the khef stands for whoever might ask something of it. So far the room it has: plenty,
+  some from six tenths of what it may upload, none from nine, from what it sent over the
+  last three seconds; and less is said again only a tenth under where more was. It is a
+  track of its own under `(m, ctl)`, sent on a link when the neighbour first asks for
+  control tracks and whenever the word changes, and it is not among what floods: only
+  whoever is linked to a khef can ask it for anything, so only they need to know.
 - **Plan** (conductor, signed, stamped (term, generation)): roster; khef peering graph; video
   routing tables; audio overlay and N; priority classes; budgets, caps and per-subscriber limits;
   entitlements; contingency next-hops; conductor successor list.

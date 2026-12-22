@@ -8,7 +8,7 @@ use crate::show::Counted;
 use crate::words::heard_after;
 use palaver_media::jitter::Stats;
 use palaver_proto::ParticipantId;
-use palaver_sdk::Reach;
+use palaver_sdk::{Reach, Room};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -109,6 +109,8 @@ pub struct Linked {
     pub passed_on: u64,
     /// How the peer is reached, and whether this machine opened the connection.
     pub path: Path,
+    /// How much room the peer says it has, once it has said.
+    pub room: Option<Room>,
 }
 
 /// How a link reaches its peer.
@@ -283,6 +285,8 @@ pub struct LinkLine {
     pub sent: u64,
     pub lost: u64,
     pub path: Path,
+    /// How much room the machine it is to says it has, once it has said.
+    pub room: Option<Room>,
     /// What it carries each way now, in thousands of bits a second.
     pub up: u32,
     pub down: u32,
@@ -450,6 +454,7 @@ impl History {
             link.line.sent = now.sent;
             link.line.lost = now.lost;
             link.line.path = now.path;
+            link.line.room = now.room;
         }
         if self
             .taken
@@ -718,6 +723,7 @@ mod tests {
             bytes_received: 0,
             passed_on: 0,
             path: Path::default(),
+            room: None,
         }
     }
 

@@ -36,7 +36,7 @@ use palaver_net::transport::{
 };
 use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Phase, Succession, VideoTrack};
 use palaver_proto::{
-    Edge, LinkRates, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Timestamp,
+    Edge, LinkRates, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Room, Timestamp,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
@@ -69,6 +69,9 @@ const ANSWER_DELAY: Duration = Duration::from_millis(200);
 const KNOCK_PAUSE: Duration = Duration::from_secs(1);
 /// How often what each link has carried is taken, for the report.
 const MEASURE_EVERY: Duration = Duration::from_secs(1);
+/// Over how many of those takings what a node is sending is told as a mean, for the
+/// room it says it has: a key frame is not a second of everything being short.
+const SENDING_OVER: usize = 3;
 
 /// What the engine is told once, at start.
 #[derive(Debug, Clone)]
@@ -142,6 +145,8 @@ pub struct Status {
     /// How often this node gave up something it had asked of a neighbour and asked
     /// for it afresh. For control and sound each is a fault somewhere.
     pub asked_afresh: Afresh,
+    /// How much room this node tells its neighbours it has.
+    pub room: Room,
     /// Where the node stands with its meeting: told nothing yet, joining, in,
     /// leaving, or gone, when it may be stopped.
     pub phase: Phase,
@@ -182,6 +187,8 @@ pub struct LinkGauge {
     pub ipv6: bool,
     /// Whether it was this end that opened the connection in use.
     pub opened_here: bool,
+    /// How much room the peer says it has, once it has said.
+    pub room: Option<Room>,
 }
 
 /// Which end of a link can be reached from outside its own network.
@@ -910,6 +917,7 @@ impl<E: Endpoint> Run<E> {
                 )
             })
             .collect();
+        let rooms = self.node.rooms();
         self.links
             .iter()
             .map(|(peer, link)| {
@@ -930,6 +938,7 @@ impl<E: Endpoint> Run<E> {
                     }),
                     ipv6: path.remote.is_some_and(|remote| remote.is_ipv6()),
                     opened_here: link.connection.side() == Side::Dialled,
+                    room: rooms.get(peer).copied(),
                 }
             })
             .collect()
@@ -943,6 +952,7 @@ impl<E: Endpoint> Run<E> {
         self.minutes
             .retain(|peer, _| gauges.iter().any(|gauge| gauge.peer == *peer));
         let mut rates = BTreeMap::new();
+        let mut sending = 0u64;
         for gauge in gauges {
             let minute = self.minutes.entry(gauge.peer.clone()).or_default();
             minute.note(
@@ -951,11 +961,14 @@ impl<E: Endpoint> Run<E> {
                 gauge.bytes_received,
                 over,
             );
+            sending = sending.saturating_add(minute.sending(SENDING_OVER));
             if let Some(told) = minute.rates() {
                 rates.insert(gauge.peer, told);
             }
         }
         self.node.set_link_rates(rates);
+        let now = self.now();
+        self.node.set_sending(sending, now);
     }
 
     fn command(&mut self, command: Command) {
@@ -1260,6 +1273,7 @@ impl<E: Endpoint> Run<E> {
         let status = Status {
             nobody_answers: self.nobody_answers,
             asked_afresh: self.node.asked_afresh(),
+            room: self.node.room(),
             phase: self.node.phase(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),

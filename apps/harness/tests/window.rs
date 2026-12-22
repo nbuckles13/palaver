@@ -754,6 +754,7 @@ fn details_of_two_voices_and_a_link() -> Details {
             },
         ],
         links: vec![LinkLine {
+            room: Some(palaver_sdk::Room::Tight),
             name: String::from("Bo"),
             rtt: Duration::from_millis(7),
             sent: 2000,
@@ -973,6 +974,9 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "up, kbit/s · now 640 · most 640",
         // What is passed on for others has a column of its own.
         "For others",
+        // And so has the room the machine it is to says it has.
+        "Room",
+        "some",
         words::LINKS_UNITS,
     ] {
         assert!(desk.shows(cell), "{cell}");
@@ -1339,7 +1343,7 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     // What this machine sends is shown beside the most it is to send, which is
     // anyone's to set. There is no limit at first, and nothing above that.
     assert!(desk.shows(words::UPLOAD) && desk.shows("none"));
-    assert!(desk.shows(&words::upload_using(0)));
+    assert!(desk.shows(&words::upload_using(0, palaver_sdk::Room::Ample)));
     desk.click(words::MORE);
     assert!(desk.order().is_none(), "nothing is above no limit");
     desk.click(words::LESS);
