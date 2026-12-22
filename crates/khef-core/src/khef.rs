@@ -208,6 +208,10 @@ pub enum Output<N> {
     },
     /// The link to `peer` has fallen silent and has been dropped. Close the connection.
     LinkDead { peer: N },
+    /// `by` will not send the video track `alias`: it has no room, or the track
+    /// would come round to itself. Ask another neighbour for it, if there is one:
+    /// [`Khef::set_video_plan`]. Left as it is, `by` is asked again in a while.
+    VideoRefused { alias: u64, by: N },
     /// Somebody watches this node's own video track `alias` (`wanted`), or nobody does any
     /// more. Make it only while it is wanted, beginning with a key frame, and give it to
     /// [`Khef::local_video`].
@@ -324,6 +328,8 @@ pub struct Khef<N> {
     /// any of them anything.
     room: Room,
     words_said: u64,
+    /// Whether every new request for pictures is refused: see [`Khef::set_refusing`].
+    refusing: bool,
     outputs: VecDeque<Output<N>>,
 }
 
@@ -352,6 +358,7 @@ impl<N: Ord + Clone> Khef<N> {
             elsewhere: BTreeSet::new(),
             room: Room::default(),
             words_said: 0,
+            refusing: false,
             outputs: VecDeque::new(),
         }
     }
@@ -611,6 +618,18 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// Say no to whoever asks for a track it does not have from here already,
+    /// whatever room there is: for the sake of seeing them go elsewhere.
+    pub const fn set_refusing(&mut self, refusing: bool) {
+        self.refusing = refusing;
+    }
+
+    /// Who is at the other end of the link to `peer`, once it has said.
+    pub(crate) fn named(&self, peer: &N) -> Option<&ParticipantId> {
+        let (_, word) = self.links.get(peer)?.their_word.as_ref()?;
+        word.from.as_ref()
+    }
+
     /// The room this khef says it has.
     #[must_use]
     pub const fn room(&self) -> Room {
@@ -662,6 +681,7 @@ impl<N: Ord + Clone> Khef<N> {
             })
         });
         Word {
+            from: Some(self.config.me.clone()),
             room: self.room,
             ways: ways.collect(),
         }
@@ -992,6 +1012,37 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// An object of a control track came from `peer`.
+    fn on_object(&mut self, peer: &N, alias: u64, group: u64, payload: Vec<u8>, now: Timestamp) {
+        let Some(link) = self.links.get_mut(peer) else {
+            return;
+        };
+        match link.their_tracks.get(&alias) {
+            Some(track @ (Track::Report { .. } | Track::Plan)) => {
+                self.outputs.push_back(Output::Control {
+                    from: peer.clone(),
+                    track: track.clone(),
+                    group,
+                    payload,
+                });
+            }
+            // Said to this khef and no farther; one that cannot be read
+            // leaves what was said before standing.
+            Some(Track::Word) => {
+                let newer = link.their_word.as_ref().is_none_or(|(had, _)| group > *had);
+                if let (true, Ok(word)) = (newer, Word::decode(&payload)) {
+                    link.their_word = Some((group, word));
+                    // A way that comes through this khef is not taken; one
+                    // that changed there has changed for whoever takes the
+                    // track from here.
+                    self.shun_loops(peer, now);
+                    self.tell(now);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn on_event(&mut self, peer: &N, event: Event, now: Timestamp) {
         let Some(link) = self.links.get_mut(peer) else {
             return;
@@ -1059,28 +1110,7 @@ impl<N: Ord + Clone> Khef<N> {
                 payload,
                 ..
             } => {
-                match link.their_tracks.get(&alias) {
-                    Some(track @ (Track::Report { .. } | Track::Plan)) => {
-                        self.outputs.push_back(Output::Control {
-                            from: peer.clone(),
-                            track: track.clone(),
-                            group,
-                            payload,
-                        });
-                    }
-                    // Said to this khef and no farther; one that cannot be read
-                    // leaves what was said before standing.
-                    Some(Track::Word) => {
-                        let newer = link.their_word.as_ref().is_none_or(|(had, _)| group > *had);
-                        if let (true, Ok(word)) = (newer, Word::decode(&payload)) {
-                            link.their_word = Some((group, word));
-                            // A way that changed there has changed for whoever
-                            // takes the track from here.
-                            self.tell(now);
-                        }
-                    }
-                    _ => {}
-                }
+                self.on_object(peer, alias, group, payload, now);
             }
             Event::TracksRefused { request, .. } => {
                 if link.control_request == Some(request) {

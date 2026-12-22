@@ -2303,6 +2303,9 @@ impl Window {
             Some(details::Ask::AnotherWay(whose)) => {
                 self.session.order(Order::AnotherWay(whose));
             }
+            Some(details::Ask::Refuse(refusing)) => {
+                self.session.order(Order::Refuse(refusing));
+            }
             Some(details::Ask::Upload(kilobits)) => {
                 self.session.order(Order::Upload(kilobits));
             }

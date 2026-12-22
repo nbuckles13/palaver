@@ -32,12 +32,12 @@
 
 use super::parts::{Part, Parts};
 use super::{Khef, Link, Output};
-use crate::session::NOT_SUPPORTED;
+use crate::session::{NO_ROOM, NOT_SUPPORTED, WOULD_LOOP};
 use crate::{Event, StreamId};
 use palaver_moq_wire::{
     FullTrackName, ObjectPrefix, PrefixBody, Reader, SubgroupHeader, SubgroupWriter,
 };
-use palaver_proto::{ParticipantId, Timestamp};
+use palaver_proto::{ParticipantId, Room, Timestamp};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
@@ -815,26 +815,8 @@ impl<N: Ord + Clone> Khef<N> {
                     self.lost(ours, now);
                 }
             }
-            Event::SubscribeRefused { request, .. } | Event::SubscriptionEnded { request } => {
-                // Asked again when the neighbour said to, if it said.
-                let after = match event {
-                    Event::SubscribeRefused { retry_after, .. } => retry_after,
-                    _ => None,
-                };
-                if let Some(alias) = self.asked_of(peer, request) {
-                    if let Some(watched) = self.watching.get_mut(&alias) {
-                        watched.upstream = None;
-                        watched.overdue = None;
-                    }
-                    self.lost(alias, now);
-                    if let (Some(after), Some(watched)) = (after, self.watching.get_mut(&alias)) {
-                        watched.retry = Some(now.saturating_add(after));
-                    }
-                }
-                let aliases: Vec<u64> = self.watching.keys().copied().collect();
-                for alias in aliases {
-                    self.left(alias, peer, Some(request), now);
-                }
+            Event::SubscribeRefused { .. } | Event::SubscriptionEnded { .. } => {
+                self.ended(peer, &event, now);
             }
             Event::Group {
                 stream,
@@ -876,6 +858,48 @@ impl<N: Ord + Clone> Khef<N> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// `peer` refused a track asked of it, or ended one it was sending.
+    fn ended(&mut self, peer: &N, event: &Event, now: Timestamp) {
+        let (Event::SubscribeRefused { request, .. } | Event::SubscriptionEnded { request }) =
+            *event
+        else {
+            return;
+        };
+        // Asked again when the neighbour said to, if it said.
+        let after = match *event {
+            Event::SubscribeRefused { retry_after, .. } => retry_after,
+            _ => None,
+        };
+        // Said for good, with one of this profile's reasons: someone else
+        // is to be asked, which is for whoever knows the plan to say.
+        let elsewhere = matches!(
+            event,
+            Event::SubscribeRefused {
+                code: NO_ROOM | WOULD_LOOP,
+                retry_after: None,
+                ..
+            }
+        );
+        if let Some(alias) = self.asked_of(peer, request) {
+            if let Some(watched) = self.watching.get_mut(&alias) {
+                watched.upstream = None;
+                watched.overdue = None;
+            }
+            self.lost(alias, now);
+            if elsewhere {
+                let by = peer.clone();
+                self.outputs.push_back(Output::VideoRefused { alias, by });
+            }
+            if let (Some(after), Some(watched)) = (after, self.watching.get_mut(&alias)) {
+                watched.retry = Some(now.saturating_add(after));
+            }
+        }
+        let aliases: Vec<u64> = self.watching.keys().copied().collect();
+        for alias in aliases {
+            self.left(alias, peer, Some(request), now);
         }
     }
 
@@ -930,6 +954,19 @@ impl<N: Ord + Clone> Khef<N> {
                     })
             })
             .map(|(alias, _)| *alias);
+        // A track it could send, and will not.
+        if let Some((code, for_now)) = found.and_then(|alias| self.says_no(peer, alias)) {
+            let soon = self.config.video.not_yet;
+            if let Some(link) = self.links.get_mut(peer) {
+                if for_now {
+                    link.session.refuse_for_now(request, code, soon);
+                } else {
+                    link.session.refuse(request, code, "ask another");
+                }
+            }
+            self.pump(peer, now);
+            return;
+        }
         let Some(link) = self.links.get_mut(peer) else {
             return;
         };
@@ -959,6 +996,65 @@ impl<N: Ord + Clone> Khef<N> {
             open.joining.push(peer.clone());
         }
         self.feed(alias, new_group.is_some(), now);
+    }
+
+    /// Whether `peer` is refused a track this khef could send it, and why; and
+    /// whether only for now.
+    ///
+    /// For want of room: when it has none, or refuses all (see
+    /// [`Khef::set_refusing`]). But a camera of its own is sent once whatever room
+    /// there is, since nobody else has it to pass on. And so that no track comes
+    /// round to itself: when the track comes to this khef through `peer`. While
+    /// either end of that is not known (who `peer` is, or the way the track comes),
+    /// the answer is to ask again in a moment: both are told within moments.
+    fn says_no(&self, peer: &N, alias: u64) -> Option<(u64, bool)> {
+        let own = self
+            .video
+            .tracks
+            .get(&alias)
+            .is_some_and(|route| route.from == VideoFrom::Here);
+        let watched = self.watching.get(&alias);
+        let sent = watched.is_some_and(|watched| !watched.links.is_empty());
+        if (self.refusing || self.room == Room::Full) && (!own || sent) {
+            return Some((NO_ROOM, false));
+        }
+        let taken = watched.is_some_and(|w| w.upstream.is_some() || w.leaving.is_some());
+        if own || !taken {
+            return None;
+        }
+        let (Some(who), Some(way)) = (self.named(peer), self.way_of(alias)) else {
+            return Some((WOULD_LOOP, true));
+        };
+        way.contains(who).then_some((WOULD_LOOP, false))
+    }
+
+    /// `peer` has said the ways of the tracks it sends here. One that has come
+    /// through this khef already is not taken from it: it is let go as if `peer`
+    /// had refused it, for another to be asked. (Whoever is asked refuses such a
+    /// request itself, where it knows; this is for where the way changed after.)
+    pub(super) fn shun_loops(&mut self, peer: &N, now: Timestamp) {
+        let me = &self.config.me;
+        let Some((_, word)) = self.links.get(peer).and_then(|l| l.their_word.as_ref()) else {
+            return;
+        };
+        let round = word.ways.iter().filter(|way| way.through.contains(me));
+        let round: Vec<u64> = round.map(|way| way.alias).collect();
+        for alias in round {
+            let Some(watched) = self.watching.get_mut(&alias) else {
+                continue;
+            };
+            let Some((_, request)) = watched.upstream.take_if(|(up, _)| up == peer) else {
+                continue;
+            };
+            watched.overdue = None;
+            if let Some(link) = self.links.get_mut(peer) {
+                link.session.unsubscribe(request);
+            }
+            self.pump(peer, now);
+            self.lost(alias, now);
+            let by = peer.clone();
+            self.outputs.push_back(Output::VideoRefused { alias, by });
+        }
     }
 
     /// The track `peer` asked for with `request`.

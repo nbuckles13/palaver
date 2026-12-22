@@ -889,7 +889,17 @@ everything working:
      (Done, of knowing the way: the word of step 8 carries it for each track sent
      over the link, each khef adds itself and tells those behind it when it changes,
      the Video tab says the whole way of each picture watched and the map draws it.
-     Nobody refuses anything by it yet.)
+     Then the refusing (done): a khef with no room, or made to refuse from the Lab,
+     says no to a request for what it does not send already, with a reason of this
+     profile's own; its own camera it still sends to the first who asks. A khef
+     says no likewise to whoever a track comes to it through, and "ask again in a
+     moment" while it does not yet know the way or who asks; and a khef told a way
+     that passes through itself lets that way go, which is what breaks a ring
+     that several closed at one moment. Whoever is told no asks another neighbour
+     as near, and when all those have said no, one that is no nearer, with room
+     before without and the nearest first; that way round is kept while it
+     holds. A no is forgotten after ten seconds. Not yet: telling the app when
+     nobody will send a track (step 11), and the most hops in the plan.)
    - No count of hops is kept by default: a longer way that holds is better than a
      shorter that does not, sound does not go by these ways, and a khef that takes
      a request only with room to spare is limit enough to what a long way costs
