@@ -983,6 +983,16 @@ For manual testing by ear, a bot that says something recognisable ("alpha, alpha
 rather than a tone with a rhythm, so a person listening can tell bots apart and hear
 clipping. Needs recorded or synthesised speech as a source.
 
+### More languages than one
+
+Asked 2026-12-22: to look into whether the app is set up to be shown in other languages,
+and what is missing. Not looked into yet. What is known going in: nearly every word the
+app shows is in one file (`apps/harness/src/words.rs`), which is the right start; but
+they are fixed strings and sentences put together in code in English order, with English
+plurals and lists; the font carries Latin letters and few signs; nothing chooses a
+language, formats a number or a time by place, or lays out from right to left; and the
+tests look things up by their English words.
+
 ### Post-mortem debugging of packet flows
 
 Someone says "I couldn't hear Carol for ten seconds around 10:03". With no server, the only
