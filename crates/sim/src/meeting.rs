@@ -394,6 +394,14 @@ impl Meeting {
         self.carry_out(node);
     }
 
+    /// Have `node` say no to whoever asks it for pictures it does not send them
+    /// already, or stop saying so.
+    pub fn refuse(&mut self, node: NodeId, refusing: bool) {
+        if let Some(member) = self.nodes.get_mut(&node) {
+            member.node.set_refusing(refusing);
+        }
+    }
+
     /// How much room each neighbour of `node` has told it they have, by node number.
     #[must_use]
     pub fn rooms(&self, node: NodeId) -> Vec<(NodeId, palaver_proto::Room)> {

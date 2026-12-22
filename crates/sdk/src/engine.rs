@@ -147,6 +147,8 @@ pub struct Status {
     pub asked_afresh: Afresh,
     /// How much room this node tells its neighbours it has.
     pub room: Room,
+    /// How often a neighbour would not send pictures this node asked it for.
+    pub video_refused: u64,
     /// Where the node stands with its meeting: told nothing yet, joining, in,
     /// leaving, or gone, when it may be stopped.
     pub phase: Phase,
@@ -263,6 +265,7 @@ enum Command {
     HandOver(oneshot::Sender<Option<ParticipantId>>),
     LinkCeiling(u64, oneshot::Sender<Option<u64>>),
     Upload(u64),
+    Refusing(bool),
     Ways(oneshot::Sender<Vec<VideoWay<ParticipantId>>>),
     AnotherWay(ParticipantId, oneshot::Sender<Option<[ParticipantId; 2]>>),
     Told(oneshot::Sender<Vec<Told>>),
@@ -656,6 +659,12 @@ impl Controller {
         let _ = self.commands.send(Command::Upload(upload)).await;
     }
 
+    /// Have this node say no to whoever asks it for pictures it does not send them
+    /// already, whatever room it has: they ask someone else.
+    pub async fn set_refusing(&self, refusing: bool) {
+        let _ = self.commands.send(Command::Refusing(refusing)).await;
+    }
+
     /// What every node of the meeting says it can upload and its links have carried
     /// over the last minute, this node first. What the others say is as old as their
     /// last report: up to half a minute. Empty once the node has stopped.
@@ -991,6 +1000,7 @@ impl<E: Endpoint> Run<E> {
                 let _ = answer.send(self.node.set_link_ceiling(links, now));
             }
             Command::Upload(upload) => self.node.set_upload(upload, now),
+            Command::Refusing(refusing) => self.node.set_refusing(refusing),
             Command::Ways(answer) => {
                 let _ = answer.send(self.node.video_ways());
             }
@@ -1274,6 +1284,7 @@ impl<E: Endpoint> Run<E> {
             nobody_answers: self.nobody_answers,
             asked_afresh: self.node.asked_afresh(),
             room: self.node.room(),
+            video_refused: self.node.counters().video_refused,
             phase: self.node.phase(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),

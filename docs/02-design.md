@@ -209,7 +209,9 @@ catalog track lists each participant's available tracks.
   said, with itself added, and says it again to those it sends the track to whenever
   it changes: so a turn anywhere on the way reaches everyone behind it, hop by hop,
   and nobody has to work a way out from the map. A way is left out while it is not
-  known; a word older than one already had is passed over.
+  known; a word older than one already had is passed over. The word also names who
+  says it, so that a khef knows who is at the other end of each link by the name ways
+  are told in: it refuses a track to whoever is on the way that track comes to it.
 - **Plan** (conductor, signed, stamped (term, generation)): roster; khef peering graph; video
   routing tables; audio overlay and N; priority classes; budgets, caps and per-subscriber limits;
   entitlements; contingency next-hops; conductor successor list.

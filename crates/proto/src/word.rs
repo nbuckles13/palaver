@@ -11,6 +11,7 @@ use palaver_moq_wire::Value;
 
 const ROOM: u64 = 2;
 const WAY: u64 = 3;
+const FROM: u64 = 5;
 const WAY_THROUGH: u64 = 1;
 const WAY_ALIAS: u64 = 2;
 
@@ -73,6 +74,9 @@ pub enum Room {
 /// What a khef says to a neighbour of how it stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Word {
+    /// Who says so, by the name ways are told in: a khef learns from it who is at
+    /// the other end of each of its links.
+    pub from: Option<ParticipantId>,
     pub room: Room,
     /// For each track the khef sends over this link, the way it comes: left out
     /// while the khef does not know it.
@@ -91,6 +95,9 @@ impl Word {
                 Room::Full => 2,
             },
         );
+        if let Some(from) = &self.from {
+            w.bytes(FROM, from.as_bytes());
+        }
         let ways: Vec<Vec<u8>> = self.ways.iter().map(Way::encode).collect();
         for way in &ways {
             w.bytes(WAY, way);
@@ -115,6 +122,9 @@ impl Word {
                         1 => Room::Tight,
                         _ => Room::Full,
                     };
+                }
+                (FROM, Value::Bytes(from)) => {
+                    word.from = Some(ParticipantId::new(from).ok_or(DecodeError::Invalid("from"))?);
                 }
                 (WAY, Value::Bytes(way)) => push(&mut word.ways, Way::decode(way)?, "ways")?,
                 _ => {}
@@ -142,7 +152,8 @@ mod tests {
                     through: vec![id(4)],
                 },
             ];
-            let word = Word { room, ways };
+            let from = Some(id(9));
+            let word = Word { from, room, ways };
             assert_eq!(Word::decode(&word.encode()), Ok(word));
         }
         assert_eq!(Word::decode(&[]), Ok(Word::default()));
@@ -152,6 +163,7 @@ mod tests {
         w.int(40, 1);
         w.bytes(41, b"later");
         let later = Word {
+            from: None,
             room: Room::Full,
             ways: Vec::new(),
         };
@@ -162,6 +174,7 @@ mod tests {
             through: vec![id(1); MAX_HOPS + 1],
         };
         let word = Word {
+            from: None,
             room: Room::Ample,
             ways: vec![long],
         };

@@ -48,10 +48,19 @@ fn mic(node: Id) -> FullTrackName {
     .unwrap()
 }
 
+/// The name `node`'s khef goes by in the way a track has come.
+fn named(node: Id) -> ParticipantId {
+    ParticipantId::new(&[node; 16]).unwrap()
+}
+
 fn config() -> KhefConfig {
+    config_of(0xee)
+}
+
+fn config_of(node: Id) -> KhefConfig {
     KhefConfig {
         meeting: meeting(),
-        me: ParticipantId::new(&[0xee; 16]).unwrap(),
+        me: named(node),
         setup: Setup {
             palaver: Some(PalaverExtensions { version: 1 }),
             ..Setup::default()
@@ -127,6 +136,8 @@ struct Arrival {
 
 struct Node {
     khef: Khef<Id>,
+    /// The tracks a neighbour would not send: (alias, who).
+    refused: Vec<(u64, Id)>,
     /// The kind of each stream this node opened towards each peer.
     kinds: BTreeMap<(Id, u64), StreamKind>,
     /// Control objects handed up, in order.
@@ -179,6 +190,7 @@ impl Node {
                 self.readers.remove(&(alias, group));
                 self.resets.push((alias, group));
             }
+            Output::VideoRefused { alias, by } => self.refused.push((alias, by)),
             _ => panic!("not about video"),
         }
     }
@@ -218,7 +230,8 @@ impl Net {
                 .iter()
                 .map(|id| {
                     let node = Node {
-                        khef: Khef::new(config()),
+                        khef: Khef::new(config_of(*id)),
+                        refused: vec![],
                         kinds: BTreeMap::new(),
                         arrivals: vec![],
                         dead: vec![],
@@ -1598,4 +1611,95 @@ fn a_track_asked_of_a_khef_before_it_can_ask_for_it_is_asked_for_when_it_can() {
     assert_eq!(net.produce(1), [(cam(1), true)]);
     net.film(1, 0, true, &[b"key"], true);
     assert_eq!(net.frames(3), [(cam(1), 0, &b"key"[..])]);
+}
+
+#[test]
+fn a_khef_that_refuses_says_no_to_what_it_does_not_send_but_sends_its_own_camera_once() {
+    // A relay that refuses: whoever asks it is told to ask another, and the camera
+    // is not troubled.
+    let mut net = video_line();
+    net.khef(2).set_refusing(true);
+    net.watch(3, 1);
+    assert_eq!(net.nodes[&3].refused, [(cam(1), 2)]);
+    assert_eq!(net.produce(1), []);
+    // A camera that refuses is still sent once, since nobody else has it to pass
+    // on; whoever asks after that is told to ask another.
+    let mut net = Net::new(&[1, 2, 3]);
+    net.link(1, 2);
+    net.link(1, 3);
+    net.video_tree(&[(1, 2), (1, 3)]);
+    net.khef(1).set_refusing(true);
+    net.watch(2, 1);
+    assert_eq!(net.produce(1), [(cam(1), true)]);
+    assert_eq!(net.nodes[&2].refused, []);
+    net.watch(3, 1);
+    assert_eq!(net.nodes[&3].refused, [(cam(1), 1)]);
+    net.film(1, 0, true, &[b"once"], true);
+    assert_eq!((net.frames(2).len(), net.frames(3).len()), (1, 0));
+}
+
+#[test]
+fn a_khef_refuses_a_track_to_whoever_it_comes_through_and_the_old_way_goes_on() {
+    // 1's camera goes down a line to 4, which is also linked to 2.
+    let mut net = Net::new(&[1, 2, 3, 4]);
+    for (a, b) in [(1, 2), (2, 3), (3, 4), (4, 2)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (2, 3), (3, 4)]);
+    net.watch(4, 1);
+    net.film(1, 0, true, &[b"down the line"], true);
+    assert_eq!(net.frames(4).len(), 1);
+    // Each knows the way it comes, itself last.
+    let way = |net: &Net, node: Id| net.nodes[&node].khef.way_of(cam(1));
+    assert_eq!(
+        way(&net, 4),
+        Some(vec![named(1), named(2), named(3), named(4)])
+    );
+    assert_eq!(way(&net, 2), Some(vec![named(1), named(2)]));
+    // 2 is told to take it from 4, to which it comes through 2: 4 says no, for good.
+    net.video_plan_at(2, &[(2, 4), (4, 1)]);
+    net.settle();
+    assert_eq!(net.nodes[&2].refused, [(cam(1), 4)]);
+    // And it goes on coming the way it did.
+    net.film(1, 1, true, &[b"still"], true);
+    assert_eq!(net.frames(4).len(), 2);
+    assert_eq!(way(&net, 2), Some(vec![named(1), named(2)]));
+}
+
+#[test]
+fn three_that_each_turn_to_the_next_at_once_do_not_leave_the_camera_out() {
+    // 1's camera, watched by 2, 3 and 4, each linked to it and to each other.
+    let mut net = Net::new(&[1, 2, 3, 4]);
+    for (a, b) in [(1, 2), (1, 3), (1, 4), (2, 3), (3, 4), (4, 2)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (1, 3), (1, 4)]);
+    for watcher in [2, 3, 4] {
+        net.watch(watcher, 1);
+    }
+    net.film(1, 0, true, &[b"straight"], true);
+    // At one moment each is told to take it from the next: none is yet on the way
+    // it comes to the one it asks, so each is told yes.
+    net.video_plan_at(2, &[(2, 3), (3, 1)]);
+    net.video_plan_at(3, &[(3, 4), (4, 1)]);
+    net.video_plan_at(4, &[(4, 2), (2, 1)]);
+    net.settle();
+    // As each says the way it now comes, one of them finds itself on it and lets
+    // that way go: the ring is never closed, and the pictures go on.
+    let refused: usize = [2, 3, 4].iter().map(|n| net.nodes[n].refused.len()).sum();
+    assert!(refused >= 1);
+    for group in 1..4 {
+        net.film(1, group, true, &[b"still"], true);
+        net.run(600);
+    }
+    for watcher in [2, 3, 4] {
+        let groups: Vec<u64> = net.frames(watcher).iter().map(|frame| frame.1).collect();
+        assert_eq!(groups, [0, 1, 2, 3], "{watcher}");
+        let way = net.nodes[&watcher].khef.way_of(cam(1)).unwrap();
+        assert_eq!(way.first(), Some(&named(1)), "{watcher}");
+        assert_eq!(
+            way.iter().filter(|khef| **khef == named(watcher)).count(),
+            1
+        );
+    }
 }

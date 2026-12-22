@@ -132,6 +132,10 @@ pub const fn room(upload: u64, sending: u64, was: Room) -> Room {
     }
 }
 
+/// How long a neighbour that would not send someone's pictures is not asked for
+/// them again, while there is another to ask.
+pub const REFUSED_FOR: Duration = Duration::from_secs(10);
+
 /// How long the khef keeps the latest object of a control track.
 const fn control_lifetime(track: &Track) -> Option<Duration> {
     match track {
@@ -151,6 +155,9 @@ pub struct Counters {
     pub control_accepted: u64,
     /// Control objects from neighbours that it turned away: copies, old ones, bad ones.
     pub control_refused: u64,
+    /// How often a neighbour would not send pictures asked of it, for want of room
+    /// or because they would have come round to themselves.
+    pub video_refused: u64,
 }
 
 /// One node.
@@ -171,6 +178,10 @@ pub struct Node<S, V> {
     /// The neighbour on the way to each node of the meeting, as last worked out: a
     /// way is kept while it is still among the shortest.
     ways: BTreeMap<ParticipantId, ParticipantId>,
+    /// The nodes whose pictures are taken by a neighbour that is no nearer to them,
+    /// every nearer one having said no; and who said no to whose pictures, until when.
+    detours: BTreeSet<ParticipantId>,
+    refused: BTreeMap<(ParticipantId, ParticipantId), Timestamp>,
     /// For a node of the meeting, a neighbour the way to it is not to go by while
     /// there is another as short: asked for from the Lab, to see a way turn.
     avoided: BTreeMap<ParticipantId, ParticipantId>,
@@ -232,6 +243,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             carried: BTreeSet::new(),
             pictured: BTreeSet::new(),
             ways: BTreeMap::new(),
+            detours: BTreeSet::new(),
+            refused: BTreeMap::new(),
             avoided: BTreeMap::new(),
             upload: 0,
             sending: 0,
@@ -455,6 +468,12 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         let room = room(self.upload, self.sending, self.khef.room());
         self.khef.set_room(room, now);
         self.service(now);
+    }
+
+    /// Have this node say no to whoever asks it for pictures it does not send them
+    /// already, whatever room it has: to see them go elsewhere.
+    pub const fn set_refusing(&mut self, refusing: bool) {
+        self.khef.set_refusing(refusing);
     }
 
     /// How much room this node tells its neighbours it has.
@@ -1007,6 +1026,17 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             KhefOutput::VideoReset { alias, group } => {
                 self.outputs.push_back(Output::VideoReset { alias, group });
             }
+            // Someone else is asked: whose pictures they are go by another way.
+            KhefOutput::VideoRefused { alias, by } => {
+                let track = self.video_tracks.iter().find(|track| track.alias == alias);
+                if let Some(whose) = track.map(|track| track.participant.clone()) {
+                    self.counters.video_refused = self.counters.video_refused.saturating_add(1);
+                    let until = now.saturating_add(REFUSED_FOR);
+                    self.refused.insert((whose, by), until);
+                    self.routed = None;
+                    self.route(now);
+                }
+            }
             KhefOutput::LinkDead { peer } => {
                 self.links.remove(&peer);
                 self.outputs.push_back(Output::Hangup { peer });
@@ -1039,11 +1069,19 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// so that a way does not turn because the plan changed somewhere else; before
     /// any other, one the link to which is up. Which of the rest is by the node's id,
     /// so that the ways to different nodes go by different neighbours.
+    ///
+    /// A neighbour that has said no to a node's pictures of late is not asked while
+    /// another nearer has not; when all have, whoever else is linked is, the way
+    /// round, and that is then kept: see [`Node::way_round`]. Returns with the ways
+    /// the nodes reached by a way round.
     fn first_hops(
         &self,
         overlay: &[Edge],
         me: &ParticipantId,
-    ) -> BTreeMap<ParticipantId, ParticipantId> {
+    ) -> (
+        BTreeMap<ParticipantId, ParticipantId>,
+        BTreeSet<ParticipantId>,
+    ) {
         let mut beside: BTreeMap<&ParticipantId, Vec<&ParticipantId>> = BTreeMap::new();
         for Edge(a, b) in overlay {
             beside.entry(a).or_default().push(b);
@@ -1072,6 +1110,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         let from_each: Vec<BTreeMap<&ParticipantId, usize>> =
             neighbours.iter().map(|near| far_from(near)).collect();
         let mut hops = BTreeMap::new();
+        let mut round = BTreeSet::new();
         for (to, far) in from_here.iter().filter(|(to, _)| **to != me) {
             let nearer: Vec<&ParticipantId> = neighbours
                 .iter()
@@ -1088,6 +1127,19 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 Some(others) if !others.is_empty() => others,
                 _ => nearer,
             };
+            // Not by one that has said no, where another has not; by a way round
+            // that is held, or when every nearer one has said no.
+            let said_no = |near: &ParticipantId| self.said_no(to, near);
+            let willing: Vec<&ParticipantId> =
+                nearer.iter().copied().filter(|n| !said_no(n)).collect();
+            let far_from_each = neighbours.iter().copied().zip(&from_each);
+            let others = far_from_each.filter_map(|(near, theirs)| Some((near, *theirs.get(to)?)));
+            if let Some(by) = self.way_round(to, willing.is_empty(), others) {
+                hops.insert((*to).clone(), by);
+                round.insert((*to).clone());
+                continue;
+            }
+            let nearer = if willing.is_empty() { nearer } else { willing };
             let held = self.ways.get(*to).filter(|held| nearer.contains(held));
             let up: Vec<&ParticipantId> = nearer
                 .iter()
@@ -1112,7 +1164,43 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 hops.insert((*to).clone(), chosen);
             }
         }
-        hops
+        (hops, round)
+    }
+
+    /// Whether `near` has said no to `to`'s pictures of late.
+    fn said_no(&self, to: &ParticipantId, near: &ParticipantId) -> bool {
+        self.refused.contains_key(&(to.clone(), near.clone()))
+    }
+
+    /// The neighbour to take `to`'s pictures by that is no nearer to it, if they are
+    /// to come by a way round: the one they come by so already, while the link to
+    /// it is up and it has not said no; or, when `none_nearer` will send them, the
+    /// one of `others` (each with how far it is from `to`) that is linked and has
+    /// not said no, one with room before one without, then the nearest.
+    ///
+    /// A way round is kept once taken: a longer way that holds is better than a
+    /// shorter one that is refused again. What makes a khef refuse a request that
+    /// would bring a track round to itself is the khef's own doing.
+    fn way_round<'a>(
+        &self,
+        to: &ParticipantId,
+        none_nearer: bool,
+        others: impl Iterator<Item = (&'a ParticipantId, usize)>,
+    ) -> Option<ParticipantId> {
+        let usable =
+            |near: &ParticipantId| self.links.contains_key(near) && !self.said_no(to, near);
+        let held = self.ways.get(to).filter(|_| self.detours.contains(to));
+        if let Some(held) = held.filter(|held| usable(held)) {
+            return Some(held.clone());
+        }
+        if !none_nearer {
+            return None;
+        }
+        let rooms = self.rooms();
+        let full = |near: &ParticipantId| rooms.get(near) == Some(&Room::Full);
+        let others = others.filter(|(near, _)| usable(near));
+        let best = others.min_by_key(|(near, far)| (full(near), *far, (*near).clone()));
+        best.map(|(near, _)| near.clone())
     }
 
     /// Where audio goes: every microphone in the plan, over this node's tree links. And
@@ -1181,10 +1269,11 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         VideoPlan<ParticipantId>,
         Vec<VideoTrack>,
         BTreeMap<ParticipantId, ParticipantId>,
+        BTreeSet<ParticipantId>,
     ) {
         // A node that is leaving is not of the tree: what crossed it goes on crossing
         // it by the links on their way out, until the plan names none.
-        let hops = if plan.member(me, &self.verifier).is_some() {
+        let (hops, round) = if plan.member(me, &self.verifier).is_some() {
             self.first_hops(&plan.audio_overlay, me)
         } else {
             let mut ways = plan.audio_overlay.clone();
@@ -1230,7 +1319,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     .insert(assigned.alias, VideoRoute { name, from });
             }
         }
-        (video, listed, hops)
+        (video, listed, hops, round)
     }
 
     /// Bring this node into line with the plan it holds, as far as its phase has it
@@ -1260,11 +1349,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         if self.routed.as_ref() == Some(&from) {
             return;
         }
+        // A no is forgotten in time: but whoever went round because of it stays.
+        self.refused.retain(|_, until| *until > now);
         let me = self.control.me().clone();
         let (audio, mic_alias) = self.audio_plan(plan, &me);
-        let (video, video_tracks, ways) = self.video_plan(plan, &me);
+        let (video, video_tracks, ways, detours) = self.video_plan(plan, &me);
         self.routed = Some(from);
         self.ways = ways;
+        self.detours = detours;
         self.mic_alias = mic_alias;
         if audio != self.audio {
             self.audio = audio.clone();

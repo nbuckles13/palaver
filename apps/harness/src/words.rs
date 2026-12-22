@@ -836,7 +836,7 @@ pub fn link_ceiling_said(set: Option<u64>) -> String {
 
 /// The most this machine is to upload, set in the Lab; and what it is for.
 pub const UPLOAD: &str = "Upload limit";
-pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. From what is sent against it this machine tells those linked to it how much room it has: some from six tenths, none from nine. Nothing is done with that yet: it is to be what has a machine say no to a picture asked of it, and have others' pictures taken another way.";
+pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. From what is sent against it this machine tells those linked to it how much room it has: some from six tenths, none from nine. With no room, it says no to whoever asks it for pictures it is not sending them already, and they ask another. What it sends already is not yet moved away.";
 pub const LESS: &str = "Lower";
 pub const MORE: &str = "Higher";
 /// The limits that can be set, in kbit/s. No limit, which is above them all, is 0.
@@ -893,7 +893,7 @@ pub fn upload_using(kilobits: u64, room: Room) -> String {
         Room::Full => "no room",
     };
     format!(
-        "This machine is sending {} now, and tells the machines linked to it that it has {room}. Nothing acts on that yet.",
+        "This machine is sending {} now, and tells the machines linked to it that it has {room}. With none, it refuses new pictures.",
         rate_shown(kilobits)
     )
 }
@@ -1023,6 +1023,14 @@ pub fn map_route_through(places: &[Option<usize>]) -> Option<Vec<(usize, usize)>
     let places: Vec<usize> = places.iter().copied().collect::<Option<_>>()?;
     Some(places.windows(2).map(|pair| (pair[0], pair[1])).collect()).filter(|_| places.len() > 1)
 }
+pub const REFUSE: &str = "Refuse new pictures here";
+pub const REFUSE_SAID: &str = "This machine says no to whoever asks it for pictures it is not sending them already, as it would with no room left, for the sake of seeing them come another way. Its own camera is still sent to the first who asks, since nobody else has it to pass on. What is being sent already goes on.";
+/// How often this machine was told no and asked another.
+#[must_use]
+pub fn refused_line(times: u64) -> String {
+    format!("Told no by a machine it asked, and asked another: {times} times")
+}
+pub const REFUSED_SAID: &str = "A machine with no room to send more, or one the picture would have come round to, says no to whoever asks it. This machine then asks another linked to it: one as near to the camera if there is one, and otherwise one that is no nearer, by a longer way. The Whole way column says which way each comes now.";
 /// The machines a picture goes to or comes by, in one cell.
 #[must_use]
 pub fn names_cell(names: &[&str]) -> String {
@@ -1946,7 +1954,7 @@ mod tests {
         assert_eq!(upload_shown(500), "500 kbit/s");
         assert_eq!(
             upload_using(2_430, Room::Tight),
-            "This machine is sending 2.4 Mbit/s now, and tells the machines linked to it that it has some room. Nothing acts on that yet."
+            "This machine is sending 2.4 Mbit/s now, and tells the machines linked to it that it has some room. With none, it refuses new pictures."
         );
         assert_eq!(room_cell(None), "—");
         assert_eq!(room_cell(Some(Room::Full)), "none");
