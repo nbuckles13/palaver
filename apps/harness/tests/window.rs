@@ -1418,6 +1418,8 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         by: by.iter().map(|name| (*name).into()).collect(),
         via: None,
         to: to.iter().map(|name| (*name).into()).collect(),
+        through: Vec::new(),
+        path: words::whole_way(Some(&[String::from("Cy"), String::from("Bo")])),
     };
     desk.show(|view| {
         view.details.ways = vec![
@@ -1435,7 +1437,15 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
     assert!(!desk.shows(words::NO_WAYS_SENT) && !desk.shows(words::NO_WAYS_PASSED));
     // Its own goes to two; what it watches comes by two while the way changes; and
     // one it only passes on.
-    for cell in ["360p", "Bo, Dee", "720p", "Bo, Eve", "180p", "Fay"] {
+    for cell in [
+        "360p",
+        "Bo, Dee",
+        "720p",
+        "Bo, Eve",
+        "Cy → Bo → you",
+        "180p",
+        "Fay",
+    ] {
         assert!(desk.shows(cell), "{cell}");
     }
     desk.click(words::ANOTHER_WAY);

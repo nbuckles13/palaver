@@ -457,3 +457,45 @@ fn a_watcher_takes_a_picture_by_another_neighbour_when_asked_and_loses_no_frame(
     let (_, _, to) = theirs.iter().find(|(a, ..)| *a == alias).unwrap();
     assert!(to.contains(&watcher), "{theirs:?}");
 }
+
+#[test]
+fn whoever_watches_knows_every_node_a_picture_has_passed_through_and_is_told_when_that_changes() {
+    // Twelve at four links each: some are three links apart, by more than one way.
+    let mut m = gathered(12, 9);
+    assert_eq!(m.link_ceiling(0, 4), Some(4));
+    m.run_for(3 * SECOND);
+    settle(&mut m);
+    // The way is the camera's node, then each it is taken from in turn, to here:
+    // each linked to the next, and each knowing the same way as far as itself.
+    let sound = |m: &Meeting, watcher: NodeId, of: NodeId, alias: u64| {
+        let way = m.way_of(watcher, alias).unwrap();
+        assert_eq!((way.first(), way.last()), (Some(&of), Some(&watcher)));
+        for (place, pair) in way.windows(2).enumerate() {
+            assert!(m.links_of(pair[0]).contains(&pair[1]), "{way:?}");
+            assert_eq!(m.way_of(pair[0], alias).unwrap(), way[..=place]);
+        }
+        way
+    };
+    // Somebody watches a camera three links off, and the node it takes it from has
+    // another way as near.
+    let mut found = None;
+    'pairs: for watcher in 0..12 {
+        for of in (0..12).filter(|of| *of != watcher) {
+            assert!(m.watch(watcher, of, true));
+            m.run_for(Duration::from_millis(300));
+            let alias = m.camera_alias(watcher, of).unwrap();
+            let way = sound(&m, watcher, of, alias);
+            if way.len() > 3 && m.another_way(way[way.len() - 2], of).is_some() {
+                found = Some((watcher, of, alias, way));
+                break 'pairs;
+            }
+            assert!(m.watch(watcher, of, false));
+        }
+    }
+    // That node turned, the watcher is told the new way without asking.
+    let (watcher, of, alias, was) = found.unwrap();
+    m.run_for(SECOND);
+    let is = sound(&m, watcher, of, alias);
+    assert_ne!(was, is);
+    assert_eq!(was[was.len() - 2..], is[is.len() - 2..]);
+}

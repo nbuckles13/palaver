@@ -51,6 +51,7 @@ fn mic(node: Id) -> FullTrackName {
 fn config() -> KhefConfig {
     KhefConfig {
         meeting: meeting(),
+        me: ParticipantId::new(&[0xee; 16]).unwrap(),
         setup: Setup {
             palaver: Some(PalaverExtensions { version: 1 }),
             ..Setup::default()

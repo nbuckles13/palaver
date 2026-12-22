@@ -975,12 +975,16 @@ pub const WAYS_SENT_HEADS: [(&str, &str); 2] = [
     ),
 ];
 pub const WAYS_WATCHED: &str = "What you watch comes by";
-pub const WAYS_WATCHED_HEADS: [(&str, &str); 4] = [
+pub const WAYS_WATCHED_HEADS: [(&str, &str); 5] = [
     ("Whose", "Whose picture it is."),
     ("Size", "Which size of it this machine takes."),
     (
         "By",
         "The machine linked to this one that it is taken from. Two while the way changes: the old carries until the new does.",
+    ),
+    (
+        "Whole way",
+        "Every machine the picture passes through to get here, the one with the camera first. Each machine tells the next the way so far, and again whenever it changes, so this is the way it takes in truth and not a guess from the map.",
     ),
     ("", ""),
 ];
@@ -999,6 +1003,26 @@ pub const NO_WAYS_WATCHED: &str = "You watch nobody's pictures.";
 pub const NO_WAYS_PASSED: &str = "You pass nobody's pictures on.";
 pub const ANOTHER_WAY: &str = "Another way";
 pub const ANOTHER_WAY_SAID: &str = "Takes this person's pictures by another machine that is as near to them, for the sake of seeing it done. The old way carries until the new one does, so the picture should not freeze or stutter.";
+/// Every machine a picture passes through on its way here, the camera's first, in
+/// one cell: `None` while that is not known.
+#[must_use]
+pub fn whole_way(names: Option<&[String]>) -> String {
+    match names {
+        None => String::from("not known yet"),
+        Some(names) => {
+            let mut way = names.join(" → ");
+            way.push_str(if names.is_empty() { "you" } else { " → you" });
+            way
+        }
+    }
+}
+/// The links a picture takes, when every machine it passes through is known: each to
+/// the next. `None` when one of them is not on the map.
+#[must_use]
+pub fn map_route_through(places: &[Option<usize>]) -> Option<Vec<(usize, usize)>> {
+    let places: Vec<usize> = places.iter().copied().collect::<Option<_>>()?;
+    Some(places.windows(2).map(|pair| (pair[0], pair[1])).collect()).filter(|_| places.len() > 1)
+}
 /// The machines a picture goes to or comes by, in one cell.
 #[must_use]
 pub fn names_cell(names: &[&str]) -> String {
@@ -2060,6 +2084,18 @@ mod tests {
         // A square: 0 is me, 3 is across, 1 and 2 are between.
         let links = [(0, 1, true), (0, 2, true), (1, 3, true), (2, 3, true)];
         // Not told: the shortest way, which is by whichever is found first.
+        // Known all along, it is each to the next; not, if one is not on the map.
+        let through = [Some(3), Some(2), Some(1), Some(0)];
+        assert_eq!(
+            map_route_through(&through),
+            Some(vec![(3, 2), (2, 1), (1, 0)])
+        );
+        assert_eq!(map_route_through(&[Some(3), None, Some(0)]), None);
+        assert_eq!(map_route_through(&[]), None);
+        assert_eq!(whole_way(None), "not known yet");
+        assert_eq!(whole_way(Some(&[])), "you");
+        let names = [String::from("Cy"), String::from("Bo")];
+        assert_eq!(whole_way(Some(&names)), "Cy → Bo → you");
         assert_eq!(map_route_by(4, &links, 0, 3, None), [(3, 1), (1, 0)]);
         assert_eq!(map_route_by(4, &links, 0, 3, Some(1)), [(3, 1), (1, 0)]);
         // Told it comes by the other: that way, and not the one the map would guess.

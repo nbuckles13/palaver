@@ -11,7 +11,7 @@ use crate::lab::{Bench, Lab};
 use crate::live::{Devices, Listed};
 use crate::pages::{self, Pages};
 use crate::picture::{CameraFound, Coding, Feed, Slot};
-use crate::session::{Order, Person, Session, Stage, View};
+use crate::session::{Order, Person, Session, Stage, View, WayLine};
 use crate::settings::Kept;
 use crate::show::{Screen, Wall};
 use crate::words;
@@ -1827,13 +1827,7 @@ impl Window {
             if place == me || !(asked || ui.rect_contains_pointer(within)) {
                 continue;
             }
-            // By the neighbour it is in truth taken from, where it is watched.
-            let ways = view.details.ways.iter();
-            let by = ways
-                .filter(|way| way.watched && Some(&way.id) == whose)
-                .find_map(|way| way.via.as_ref())
-                .and_then(|via| view.people.iter().position(|person| person.id == *via));
-            route = words::map_route_by(map.places.len(), &map.links, me, place, by);
+            route = picture_route(view, me, place);
             // Whoever it passes through: every stop but this machine.
             let by: Vec<&str> = route
                 .iter()
@@ -2148,6 +2142,24 @@ fn fire(ui: &Ui, centre: Pos2, voices: usize, people: usize) {
         FontId::proportional(14.0),
         ember::QUIET,
     );
+}
+
+/// The links the picture of whoever is at `place` takes to this machine, at `me`:
+/// by the way it is known to take, where it is watched; or else by the neighbour it
+/// is taken from and the shortest way to that; or the shortest way all along.
+fn picture_route(view: &View, me: usize, place: usize) -> Vec<(usize, usize)> {
+    let map = &view.details.map;
+    let whose = view.people.get(place).map(|person| &person.id);
+    let place_of = |id: &ParticipantId| view.people.iter().position(|p| p.id == *id);
+    let watched = |way: &&WayLine| way.watched && Some(&way.id) == whose;
+    let ways = view.details.ways.iter().filter(watched);
+    let known = ways.clone().find_map(|way| {
+        let places: Vec<Option<usize>> = way.through.iter().map(place_of).collect();
+        words::map_route_through(&places)
+    });
+    let by = ways.clone().find_map(|way| way.via.as_ref());
+    let by = by.and_then(place_of);
+    known.unwrap_or_else(|| words::map_route_by(map.places.len(), &map.links, me, place, by))
 }
 
 impl Window {

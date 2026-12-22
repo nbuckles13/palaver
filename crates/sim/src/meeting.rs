@@ -437,6 +437,15 @@ impl Meeting {
         .collect()
     }
 
+    /// The way the video track `alias` comes to `node`, as `node` knows it: every
+    /// node it has passed through, from the camera's to `node` itself.
+    #[must_use]
+    pub fn way_of(&self, node: NodeId, alias: u64) -> Option<Vec<NodeId>> {
+        let ways = self.nodes.get(&node)?.node.video_ways();
+        let way = ways.into_iter().find(|way| way.alias == alias)?.way?;
+        way.iter().map(|khef| self.node_of(khef)).collect()
+    }
+
     /// Ask `node`, as conductor, to hand over: to whom, or `None` if it does not
     /// conduct or has no successor in reach.
     pub fn hand_over(&mut self, node: NodeId) -> Option<NodeId> {

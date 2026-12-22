@@ -203,6 +203,13 @@ catalog track lists each participant's available tracks.
   track of its own under `(m, ctl)`, sent on a link when the neighbour first asks for
   control tracks and whenever the word changes, and it is not among what floods: only
   whoever is linked to a khef can ask it for anything, so only they need to know.
+  It also says, for each video track the khef sends over that link, the way the track
+  has come: every khef it has passed through, the camera's first and the sayer's last.
+  A khef makes its own way of a track from what the neighbour it takes the track from
+  said, with itself added, and says it again to those it sends the track to whenever
+  it changes: so a turn anywhere on the way reaches everyone behind it, hop by hop,
+  and nobody has to work a way out from the map. A way is left out while it is not
+  known; a word older than one already had is passed over.
 - **Plan** (conductor, signed, stamped (term, generation)): roster; khef peering graph; video
   routing tables; audio overlay and N; priority classes; budgets, caps and per-subscriber limits;
   entitlements; contingency next-hops; conductor successor list.

@@ -8,7 +8,7 @@ use palaver_khef_core::{
 use palaver_moq_wire::Setup;
 use palaver_proto::{
     Edge, Link, MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Report, Room, Shape, Signer,
-    Source, Timestamp, Track, TrackName, Verifier, Word,
+    Source, Timestamp, Track, TrackName, Verifier,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
@@ -210,6 +210,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         );
         let khef = Khef::new(KhefConfig {
             meeting: config.meeting.clone(),
+            me: control.me().clone(),
             setup: config.setup,
             link_watch: config.link_watch,
             control_lifetime,
@@ -451,24 +452,22 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     }
 
     fn say_room(&mut self, now: Timestamp) {
-        let room = room(self.upload, self.sending, self.khef.word().room);
-        self.khef.set_word(Word { room }, now);
+        let room = room(self.upload, self.sending, self.khef.room());
+        self.khef.set_room(room, now);
         self.service(now);
     }
 
     /// How much room this node tells its neighbours it has.
     #[must_use]
     pub const fn room(&self) -> Room {
-        self.khef.word().room
+        self.khef.room()
     }
 
     /// How much room each neighbour last said it has: those that have said.
     #[must_use]
     pub fn rooms(&self) -> BTreeMap<ParticipantId, Room> {
-        let words = self.khef.words();
-        words
-            .map(|(peer, word)| (peer.clone(), word.room))
-            .collect()
+        let rooms = self.khef.rooms();
+        rooms.map(|(peer, room)| (peer.clone(), room)).collect()
     }
 
     /// What every node says its links have carried and how much it can upload. See
