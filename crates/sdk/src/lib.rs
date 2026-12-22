@@ -26,6 +26,7 @@ pub use engine::{
 };
 pub use palaver_khef_core::VideoWay;
 pub use palaver_node::{LEAVE_MOST, Passing, Phase, SEEK_FOR, Succession, VideoTrack};
+pub use palaver_proto::Room;
 pub use palaver_proto::Shape;
 pub use participant::{Offer, Options, Participant, StartError, entry_points};
 pub use pictures::Pictures;

@@ -21,8 +21,8 @@ use palaver_net::reach::{DEFAULT_STUN_SERVERS, Network};
 use palaver_proto::SECRET_BYTES;
 use palaver_proto::{LinkRates, ParticipantId, Secret, Ticket};
 use palaver_sdk::{
-    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, SEEK_FOR, Status,
-    Told, Twice, VideoWay, entry_points,
+    Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, Room, SEEK_FOR,
+    Status, Told, Twice, VideoWay, entry_points,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -187,6 +187,8 @@ pub struct Details {
     /// machine's own first; and what this machine says it can upload, in kbit/s.
     pub meeting_links: Vec<MeetingLink>,
     pub upload: u64,
+    /// How much room this machine tells those linked to it that it has.
+    pub room: Room,
     /// The sound that comes to this machine by a second way: in kbit/s, in hundredths
     /// of the sound that arrives, and in hundredths of all that arrives.
     pub twice_sound: (u32, u32, u32),
@@ -862,8 +864,15 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
                 ipv6: link.ipv6,
                 opened_here: link.opened_here,
             },
+            room: link.room,
         })
         .collect()
+}
+
+/// How often control, sound and pictures have been asked for afresh.
+const fn afresh(status: &Status) -> (u64, u64, u64) {
+    let afresh = status.asked_afresh;
+    (afresh.control, afresh.audio, afresh.video)
 }
 
 /// Bring the view up to date with what the node and the sound report.
@@ -1099,13 +1108,10 @@ fn refresh(
         ways: way_lines(&gauges.ways, status, name_of),
         meeting_links: meeting_links(&gauges.told, name_of),
         upload: gauges.told.first().map_or(0, |own| own.upload),
+        room: status.room,
         twice_sound: gauges.history.again(),
         twice_pictures: gauges.twice.video_bytes,
-        afresh: (
-            status.asked_afresh.control,
-            status.asked_afresh.audio,
-            status.asked_afresh.video,
-        ),
+        afresh: afresh(status),
         changes: gauges.changes.clone(),
         looking,
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),

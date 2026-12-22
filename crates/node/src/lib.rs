@@ -30,6 +30,6 @@ mod node;
 
 pub use node::{
     Config, Counters, LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD, LOOK_AT_ONCE, Node, Output, Phase,
-    SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack,
+    SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack, room,
 };
 pub use palaver_control::{Passing, Succession};

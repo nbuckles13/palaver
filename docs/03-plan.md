@@ -863,6 +863,13 @@ everything working:
    khef can ask it for anything, so only they need to know, and a report goes round
    the whole meeting. The reports keep the minute's figures for the Lab. The same word
    carries, for each track sent over the link, the way it comes (step 9).
+   (Done, of the room: a track of its own beside the plan and the reports, which the
+   khef does not flood; the room is made of what was sent over the last three seconds
+   against the upload limit, with a tenth between saying more and saying less again;
+   the Lab's network page says what each neighbour says, and the Lab what this
+   machine does. Nothing acts on it yet. Wanting something taken elsewhere comes
+   with step 10 and the ways with step 9: a reader passes over what it does not
+   know, so the word grows without anyone being left behind.)
 9. Whoever is asked for a track may say no. A khef asked for a track over a link
    refuses when that link, or what is left of its upload, has no room. Whoever asked
    tries another neighbour among the nearest to the camera, then a longer way, then

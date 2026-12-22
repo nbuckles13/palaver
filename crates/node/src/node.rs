@@ -7,8 +7,8 @@ use palaver_khef_core::{
 };
 use palaver_moq_wire::Setup;
 use palaver_proto::{
-    Edge, Link, MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Report, Shape, Signer,
-    Source, Timestamp, Track, TrackName, Verifier,
+    Edge, Link, MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Report, Room, Shape, Signer,
+    Source, Timestamp, Track, TrackName, Verifier, Word,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
@@ -106,6 +106,32 @@ struct LinkInfo {
     since: Timestamp,
 }
 
+/// The room a node has that may send `upload` kbit/s in all (nothing for no limit)
+/// and sends `sending`, when it last said `was`.
+///
+/// None from nine tenths of what it may send and some from six; and less is said
+/// again only a tenth below where more was, so that a rate that wavers about a mark
+/// does not have the word change with every second.
+#[must_use]
+pub const fn room(upload: u64, sending: u64, was: Room) -> Room {
+    if upload == 0 {
+        return Room::Ample;
+    }
+    let share = sending.saturating_mul(100) / upload;
+    let (full, tight) = match was {
+        Room::Ample => (90, 60),
+        Room::Tight => (90, 50),
+        Room::Full => (80, 50),
+    };
+    if share >= full {
+        Room::Full
+    } else if share >= tight {
+        Room::Tight
+    } else {
+        Room::Ample
+    }
+}
+
 /// How long the khef keeps the latest object of a control track.
 const fn control_lifetime(track: &Track) -> Option<Duration> {
     match track {
@@ -148,6 +174,10 @@ pub struct Node<S, V> {
     /// For a node of the meeting, a neighbour the way to it is not to go by while
     /// there is another as short: asked for from the Lab, to see a way turn.
     avoided: BTreeMap<ParticipantId, ParticipantId>,
+    /// The most this node is to send in all and what it sends now, in kbit/s: what
+    /// its word to its neighbours of the room it has is made of.
+    upload: u64,
+    sending: u64,
     /// The plan and the links from which the khef was last told where sound and
     /// pictures go.
     routed: Option<(palaver_proto::PlanStamp, Vec<ParticipantId>)>,
@@ -202,6 +232,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             pictured: BTreeSet::new(),
             ways: BTreeMap::new(),
             avoided: BTreeMap::new(),
+            upload: 0,
+            sending: 0,
             routed: None,
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
@@ -407,7 +439,36 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// How much this node can upload in all, in kbit/s; nothing for not known.
     pub fn set_upload(&mut self, upload: u64, now: Timestamp) {
         self.control.set_upload(upload);
+        self.upload = upload;
+        self.say_room(now);
+    }
+
+    /// How much this node is sending in all now, in kbit/s. With what it can upload,
+    /// it is what the node tells its neighbours of the room it has: see [`room`].
+    pub fn set_sending(&mut self, sending: u64, now: Timestamp) {
+        self.sending = sending;
+        self.say_room(now);
+    }
+
+    fn say_room(&mut self, now: Timestamp) {
+        let room = room(self.upload, self.sending, self.khef.word().room);
+        self.khef.set_word(Word { room }, now);
         self.service(now);
+    }
+
+    /// How much room this node tells its neighbours it has.
+    #[must_use]
+    pub const fn room(&self) -> Room {
+        self.khef.word().room
+    }
+
+    /// How much room each neighbour last said it has: those that have said.
+    #[must_use]
+    pub fn rooms(&self) -> BTreeMap<ParticipantId, Room> {
+        let words = self.khef.words();
+        words
+            .map(|(peer, word)| (peer.clone(), word.room))
+            .collect()
     }
 
     /// What every node says its links have carried and how much it can upload. See
@@ -1320,5 +1381,25 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         };
         self.surplus_links = surplus.len() > to_close.len();
         (to_dial, to_close)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_is_said_by_what_is_sent_of_what_may_be_and_does_not_waver_about_a_mark() {
+        // No limit, plenty of room, whatever is sent.
+        assert_eq!(room(0, 9_000, Room::Full), Room::Ample);
+        assert_eq!(room(1_000, 590, Room::Ample), Room::Ample);
+        assert_eq!(room(1_000, 600, Room::Ample), Room::Tight);
+        assert_eq!(room(1_000, 900, Room::Ample), Room::Full);
+        // Less is said again only a tenth under where more was.
+        assert_eq!(room(1_000, 550, Room::Tight), Room::Tight);
+        assert_eq!(room(1_000, 490, Room::Tight), Room::Ample);
+        assert_eq!(room(1_000, 850, Room::Full), Room::Full);
+        assert_eq!(room(1_000, 790, Room::Full), Room::Tight);
+        assert_eq!(room(1_000, 400, Room::Full), Room::Ample);
     }
 }

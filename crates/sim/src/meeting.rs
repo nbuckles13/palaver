@@ -384,6 +384,28 @@ impl Meeting {
         set
     }
 
+    /// Tell `node` that it may send `upload` kbit/s in all and is sending `sending`.
+    pub fn sending(&mut self, node: NodeId, upload: u64, sending: u64) {
+        let now = self.world.now();
+        if let Some(member) = self.nodes.get_mut(&node) {
+            member.node.set_upload(upload, now);
+            member.node.set_sending(sending, now);
+        }
+        self.carry_out(node);
+    }
+
+    /// How much room each neighbour of `node` has told it they have, by node number.
+    #[must_use]
+    pub fn rooms(&self, node: NodeId) -> Vec<(NodeId, palaver_proto::Room)> {
+        let Some(member) = self.nodes.get(&node) else {
+            return Vec::new();
+        };
+        let rooms = member.node.rooms().into_iter();
+        rooms
+            .filter_map(|(peer, room)| Some((self.node_of(&peer)?, room)))
+            .collect()
+    }
+
     /// Have `node` take `whose` pictures by another neighbour: by whom they came and
     /// by whom they come now, or `None` if there is no other as near.
     pub fn another_way(&mut self, node: NodeId, whose: NodeId) -> Option<[NodeId; 2]> {

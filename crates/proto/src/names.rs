@@ -24,6 +24,7 @@ const VIDEO: &[u8] = b"video";
 const CTL: &[u8] = b"ctl";
 const REPORT: &[u8] = b"report";
 const PLAN: &[u8] = b"plan";
+const WORD: &[u8] = b"word";
 const MAIN: &[u8] = b"main";
 const SCREEN: &[u8] = b"screen";
 /// The name of both control tracks.
@@ -124,6 +125,8 @@ pub enum Track {
     Report { participant: ParticipantId },
     /// The conductor's signed plan.
     Plan,
+    /// What a khef says to a neighbour, which goes no farther: see [`crate::Word`].
+    Word,
 }
 
 /// Every alias of a media track is below this: four bytes in a packet at the most.
@@ -131,6 +134,8 @@ pub const MEDIA_ALIAS_END: u64 = 1 << 28;
 
 /// The alias of the plan track.
 pub const PLAN_ALIAS: u64 = 1 << 61;
+/// The alias of the track a khef's word to a neighbour goes by.
+pub const WORD_ALIAS: u64 = PLAN_ALIAS | 1;
 /// Set in the alias of every report track.
 const REPORT_ALIAS: u64 = PLAN_ALIAS | 1 << 60;
 
@@ -292,14 +297,14 @@ impl MediaTrack {
 }
 
 impl Track {
-    /// The participant whose track this is; `None` for the plan.
+    /// The participant whose track this is; `None` for the plan, and a khef's word.
     #[must_use]
     pub const fn participant(&self) -> Option<&ParticipantId> {
         match self {
             Self::Audio { participant, .. }
             | Self::Video { participant, .. }
             | Self::Report { participant } => Some(participant),
-            Self::Plan => None,
+            Self::Plan | Self::Word => None,
         }
     }
 
@@ -338,6 +343,7 @@ impl Track {
     pub fn control_alias(&self) -> Option<u64> {
         match self {
             Self::Plan => Some(PLAN_ALIAS),
+            Self::Word => Some(WORD_ALIAS),
             Self::Report { participant } => {
                 let mut prefix = [0u8; 8];
                 for (slot, byte) in prefix.iter_mut().zip(participant.as_bytes()) {
@@ -388,6 +394,7 @@ impl TrackName {
                 CONTROL_NAME.to_vec(),
             ),
             Track::Plan => (namespace(&[m, CTL, PLAN])?, CONTROL_NAME.to_vec()),
+            Track::Word => (namespace(&[m, CTL, WORD])?, CONTROL_NAME.to_vec()),
         };
         FullTrackName::new(ns, name).ok()
     }
@@ -430,6 +437,9 @@ impl TrackName {
             }
             [kind, what] if *kind == CTL && *what == PLAN && name.name() == CONTROL_NAME => {
                 Track::Plan
+            }
+            [kind, what] if *kind == CTL && *what == WORD && name.name() == CONTROL_NAME => {
+                Track::Word
             }
             _ => return None,
         };
@@ -799,6 +809,7 @@ mod tests {
     #[test]
     fn control_aliases_need_no_plan_and_are_above_every_alias_a_plan_assigns() {
         assert_eq!(Track::Plan.control_alias(), Some(PLAN_ALIAS));
+        assert_eq!(Track::Word.control_alias(), Some(WORD_ALIAS));
         let report = |bytes: &[u8]| Track::Report {
             participant: ParticipantId::new(bytes).unwrap(),
         };

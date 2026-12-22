@@ -8,11 +8,12 @@ mod sensitive;
 pub mod sign;
 mod ticket;
 mod time;
+mod word;
 
 pub use fields::{DecodeError, MAX_ENTRIES};
 pub use names::{
     MEDIA_ALIAS_END, MediaTrack, MeetingTag, PLAN_ALIAS, ParticipantId, Shape, Source, Track,
-    TrackName,
+    TrackName, WORD_ALIAS,
 };
 pub use plan::{AssignedTrack, Edge, Member, Plan, PlanStamp};
 pub use report::{
@@ -23,3 +24,4 @@ pub use sensitive::{Redacted, Secret};
 pub use sign::{PublicKey, SIGNATURE_BYTES, Signature, Signer, Verifier};
 pub use ticket::{EntryPoint, MAX_ENTRY_POINTS, SECRET_BYTES, Ticket, TicketError};
 pub use time::Timestamp;
+pub use word::{Room, Word};

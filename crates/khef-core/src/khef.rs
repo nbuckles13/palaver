@@ -37,7 +37,9 @@ use palaver_moq_wire::{
     Datagram, FullTrackName, Kvp, Namespace, ObjectBody, PROPERTY_AUDIO_LEVEL, Setup, Value,
     encode_kvps, int_property,
 };
-use palaver_proto::{MEDIA_ALIAS_END, MeetingTag, PLAN_ALIAS, Source, Timestamp, Track, TrackName};
+use palaver_proto::{
+    MEDIA_ALIAS_END, MeetingTag, PLAN_ALIAS, Source, Timestamp, Track, TrackName, Word,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
@@ -262,6 +264,8 @@ struct Link {
     control_wait: Waiting,
     audio_wait: Waiting,
     sent: Sent,
+    /// What the peer last said of how it stands, if it has said.
+    their_word: Option<Word>,
 }
 
 /// End every track announced to the peer whose alias `ours` says is of the kind.
@@ -302,6 +306,9 @@ pub struct Khef<N> {
     afresh: Afresh,
     /// The neighbours known to follow another plan than this khef was given.
     elsewhere: BTreeSet<N>,
+    /// What this khef says to its neighbours of how it stands, and how often it has.
+    word: Word,
+    words_said: u64,
     outputs: VecDeque<Output<N>>,
 }
 
@@ -328,6 +335,8 @@ impl<N: Ord + Clone> Khef<N> {
             looked_over: None,
             afresh: Afresh::default(),
             elsewhere: BTreeSet::new(),
+            word: Word::default(),
+            words_said: 0,
             outputs: VecDeque::new(),
         }
     }
@@ -380,6 +389,7 @@ impl<N: Ord + Clone> Khef<N> {
             control_wait: Waiting::default(),
             audio_wait: Waiting::default(),
             sent: Sent::default(),
+            their_word: None,
         };
         self.wire_audio(&peer, &mut link);
         self.links.insert(peer.clone(), link);
@@ -571,6 +581,45 @@ impl<N: Ord + Clone> Khef<N> {
             self.pump(&peer, now);
         }
         true
+    }
+
+    // --- The word between neighbours ---
+
+    /// How this khef stands, for its neighbours to know and nobody farther: each is
+    /// told when it changes, and when it first asks. See [`Word`].
+    pub fn set_word(&mut self, word: Word, now: Timestamp) {
+        if word == self.word {
+            return;
+        }
+        self.word = word;
+        let asking = self.links.iter();
+        let asking: Vec<N> = asking
+            .filter(|(_, link)| link.their_control_request.is_some())
+            .map(|(peer, _)| peer.clone())
+            .collect();
+        for peer in asking {
+            self.say_word(&peer);
+            self.pump(&peer, now);
+        }
+    }
+
+    /// What this khef says of itself.
+    #[must_use]
+    pub const fn word(&self) -> Word {
+        self.word
+    }
+
+    /// What each neighbour last said of itself: those that have said.
+    pub fn words(&self) -> impl Iterator<Item = (&N, Word)> {
+        self.links
+            .iter()
+            .filter_map(|(peer, link)| Some((peer, link.their_word?)))
+    }
+
+    fn say_word(&mut self, peer: &N) {
+        self.words_said = self.words_said.saturating_add(1);
+        let payload = self.word.encode();
+        self.send_control(peer, &Track::Word, self.words_said, &payload);
     }
 
     /// Send a control object to `peer`, announcing its track first if need be.
@@ -890,6 +939,7 @@ impl<N: Ord + Clone> Khef<N> {
                     for cached in self.flood.connect(peer.clone(), now) {
                         self.send_control(peer, &cached.track, cached.group, &cached.payload);
                     }
+                    self.say_word(peer);
                 } else if Some(&prefix) == self.audio_prefix.as_ref() {
                     link.session.accept_tracks(request);
                     link.their_audio_request = Some(request);
@@ -942,15 +992,23 @@ impl<N: Ord + Clone> Khef<N> {
                 payload,
                 ..
             } => {
-                if let Some(track @ (Track::Report { .. } | Track::Plan)) =
-                    link.their_tracks.get(&alias)
-                {
-                    self.outputs.push_back(Output::Control {
-                        from: peer.clone(),
-                        track: track.clone(),
-                        group,
-                        payload,
-                    });
+                match link.their_tracks.get(&alias) {
+                    Some(track @ (Track::Report { .. } | Track::Plan)) => {
+                        self.outputs.push_back(Output::Control {
+                            from: peer.clone(),
+                            track: track.clone(),
+                            group,
+                            payload,
+                        });
+                    }
+                    // Said to this khef and no farther; one that cannot be read
+                    // leaves what was said before standing.
+                    Some(Track::Word) => {
+                        if let Ok(word) = Word::decode(&payload) {
+                            link.their_word = Some(word);
+                        }
+                    }
+                    _ => {}
                 }
             }
             Event::TracksRefused { request, .. } => {

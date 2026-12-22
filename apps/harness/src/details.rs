@@ -916,6 +916,7 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(number(link.up.to_string()));
             ui.label(number(link.others.to_string()));
             ui.label(number(link.down.to_string()));
+            ui.label(number(words::room_cell(link.room)));
             spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
@@ -929,6 +930,7 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             Some(up.to_string()),
             Some(others.to_string()),
             Some(down.to_string()),
+            None,
         ];
         if total_row(ui, Some("links"), &cells) {
             chosen.all_links = true;
@@ -1661,7 +1663,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         }
     });
     ui.label(
-        RichText::new(words::upload_using(using))
+        RichText::new(words::upload_using(using, view.details.room))
             .small()
             .color(ember::QUIET),
     );

@@ -243,3 +243,40 @@ fn whoever_conducts_next_keeps_to_the_links_the_plan_says() {
     let (fewest, most) = spread(&m);
     assert!(fewest >= 2 && most <= 3, "{fewest} to {most} links");
 }
+
+#[test]
+fn a_khef_tells_its_neighbours_how_much_room_it_has_and_nobody_farther() {
+    use palaver_proto::Room;
+    // Twelve at five links each: not everyone is linked to everyone.
+    let mut m = gathered(12, 5);
+    rest(&mut m, 10 * SECOND);
+    // Every neighbour has said, and that it has plenty: nobody has a limit.
+    for node in 0..12 {
+        let rooms = m.rooms(node);
+        let mut said: Vec<u32> = rooms.iter().map(|(peer, _)| *peer).collect();
+        said.sort_unstable();
+        let mut linked = m.links_of(node);
+        linked.sort_unstable();
+        assert_eq!(said, linked, "node {node}");
+        assert!(rooms.iter().all(|(_, room)| *room == Room::Ample));
+    }
+    // One that sends nearly all it may says so to those linked to it, and they alone
+    // hear of it.
+    let short = |m: &Meeting, room: Room| {
+        for node in (0..12).filter(|node| *node != 3) {
+            let rooms = m.rooms(node).into_iter();
+            let said: Vec<(u32, Room)> = rooms.filter(|(_, room)| *room != Room::Ample).collect();
+            let linked = m.links_of(node).contains(&3);
+            let expected = if linked { vec![(3, room)] } else { Vec::new() };
+            assert_eq!(said, expected, "node {node}");
+        }
+    };
+    assert!((0..12).any(|node| node != 3 && !m.links_of(node).contains(&3)));
+    m.sending(3, 1_000, 950);
+    m.run_for(Duration::from_millis(200));
+    short(&m, Room::Full);
+    // And says so again when it has some.
+    m.sending(3, 1_000, 700);
+    m.run_for(Duration::from_millis(200));
+    short(&m, Room::Tight);
+}
