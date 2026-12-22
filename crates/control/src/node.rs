@@ -321,6 +321,32 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         Some([who, from, to])
     }
 
+    /// As conductor: wire the meeting afresh in the next plan, as the rule would wire
+    /// it from nothing, in place of starting from the graph of the plan held.
+    ///
+    /// A graph drawn from the one before keeps whatever it can, so one that was
+    /// rewired by hand, or grew as people came and went, stays as it is while it
+    /// still serves. This puts it back to what the rule would choose for those here
+    /// now. Links are added before any is given up, as with every change. Says
+    /// whether it will: not if this node does not conduct, or a change is still
+    /// under way.
+    pub fn wire_afresh(&mut self) -> bool {
+        self.stirred = true;
+        let settled = self
+            .plan
+            .as_ref()
+            .is_some_and(|held| held.audio_retiring.is_empty());
+        let Some(conducting) = self.conducting.as_mut().filter(|_| settled) else {
+            return false;
+        };
+        if self.nudge.is_some() {
+            return false;
+        }
+        self.nudge = Some(Vec::new());
+        conducting.stale = true;
+        true
+    }
+
     /// As conductor: give each node `links` links at most from the next plan on, in
     /// place of what the plan held says. Whoever conducts after keeps to it. Links are
     /// added before any is given up. Says what it is to be, which is `links` held

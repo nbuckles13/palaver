@@ -66,6 +66,17 @@ pub const LAB_BUTTON_SAID: &str =
 /// The Lab's way to have the conductor rewire a link, and what it is for.
 pub const REWIRE: &str = "Rewire a link";
 pub const REWIRE_SAID: &str = "Gives someone a link to somebody it had none to, and takes one of its others away, for the sake of it. Nobody should hear or see a thing: watch the Map.";
+pub const WIRE_AFRESH: &str = "Wire afresh";
+pub const WIRE_AFRESH_SAID: &str = "Has the conductor wire the meeting as it would from nothing, for those here now. Each new plan otherwise keeps what it can of the links as they are, so a meeting rewired by hand, or one that grew as people came and went, stays in a shape the conductor would not choose today. Links are added before any is given up: nobody should hear or see a thing.";
+/// What came of asking for that.
+#[must_use]
+pub const fn wired_afresh_said(will: bool) -> &'static str {
+    if will {
+        "The meeting is being wired afresh: watch the Map."
+    } else {
+        "Nothing was wired afresh: a change is still under way."
+    }
+}
 /// Why it cannot be pressed: only whoever conducts decides the wiring.
 #[must_use]
 pub fn conductor_only(conductor: Option<&str>) -> String {

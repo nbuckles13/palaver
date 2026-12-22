@@ -477,6 +477,17 @@ impl Meeting {
         self.node_of(&self.plan_of(node)?.conductor)
     }
 
+    /// Ask `node`, as conductor, to wire the meeting afresh: whether it will.
+    pub fn wire_afresh(&mut self, node: NodeId) -> bool {
+        let now = self.world.now();
+        let will = self
+            .nodes
+            .get_mut(&node)
+            .is_some_and(|member| member.node.wire_afresh(now));
+        self.carry_out(node);
+        will
+    }
+
     /// Ask `node`, as conductor, to put another link in the place of one: who gives up
     /// a link, to whom, and whom it is given one to, or `None` if it does not conduct
     /// or has no such change to make.

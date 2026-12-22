@@ -57,6 +57,8 @@ pub enum Order {
     Devices,
     /// As conductor: put another link in the place of one, to see that nothing is lost.
     Rewire,
+    /// And to wire the meeting afresh.
+    WireAfresh,
     /// As conductor: ask whoever is next to conduct in this machine's place.
     HandOver,
     /// As conductor: give everyone so many links at most.
@@ -1197,6 +1199,11 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
         Order::Rewire => {
             let said = rewire(participant).await;
             set(view, |view| view.moved = Some(said));
+        }
+        Order::WireAfresh => {
+            let will = participant.control().wire_afresh().await;
+            let said = crate::words::wired_afresh_said(will);
+            set(view, |view| view.moved = Some(String::from(said)));
         }
         Order::Upload(bits) => participant.control().set_upload(bits).await,
         Order::Refuse(refusing) => participant.control().set_refusing(refusing).await,
