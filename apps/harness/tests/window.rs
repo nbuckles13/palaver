@@ -1352,6 +1352,11 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     assert!(desk.shows("8 Mbit/s"));
     desk.click(words::LESS);
     assert!(matches!(desk.order(), Some(Order::Upload(5_000))));
+    // It can be made to say no to new pictures whatever room it has, and to stop.
+    desk.click(words::REFUSE);
+    assert!(matches!(desk.order(), Some(Order::Refuse(true))));
+    desk.click(words::REFUSE);
+    assert!(matches!(desk.order(), Some(Order::Refuse(false))));
     // And every link of the meeting is in the Network tab, as each end measures it.
     desk.click("Network");
     assert!(!desk.shows(words::MEETING_LINKS), "none told yet");
@@ -1408,6 +1413,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         assert!(desk.shows(none), "{none}");
     }
     assert!(!desk.shows(words::ANOTHER_WAY));
+    assert!(!desk.shows(&words::refused_line(2)));
     let cy = palaver_proto::ParticipantId::from_key_hash([3; 16]);
     let way = |whose: &str, size: &str, by: &[&str], to: &[&str]| WayLine {
         id: cy.clone(),
@@ -1448,6 +1454,9 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
+    // How often it was told no and asked another is said under what it watches.
+    desk.show(|view| view.details.refused = 2);
+    assert!(desk.shows(&words::refused_line(2)));
     desk.click(words::ANOTHER_WAY);
     assert!(matches!(desk.order(), Some(Order::AnotherWay(whose)) if whose == cy));
     let said = words::another_way_said("Cy", Some(("Bo", "Eve")));

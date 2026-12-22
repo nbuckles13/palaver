@@ -499,3 +499,64 @@ fn whoever_watches_knows_every_node_a_picture_has_passed_through_and_is_told_whe
     assert_ne!(was, is);
     assert_eq!(was[was.len() - 2..], is[is.len() - 2..]);
 }
+
+#[test]
+fn when_every_nearer_neighbour_says_no_the_picture_comes_a_longer_way_round() {
+    // Twelve at four links each: some are three links apart.
+    let mut m = gathered(12, 9);
+    assert_eq!(m.link_ceiling(0, 4), Some(4));
+    m.run_for(3 * SECOND);
+    settle(&mut m);
+    // Somebody watches a camera that is not beside it.
+    let mut found = None;
+    for (watcher, of) in (0..12).flat_map(|w| (0..12).map(move |of| (w, of))) {
+        if watcher == of || found.is_some() {
+            continue;
+        }
+        assert!(m.watch(watcher, of, true));
+        m.run_for(Duration::from_millis(300));
+        let alias = m.camera_alias(watcher, of).unwrap();
+        let way = m.way_of(watcher, alias).unwrap();
+        assert!(m.watch(watcher, of, false));
+        m.run_for(Duration::from_millis(300));
+        if way.len() > 2 {
+            found = Some((watcher, of, alias, way.len()));
+        }
+    }
+    let (watcher, of, alias, shortest) = found.unwrap();
+    // Whoever it is taken from is made to refuse, and it is watched afresh: it comes
+    // by another, and when every nearer one has refused, by one that is no nearer.
+    let (mut longest, mut group) = (shortest, 0);
+    let mut refusing = Vec::new();
+    for _ in 0..4 {
+        assert!(m.watch(watcher, of, true));
+        m.run_for(SECOND);
+        let Some(way) = m.way_of(watcher, alias) else {
+            break;
+        };
+        let by = way[way.len() - 2];
+        assert!(
+            !refusing.contains(&by),
+            "{way:?} though {refusing:?} refuse"
+        );
+        let mut once = way.clone();
+        once.sort_unstable();
+        once.dedup();
+        assert_eq!(once.len(), way.len(), "{way:?} comes round to itself");
+        longest = longest.max(way.len());
+        // And the pictures come by it.
+        let frame = format!("by {by}").into_bytes();
+        assert!(m.film(of, group, &[&frame], true));
+        m.run_for(SECOND);
+        assert_eq!(shown(&m, watcher, of).last(), Some(&(group, frame)));
+        group += 1;
+        assert!(m.watch(watcher, of, false));
+        m.run_for(Duration::from_millis(300));
+        if by == of {
+            break;
+        }
+        m.refuse(by, true);
+        refusing.push(by);
+    }
+    assert!(longest > shortest, "{longest} after {refusing:?} refused");
+}

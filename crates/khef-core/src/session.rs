@@ -61,6 +61,13 @@ pub enum CloseCode {
 
 /// Request error codes (section 12.3) this profile sends.
 pub const NOT_SUPPORTED: u64 = 0x3;
+/// Why a khef will not send a track it could.
+///
+/// It has no room to send more; or the track comes to it through whoever asks, and
+/// would come round to itself. Of this profile, above what the draft names. Whoever
+/// is told either asks someone else.
+pub const NO_ROOM: u64 = 0x1_0001;
+pub const WOULD_LOOP: u64 = 0x1_0002;
 pub const UNINTERESTED: u64 = 0x20;
 pub const PREFIX_OVERLAP: u64 = 0x30;
 /// `PUBLISH_DONE` status: the track is no longer being published (section 12.4).

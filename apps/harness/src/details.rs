@@ -90,6 +90,18 @@ pub struct Chosen {
     pub pointed: Option<ParticipantId>,
     /// The column the table of every link is sorted by, and whether from the most.
     meeting_sort: Option<(usize, bool)>,
+    /// What the Lab has this machine do with new requests for pictures.
+    asked_for: AskedFor,
+}
+
+/// What a machine does when asked for pictures it does not send already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AskedFor {
+    /// As the room it has allows.
+    #[default]
+    AsUsual,
+    /// No, whatever room it has: the Lab's doing.
+    Refused,
 }
 
 /// Something this machine has to do in time, whose past the System tab can show.
@@ -129,6 +141,7 @@ pub enum Ask {
     /// And to give everyone so many links at most.
     LinkCeiling(u64),
     Upload(u64),
+    Refuse(bool),
     AnotherWay(ParticipantId),
 }
 
@@ -688,6 +701,8 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         if let Some(moved) = &view.moved {
             ui.label(RichText::new(moved).small().color(ember::QUIET));
         }
+        ui.label(dim(&words::refused_line(view.details.refused)))
+            .on_hover_text(words::REFUSED_SAID);
     }
     let passed: Vec<&WayLine> = ways
         .iter()
@@ -1668,6 +1683,18 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             .small()
             .color(ember::QUIET),
     );
+    let mut refusing = chosen.asked_for == AskedFor::Refused;
+    let refuse = ui
+        .checkbox(&mut refusing, words::REFUSE)
+        .on_hover_text(words::REFUSE_SAID);
+    if refuse.changed() {
+        chosen.asked_for = if refusing {
+            AskedFor::Refused
+        } else {
+            AskedFor::AsUsual
+        };
+        chosen.asked = Some(Ask::Refuse(refusing));
+    }
     if !conducts {
         let why = words::conductor_only(map.conductor());
         ui.label(RichText::new(why).small().color(ember::TEXT));
