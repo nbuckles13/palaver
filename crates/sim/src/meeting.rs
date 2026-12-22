@@ -384,7 +384,7 @@ impl Meeting {
         set
     }
 
-    /// Tell `node` that it may send `upload` kbit/s in all and is sending `sending`.
+    /// Tell `node` that it may send `upload` bit/s in all and is sending `sending`.
     pub fn sending(&mut self, node: NodeId, upload: u64, sending: u64) {
         let now = self.world.now();
         if let Some(member) = self.nodes.get_mut(&node) {
@@ -427,6 +427,14 @@ impl Meeting {
         self.carry_out(node);
         let [was, is] = turned?;
         Some([self.node_of(&was)?, self.node_of(&is)?])
+    }
+
+    /// Whether `node` says `whose` pictures could be taken by another neighbour.
+    #[must_use]
+    pub fn could_turn(&self, node: NodeId, whose: NodeId) -> bool {
+        let whose = Self::id_of(whose);
+        let member = self.nodes.get(&node);
+        member.is_some_and(|member| member.node.could_turn().contains(&whose))
     }
 
     /// How every video track `node` has to do with stands, by node number: the

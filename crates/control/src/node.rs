@@ -186,7 +186,7 @@ pub struct Node<S, V> {
     /// asked of the conductor is made. And how many have been asked.
     nudge: Option<Vec<Edge>>,
     /// What each link has carried of late, and what this node can upload in all, in
-    /// kbit/s: told in the report.
+    /// bit/s: told in the report.
     rates: BTreeMap<ParticipantId, LinkRates>,
     upload: u64,
     /// As conductor: each link on its way out, with the first plan that said so.
@@ -486,7 +486,7 @@ impl<S: Signer, V: Verifier> Node<S, V> {
         self.rates = rates;
     }
 
-    /// Tell the node how much it can upload in all, in kbit/s; nothing for not known.
+    /// Tell the node how much it can upload in all, in bit/s; nothing for not known.
     /// A change is reported at once.
     pub const fn set_upload(&mut self, upload: u64) {
         if upload != self.upload {

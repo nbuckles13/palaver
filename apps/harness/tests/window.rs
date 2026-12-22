@@ -974,9 +974,10 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "up, kbit/s · now 640 · most 640",
         // What is passed on for others has a column of its own.
         "For others",
-        // And so has the room the machine it is to says it has.
-        "Room",
-        "some",
+        // This machine's own upload, and how loaded each it is linked to says it is.
+        "Your upload: light (640 kbit/s, no limit)",
+        "Load",
+        "busy",
         words::LINKS_UNITS,
     ] {
         assert!(desk.shows(cell), "{cell}");
@@ -1289,12 +1290,12 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     desk.click("Lab");
     // What has come to this machine twice is said with the wiring, in the Network tab.
     desk.show(|view| {
-        view.details.twice_sound = (38, 40, 6);
+        view.details.twice_sound = (38_400, 40, 6);
         view.details.twice_pictures = 34_000;
     });
     desk.click("Network");
     assert!(desk.shows(
-        "Sound that comes by a second way: 38 kbit/s, 40% of the sound and 6% of all that arrives"
+        "Sound that comes by a second way: 38.4 kbit/s, 40% of the sound and 6% of all that arrives"
     ));
     assert!(desk.shows("Pictures that came twice: 34 kB"));
     desk.click("Lab");
@@ -1343,15 +1344,15 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     // What this machine sends is shown beside the most it is to send, which is
     // anyone's to set. There is no limit at first, and nothing above that.
     assert!(desk.shows(words::UPLOAD) && desk.shows("none"));
-    assert!(desk.shows(&words::upload_using(0, palaver_sdk::Room::Ample)));
+    assert!(desk.shows(&words::upload_using(0, 0, palaver_sdk::Room::Ample)));
     desk.click(words::MORE);
     assert!(desk.order().is_none(), "nothing is above no limit");
     desk.click(words::LESS);
-    assert!(matches!(desk.order(), Some(Order::Upload(50_000))));
-    desk.show(|view| view.details.upload = 8_000);
+    assert!(matches!(desk.order(), Some(Order::Upload(50_000_000))));
+    desk.show(|view| view.details.upload = 8_000_000);
     assert!(desk.shows("8 Mbit/s"));
     desk.click(words::LESS);
-    assert!(matches!(desk.order(), Some(Order::Upload(5_000))));
+    assert!(matches!(desk.order(), Some(Order::Upload(5_000_000))));
     // It can be made to say no to new pictures whatever room it has, and to stop.
     desk.click(words::REFUSE);
     assert!(matches!(desk.order(), Some(Order::Refuse(true))));
@@ -1366,11 +1367,11 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
             from: String::from("Bo"),
             to: String::from("Cy"),
             rates: palaver_proto::LinkRates {
-                up: span(40, 900, 2_400),
-                others: span(0, 300, 1_500),
-                down: span(30, 70, 110),
+                up: span(40_000, 900_000, 2_400_000),
+                others: span(0, 300_000, 1_500_000),
+                down: span(30_000, 70_000, 110_000),
             },
-            upload: 3_500,
+            upload: 3_500_000,
         }];
     });
     assert!(desk.shows(words::MEETING_LINKS));
@@ -1385,13 +1386,13 @@ fn what_each_can_upload_and_every_link_of_the_meeting_are_in_the_lab() {
     }
     // What is sent is drawn beside each link; a heading clicked sorts the table
     // by its column, numbers from the most, and what is drawn is then that column's.
-    assert!(desk.shows(&words::meeting_bars("Up", 2_400)));
+    assert!(desk.shows(&words::meeting_bars("Up", 2_400_000)));
     desk.click("Down");
-    assert!(desk.shows("Down (falling)") && desk.shows(&words::meeting_bars("Down", 110)));
+    assert!(desk.shows("Down (falling)") && desk.shows(&words::meeting_bars("Down", 110_000)));
     desk.click("Down (falling)");
     assert!(desk.shows("Down (rising)"));
     desk.click("From");
-    assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up", 2_400)));
+    assert!(desk.shows("From (rising)") && desk.shows(&words::meeting_bars("Up", 2_400_000)));
 }
 
 #[test]
@@ -1424,8 +1425,9 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         by: by.iter().map(|name| (*name).into()).collect(),
         via: None,
         to: to.iter().map(|name| (*name).into()).collect(),
-        through: Vec::new(),
+        through: vec![cy.clone(), cy.clone(), cy.clone()],
         path: words::whole_way(Some(&[String::from("Cy"), String::from("Bo")])),
+        can_turn: false,
     };
     desk.show(|view| {
         view.details.ways = vec![
@@ -1435,6 +1437,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
             },
             WayLine {
                 watched: true,
+                can_turn: true,
                 ..way("Cy", "720p", &["Bo", "Eve"], &[])
             },
             way("Fay", "180p", &["Dee"], &["Bo"]),
@@ -1447,7 +1450,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         "360p",
         "Bo, Dee",
         "720p",
-        "Bo, Eve",
+        "2 (changing)",
         "Cy → Bo → you",
         "180p",
         "Fay",

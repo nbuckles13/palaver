@@ -427,14 +427,12 @@ fn size_cell(size: Option<(u32, u32)>) -> String {
     )
 }
 
-/// Draw the details as things stand.
-pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
-    // Nothing here should be wider than the room it is given: what wraps, wraps there,
-    // and the tables are told where it ends.
+/// The names of the pages, to choose one by: drawn above them and apart, so that
+/// they stay where they are while a page is scrolled.
+pub fn tabs(ui: &mut Ui, chosen: &mut Chosen, own: &Own) {
+    // In a drawer too narrow for them in a row, they go on to another.
     ui.set_max_width(ui.available_width());
-    let edge = ui.max_rect().right();
-    ui.data_mut(|data| data.insert_temp(right_edge(), edge));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         // The Lab is marked while anything in it is not as usual: it is kept, and
         // easily forgotten.
         let changed = own
@@ -460,6 +458,15 @@ pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
         }
     });
     ui.separator();
+}
+
+/// Draw the page of the details that is chosen, as things stand.
+pub fn draw(ui: &mut Ui, view: &View, chosen: &mut Chosen, own: &Own) {
+    // Nothing here should be wider than the room it is given: what wraps, wraps there,
+    // and the tables are told where it ends.
+    ui.set_max_width(ui.available_width());
+    let edge = ui.max_rect().right();
+    ui.data_mut(|data| data.insert_temp(right_edge(), edge));
     match chosen.tab {
         Tab::Audio => audio(ui, view, chosen),
         Tab::Video => video(ui, view, chosen, own),
@@ -684,11 +691,15 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             for way in &watched {
                 ui.label(number(words::shortened(&way.whose, 12)));
                 ui.label(number(way.size.as_str()));
-                ui.label(number(names(&way.by)));
+                let hops = words::hops_cell(way.through.len(), way.by.len() > 1);
+                ui.label(number(hops));
                 ui.label(number(way.path.as_str()));
+                // Only where the node says there is another path to take.
+                let button = egui::Button::new(words::ANOTHER_WAY).small();
                 let button = ui
-                    .small_button(words::ANOTHER_WAY)
-                    .on_hover_text(words::ANOTHER_WAY_SAID);
+                    .add_enabled(way.can_turn, button)
+                    .on_hover_text(words::ANOTHER_WAY_SAID)
+                    .on_disabled_hover_text(words::NO_OTHER_WAY);
                 if button.hovered() {
                     chosen.pointed = Some(way.id.clone());
                 }
@@ -909,6 +920,10 @@ fn meeting_map(ui: &mut Ui, view: &View) {
 /// Each link of this machine, and one of them or all together over two minutes.
 fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
+    // How loaded this machine's own upload is, beside what the others say of theirs.
+    let using: u64 = links.iter().map(|link| u64::from(link.up) * 1_000).sum();
+    let own = words::own_upload_line(using, view.details.upload, view.details.room);
+    ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);
     if links.is_empty() {
         ui.label(dim("No links yet."));
         return;
@@ -1052,7 +1067,7 @@ fn meeting_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
 ///
 /// It takes the room its row has left, up to its own width, and is left out when
 /// there is none worth drawing in.
-fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> Option<egui::Response> {
+fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u64) -> Option<egui::Response> {
     let edge: Option<f32> = ui.data(|data| data.get_temp(right_edge()));
     let room = edge.map_or(SPARK_WIDTH, |edge| edge - ui.cursor().left());
     if room < SPARK_LEAST {
@@ -1061,13 +1076,10 @@ fn range_bar(ui: &mut Ui, span: palaver_proto::Span, top: u32) -> Option<egui::R
     let size = Vec2::new(room.min(SPARK_WIDTH), 12.0);
     let (area, cell) = ui.allocate_exact_size(size, Sense::hover());
     let inner = area.shrink(1.0);
-    let at = |value: u32| {
-        let share = f64::from(value) / f64::from(top.max(1));
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a share of a width on the screen"
-        )]
-        let across = share.min(1.0) as f32;
+    let at = |value: u64| {
+        // In thousandths of the scale: fine enough for a bar a few dozen points wide.
+        let share = value.saturating_mul(1_000) / top.max(1);
+        let across = f32::from(u16::try_from(share.min(1_000)).unwrap_or(1_000)) / 1_000.0;
         inner.left() + across * inner.width()
     };
     let middle = inner.center().y;
@@ -1660,7 +1672,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     // What this machine sends now, and the most it is to: a step down or a step up
     // at a press. Anyone may.
     let sent = view.details.links.iter();
-    let using: u64 = sent.map(|link| u64::from(link.up)).sum();
+    let using: u64 = sent.map(|link| u64::from(link.up) * 1_000).sum();
     ui.horizontal(|ui| {
         let now = view.details.upload;
         ui.label(words::UPLOAD).on_hover_text(words::UPLOAD_SAID);
@@ -1679,9 +1691,13 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         }
     });
     ui.label(
-        RichText::new(words::upload_using(using, view.details.room))
-            .small()
-            .color(ember::QUIET),
+        RichText::new(words::upload_using(
+            using,
+            view.details.upload,
+            view.details.room,
+        ))
+        .small()
+        .color(ember::QUIET),
     );
     let mut refusing = chosen.asked_for == AskedFor::Refused;
     let refuse = ui

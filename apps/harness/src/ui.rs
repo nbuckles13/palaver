@@ -2238,35 +2238,7 @@ impl Window {
         // of the start screen, which is of the start screen.)
         let inside = view.stage.in_meeting();
         if self.details != Drawer::Shut && (inside || self.shot.is_none()) {
-            let beside = egui::Frame::new()
-                .fill(ember::PANEL)
-                .inner_margin(egui::Margin::symmetric(16, 20));
-            // In a window that could not grow for them, they leave the meeting some room.
-            // Its edge can be dragged, to give a wide table the room it wants.
-            let most = (ui.available_width() - 240.0).max(200.0);
-            egui::Panel::right("details")
-                .default_size(DETAILS_WIDTH.min(most))
-                .size_range(200.0..=most)
-                .resizable(true)
-                .frame(beside)
-                .show(ui, |ui| {
-                    // Whatever is wider than the room there is can be scrolled to: no
-                    // page of them is ever cut off, however narrow the window.
-                    let room = ui.available_width();
-                    let drawn = egui::ScrollArea::both()
-                        .id_salt("details")
-                        .auto_shrink(false)
-                        .show(ui, |ui| {
-                            // What wraps, wraps at the room there is, not at no end.
-                            ui.set_max_width(room);
-                            if inside {
-                                details::draw(ui, &view, &mut self.chosen, &own);
-                            } else {
-                                details::lab_alone(ui, &own);
-                            }
-                        });
-                    self.details_spill = (drawn.content_size.x - drawn.inner_rect.width()).max(0.0);
-                });
+            self.drawer(ui, &view, &own, inside);
             self.do_what_was_chosen();
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
@@ -2279,6 +2251,43 @@ impl Window {
         self.mind_closing(ui.ctx(), &view);
         self.picture(ui.ctx());
         self.go_in(view.stage);
+    }
+
+    /// The details, beside the meeting (`inside`) or before one: the names of their
+    /// pages, which stay put, over the page chosen, which scrolls.
+    fn drawer(&mut self, ui: &mut Ui, view: &View, own: &details::Own, inside: bool) {
+        let beside = egui::Frame::new()
+            .fill(ember::PANEL)
+            .inner_margin(egui::Margin::symmetric(16, 20));
+        // In a window that could not grow for them, they leave the meeting some room.
+        // Its edge can be dragged, to give a wide table the room it wants.
+        let most = (ui.available_width() - 240.0).max(200.0);
+        egui::Panel::right("details")
+            .default_size(DETAILS_WIDTH.min(most))
+            .size_range(200.0..=most)
+            .resizable(true)
+            .frame(beside)
+            .show(ui, |ui| {
+                // Whatever is wider than the room there is can be scrolled to: no
+                // page of them is ever cut off, however narrow the window.
+                if inside {
+                    details::tabs(ui, &mut self.chosen, own);
+                }
+                let room = ui.available_width();
+                let drawn = egui::ScrollArea::both()
+                    .id_salt("details")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        // What wraps, wraps at the room there is, not at no end.
+                        ui.set_max_width(room);
+                        if inside {
+                            details::draw(ui, view, &mut self.chosen, own);
+                        } else {
+                            details::lab_alone(ui, own);
+                        }
+                    });
+                self.details_spill = (drawn.content_size.x - drawn.inner_rect.width()).max(0.0);
+            });
     }
 
     /// Do what was chosen or asked for in the details as they were last drawn.

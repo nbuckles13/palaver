@@ -836,12 +836,13 @@ pub fn link_ceiling_said(set: Option<u64>) -> String {
 
 /// The most this machine is to upload, set in the Lab; and what it is for.
 pub const UPLOAD: &str = "Upload limit";
-pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. From what is sent against it this machine tells those linked to it how much room it has: some from six tenths, none from nine. With no room, it says no to whoever asks it for pictures it is not sending them already, and they ask another. What it sends already is not yet moved away.";
+pub const UPLOAD_SAID: &str = "The most this machine is to send to the meeting in all, beside what it is sending now. The meeting is told, and it is shown with every link in the Network tab. From what is sent against it this machine tells those linked to it how loaded its upload is: light, busy from six tenths of the limit, full from nine. While full, it says no to whoever asks it for pictures it is not sending them already, and they ask another. What it sends already is not yet moved away.";
 pub const LESS: &str = "Lower";
 pub const MORE: &str = "Higher";
-/// The limits that can be set, in kbit/s. No limit, which is above them all, is 0.
+/// The limits that can be set, in bit/s. No limit, which is above them all, is 0.
 pub const UPLOAD_STEPS: [u64; 10] = [
-    250, 500, 1_000, 2_000, 3_500, 5_000, 8_000, 12_000, 20_000, 50_000,
+    250_000, 500_000, 1_000_000, 2_000_000, 3_500_000, 5_000_000, 8_000_000, 12_000_000,
+    20_000_000, 50_000_000,
 ];
 /// The limit below and the limit above the one set `now`.
 ///
@@ -868,55 +869,94 @@ pub fn upload_steps(now: u64, using: u64) -> (Option<u64>, Option<u64>) {
     let above = UPLOAD_STEPS.iter().find(|step| **step > now).copied();
     (under(now), Some(above.unwrap_or(0)))
 }
-/// A rate of sending, as it is shown; and a limit, where nothing is none.
+/// A bit rate as it is shown, from so many bit/s.
+///
+/// In whichever of bit/s, kbit/s, Mbit/s and Gbit/s leaves a number under a
+/// thousand, with a tenth where the number is under a hundred and the tenth is not
+/// nought.
 #[must_use]
-pub fn rate_shown(kilobits: u64) -> String {
-    match kilobits {
-        n if n < 1000 => format!("{n} kbit/s"),
-        n if n % 1000 < 100 => format!("{} Mbit/s", n / 1000),
-        n => format!("{}.{} Mbit/s", n / 1000, n % 1000 / 100),
+pub fn rate_shown(bits: u64) -> String {
+    let (unit, per) = match bits {
+        n if n < 1_000 => return format!("{n} bit/s"),
+        n if n < 1_000_000 => ("kbit/s", 1_000),
+        n if n < 1_000_000_000 => ("Mbit/s", 1_000_000),
+        _ => ("Gbit/s", 1_000_000_000),
+    };
+    let (whole, tenth) = (bits / per, bits % per * 10 / per);
+    if whole >= 100 || tenth == 0 {
+        format!("{whole} {unit}")
+    } else {
+        format!("{whole}.{tenth} {unit}")
     }
 }
+/// A limit as it is shown, where nothing is none.
 #[must_use]
-pub fn upload_shown(kilobits: u64) -> String {
-    match kilobits {
+pub fn upload_shown(bits: u64) -> String {
+    match bits {
         0 => String::from("none"),
         n => rate_shown(n),
     }
 }
-/// What this machine is sending now, said under its limit.
+/// How loaded a machine's upload is, in a word: what it sends against the most it is
+/// to. (What the code calls the room it has, the other way about.)
 #[must_use]
-pub fn upload_using(kilobits: u64, room: Room) -> String {
-    let room = match room {
-        Room::Ample => "plenty of room",
-        Room::Tight => "some room",
-        Room::Full => "no room",
+pub const fn load_name(room: Room) -> &'static str {
+    match room {
+        Room::Ample => "light",
+        Room::Tight => "busy",
+        Room::Full => "full",
+    }
+}
+/// What this machine is sending now against its limit, and what it says of that.
+#[must_use]
+pub fn upload_using(bits: u64, limit: u64, room: Room) -> String {
+    let (sending, load) = (rate_shown(bits), load_name(room));
+    let against = match limit {
+        0 => format!("{sending}, with no limit"),
+        limit => format!("{sending} of its {} limit", rate_shown(limit)),
     };
     format!(
-        "This machine is sending {} now, and tells the machines linked to it that it has {room}. With none, it refuses new pictures.",
-        rate_shown(kilobits)
+        "This machine is sending {against}: {load}. It tells the machines linked to it, and refuses new pictures while full."
     )
 }
-/// How much room a machine linked to this one says it has, in a cell.
+/// The same in short, over this machine's links.
+#[must_use]
+pub fn own_upload_line(bits: u64, limit: u64, room: Room) -> String {
+    let load = load_name(room);
+    match limit {
+        0 => format!("Your upload: {load} ({}, no limit)", rate_shown(bits)),
+        limit => format!(
+            "Your upload: {load} ({} of {})",
+            rate_shown(bits),
+            rate_shown(limit)
+        ),
+    }
+}
+pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the Load column.";
+/// How loaded the upload of a machine linked to this one is, as it says, in a cell.
 #[must_use]
 pub const fn room_cell(room: Option<Room>) -> &'static str {
     match room {
         None => "—",
-        Some(Room::Ample) => "plenty",
-        Some(Room::Tight) => "some",
-        Some(Room::Full) => "none",
+        Some(room) => load_name(room),
     }
 }
 /// What a press would say.
 #[must_use]
-pub fn upload_to(kilobits: u64) -> String {
-    format!("Set the limit: {}", upload_shown(kilobits))
+pub fn upload_to(bits: u64) -> String {
+    format!("Set the limit: {}", upload_shown(bits))
 }
 
-/// The least, the mean and the most of a rate over the last minute, in one cell.
+/// The least, the mean and the most of a rate over the last minute, in one cell:
+/// from bit/s, in kbit/s, with a tenth while under ten.
 #[must_use]
-pub fn span_cell(least: u32, mean: u32, most: u32) -> String {
-    format!("{least} / {mean} / {most}")
+pub fn span_cell(least: u64, mean: u64, most: u64) -> String {
+    let kilo = |bits: u64| match bits {
+        0 => String::from("0"),
+        n if n < 10_000 => format!("{}.{}", n / 1_000, n % 1_000 / 100),
+        n => (n / 1_000).to_string(),
+    };
+    format!("{} / {} / {}", kilo(least), kilo(mean), kilo(most))
 }
 pub const MEETING_LINKS: &str = "Every link of the meeting, over the last minute";
 /// A heading of that table as it is shown: with which way the table is sorted by it.
@@ -933,15 +973,21 @@ pub const FOLD_OPEN: &str = "Click to open this.";
 pub const SORT_SAID: &str = "Click to sort by this; again for the other way about.";
 /// What the bars beside the table draw, and on what scale.
 #[must_use]
-pub fn meeting_bars(what: &str, top: u32) -> String {
+pub fn meeting_bars(what: &str, top: u64) -> String {
     format!(
-        "The bars draw {what} on a scale from 0 to {top} kbit/s: grey from the least to the most over the minute, the orange mark the mean."
+        "The bars draw {what} on a scale from 0 to {}: grey from the least to the most over the minute, the orange mark the mean.",
+        rate_shown(top)
     )
 }
 /// What a bar says when pointed at.
 #[must_use]
-pub fn meeting_bar_said(from: &str, to: &str, least: u32, mean: u32, most: u32) -> String {
-    format!("{from} to {to}: least {least}, mean {mean}, most {most} kbit/s")
+pub fn meeting_bar_said(from: &str, to: &str, least: u64, mean: u64, most: u64) -> String {
+    format!(
+        "{from} to {to}: least {}, mean {}, most {}",
+        rate_shown(least),
+        rate_shown(mean),
+        rate_shown(most)
+    )
 }
 pub const MEETING_LINKS_UNITS: &str = "Click a heading to sort by it. Least / mean / most, in kbit/s, as the machine in From measures it. What others say is as old as their last word to the meeting: up to half a minute.";
 pub const MEETING_LINK_HEADS: [(&str, &str); 6] = [
@@ -979,8 +1025,8 @@ pub const WAYS_WATCHED_HEADS: [(&str, &str); 5] = [
     ("Whose", "Whose picture it is."),
     ("Size", "Which size of it this machine takes."),
     (
-        "By",
-        "The machine linked to this one that it is taken from. Two while the way changes: the old carries until the new does.",
+        "Hops",
+        "How many links the picture crosses to get here: one when it comes straight from its camera. While the path is changing, the old one carries until the new one does, and this says so.",
     ),
     (
         "Whole way",
@@ -1001,7 +1047,8 @@ pub const WAYS_PASSED_HEADS: [(&str, &str); 4] = [
 pub const NO_WAYS_SENT: &str = "Nobody takes your camera.";
 pub const NO_WAYS_WATCHED: &str = "You watch nobody's pictures.";
 pub const NO_WAYS_PASSED: &str = "You pass nobody's pictures on.";
-pub const ANOTHER_WAY: &str = "Another way";
+pub const ANOTHER_WAY: &str = "Change path";
+pub const NO_OTHER_WAY: &str = "No other machine linked to this one is as near to this person: there is no other path as short.";
 pub const ANOTHER_WAY_SAID: &str = "Takes this person's pictures by another machine that is as near to them, for the sake of seeing it done. The old way carries until the new one does, so the picture should not freeze or stutter.";
 /// Every machine a picture passes through on its way here, the camera's first, in
 /// one cell: `None` while that is not known.
@@ -1031,6 +1078,23 @@ pub fn refused_line(times: u64) -> String {
     format!("Told no by a machine it asked, and asked another: {times} times")
 }
 pub const REFUSED_SAID: &str = "A machine with no room to send more, or one the picture would have come round to, says no to whoever asks it. This machine then asks another linked to it: one as near to the camera if there is one, and otherwise one that is no nearer, by a longer way. The Whole way column says which way each comes now.";
+/// How many links a picture crosses to get here, in a cell.
+///
+/// From how many machines it passes through, this one counted (none where that is
+/// not known), and whether it comes by two neighbours at once, as it does while its
+/// path changes.
+#[must_use]
+pub fn hops_cell(through: usize, changing: bool) -> String {
+    let hops = match through.checked_sub(1) {
+        None => String::from("—"),
+        Some(hops) => hops.to_string(),
+    };
+    if changing {
+        format!("{hops} (changing)")
+    } else {
+        hops
+    }
+}
 /// The machines a picture goes to or comes by, in one cell.
 #[must_use]
 pub fn names_cell(names: &[&str]) -> String {
@@ -1254,8 +1318,8 @@ pub const LINK_HEADS: [(&str, &str); 9] = [
         "What is arriving on the link, in thousands of bits a second, over the last second.",
     ),
     (
-        "Room",
-        "How much more that machine says it can send, against its upload limit: plenty, some or none. It tells only the machines linked to it, and only when it changes.",
+        "Load",
+        "How loaded that machine says its upload is, against its own limit: light, busy from six tenths of it, or full from nine. Of the whole machine, not of this link. It tells only the machines linked to it, and only when it changes.",
     ),
     (
         "2 min",
@@ -1272,9 +1336,10 @@ pub fn idrs_cell(got: u64, asked: u64) -> String {
 /// The sound that comes to this machine again: so many kbit/s, which is so many
 /// hundredths of the sound that arrives, and of all that arrives. And what that means.
 #[must_use]
-pub fn twice_sound_line(rate: u32, of_sound: u32, of_all: u32) -> String {
+pub fn twice_sound_line(bits: u32, of_sound: u32, of_all: u32) -> String {
     format!(
-        "Sound that comes by a second way: {rate} kbit/s, {of_sound}% of the sound and {of_all}% of all that arrives"
+        "Sound that comes by a second way: {}, {of_sound}% of the sound and {of_all}% of all that arrives",
+        rate_shown(u64::from(bits))
     )
 }
 pub const TWICE_SOUND_SAID: &str = "Sound is sent round by every link, so a packet reaches this machine by several ways. The first to come is played and passed on; this is the rest, which are dropped, and how much they are of the sound this machine receives, and of everything it receives: sound, pictures and what keeps the meeting together. It is by design: it is why nobody's sound stops when a machine or a link is lost.";
@@ -1934,32 +1999,60 @@ mod tests {
     #[test]
     fn what_a_machine_can_upload_is_said_a_step_at_a_time() {
         // From no limit, the first press goes under what is being sent.
-        assert_eq!(upload_steps(0, 2_400), (Some(2_000), None));
-        assert_eq!(upload_steps(0, 90), (Some(250), None), "the least there is");
+        assert_eq!(upload_steps(0, 2_400_000), (Some(2_000_000), None));
+        assert_eq!(
+            upload_steps(0, 90),
+            (Some(250_000), None),
+            "the least there is"
+        );
         assert_eq!(
             upload_steps(0, 0),
-            (Some(50_000), None),
+            (Some(50_000_000), None),
             "nothing to go under"
         );
-        assert_eq!(upload_steps(3_500, 9_000), (Some(2_000), Some(5_000)));
-        assert_eq!(upload_steps(250, 0), (None, Some(500)));
         assert_eq!(
-            upload_steps(50_000, 0),
-            (Some(20_000), Some(0)),
+            upload_steps(3_500_000, 9_000_000),
+            (Some(2_000_000), Some(5_000_000))
+        );
+        assert_eq!(upload_steps(250_000, 0), (None, Some(500_000)));
+        assert_eq!(
+            upload_steps(50_000_000, 0),
+            (Some(20_000_000), Some(0)),
             "then none"
         );
         assert_eq!(upload_shown(0), "none");
-        assert_eq!(upload_shown(8_000), "8 Mbit/s");
-        assert_eq!(upload_shown(3_500), "3.5 Mbit/s");
-        assert_eq!(upload_shown(500), "500 kbit/s");
+        assert_eq!(upload_shown(8_000_000), "8 Mbit/s");
+        assert_eq!(upload_shown(3_500_000), "3.5 Mbit/s");
+        assert_eq!(upload_shown(500_000), "500 kbit/s");
+        // A rate is said in the unit that leaves it under a thousand.
+        for (bits, shown) in [
+            (0, "0 bit/s"),
+            (640, "640 bit/s"),
+            (2_340, "2.3 kbit/s"),
+            (12_000, "12 kbit/s"),
+            (969_400, "969 kbit/s"),
+            (99_950_000, "99.9 Mbit/s"),
+            (2_500_000_000, "2.5 Gbit/s"),
+        ] {
+            assert_eq!(rate_shown(bits), shown);
+        }
         assert_eq!(
-            upload_using(2_430, Room::Tight),
-            "This machine is sending 2.4 Mbit/s now, and tells the machines linked to it that it has some room. With none, it refuses new pictures."
+            upload_using(2_430_000, 3_500_000, Room::Tight),
+            "This machine is sending 2.4 Mbit/s of its 3.5 Mbit/s limit: busy. It tells the machines linked to it, and refuses new pictures while full."
+        );
+        assert_eq!(
+            own_upload_line(700_000, 500_000, Room::Full),
+            "Your upload: full (700 kbit/s of 500 kbit/s)"
+        );
+        assert_eq!(
+            own_upload_line(700_000, 0, Room::Ample),
+            "Your upload: light (700 kbit/s, no limit)"
         );
         assert_eq!(room_cell(None), "—");
-        assert_eq!(room_cell(Some(Room::Full)), "none");
-        assert_eq!(upload_to(1_000), "Set the limit: 1 Mbit/s");
-        assert_eq!(span_cell(40, 900, 2_400), "40 / 900 / 2400");
+        assert_eq!(room_cell(Some(Room::Full)), "full");
+        assert_eq!(upload_to(1_000_000), "Set the limit: 1 Mbit/s");
+        assert_eq!(span_cell(40_000, 900_000, 2_400_000), "40 / 900 / 2400");
+        assert_eq!(span_cell(0, 640, 9_400), "0 / 0.6 / 9.4");
     }
 
     #[test]
@@ -2042,8 +2135,8 @@ mod tests {
             ["Seen from outside: not known"]
         );
         assert_eq!(
-            twice_sound_line(38, 40, 6),
-            "Sound that comes by a second way: 38 kbit/s, 40% of the sound and 6% of all that arrives"
+            twice_sound_line(38_400, 40, 6),
+            "Sound that comes by a second way: 38.4 kbit/s, 40% of the sound and 6% of all that arrives"
         );
         assert_eq!(twice_pictures_line(312), "Pictures that came twice: 312 B");
         assert_eq!(
@@ -2101,6 +2194,9 @@ mod tests {
         assert_eq!(map_route_through(&[Some(3), None, Some(0)]), None);
         assert_eq!(map_route_through(&[]), None);
         assert_eq!(whole_way(None), "not known yet");
+        assert_eq!(hops_cell(0, false), "—");
+        assert_eq!(hops_cell(3, false), "2");
+        assert_eq!(hops_cell(2, true), "1 (changing)");
         assert_eq!(whole_way(Some(&[])), "you");
         let names = [String::from("Cy"), String::from("Bo")];
         assert_eq!(whole_way(Some(&names)), "Cy → Bo → you");

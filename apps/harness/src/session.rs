@@ -24,7 +24,7 @@ use palaver_sdk::{
     Call, LEAVE_MOST, LinkGauge, Offer, Options, Participant, Passing, Phase, Room, SEEK_FOR,
     Status, Told, Twice, VideoWay, entry_points,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -61,7 +61,7 @@ pub enum Order {
     HandOver,
     /// As conductor: give everyone so many links at most.
     LinkCeiling(u64),
-    /// Say how much this machine can upload, in kbit/s.
+    /// Say how much this machine can upload, in bit/s.
     Upload(u64),
     /// Say no to whoever asks this machine for pictures, or stop saying so.
     Refuse(bool),
@@ -186,12 +186,12 @@ pub struct Details {
     /// those it passes on.
     pub ways: Vec<WayLine>,
     /// Every link of the meeting as the machine at one end of it measures it, this
-    /// machine's own first; and what this machine says it can upload, in kbit/s.
+    /// machine's own first; and what this machine says it can upload, in bit/s.
     pub meeting_links: Vec<MeetingLink>,
     pub upload: u64,
     /// How much room this machine tells those linked to it that it has.
     pub room: Room,
-    /// The sound that comes to this machine by a second way: in kbit/s, in hundredths
+    /// The sound that comes to this machine by a second way: in bit/s, in hundredths
     /// of the sound that arrives, and in hundredths of all that arrives.
     pub twice_sound: (u32, u32, u32),
     /// The bytes of pictures that have come to this machine twice since it got in.
@@ -405,6 +405,8 @@ struct Gauges {
     told: Vec<Told>,
     /// How every video track this node has to do with stands, when last asked.
     ways: Vec<VideoWay<ParticipantId>>,
+    /// Whose pictures could be taken another way, as the node says.
+    could_turn: BTreeSet<ParticipantId>,
     /// Every name the meeting has had for anyone: whoever is gone is still named.
     names: BTreeMap<ParticipantId, String>,
     /// How many changes of conductor have been noted, and what they were.
@@ -428,6 +430,7 @@ impl Gauges {
         self.twice = participant.control().twice().await;
         self.told = participant.control().told().await;
         self.ways = participant.control().video_ways().await;
+        self.could_turn = participant.control().could_turn().await;
     }
 
     /// Note the changes of conductor `status` has that have not been noted yet, as
@@ -552,6 +555,7 @@ impl Gauges {
             wiring: Wiring::default(),
             told: Vec::new(),
             ways: Vec::new(),
+            could_turn: BTreeSet::new(),
             names: BTreeMap::new(),
             succeeded: 0,
             changes: Vec::new(),
@@ -901,10 +905,13 @@ pub struct WayLine {
     /// in words.
     pub through: Vec<ParticipantId>,
     pub path: String,
+    /// Whether another neighbour could be asked for it, as the node says.
+    pub can_turn: bool,
 }
 
 fn way_lines(
     ways: &[VideoWay<ParticipantId>],
+    could_turn: &BTreeSet<ParticipantId>,
     status: &Status,
     name_of: impl Fn(&ParticipantId) -> String,
 ) -> Vec<WayLine> {
@@ -923,6 +930,7 @@ fn way_lines(
             by: by.map(&name_of).collect(),
             via: way.from.clone(),
             to: way.to.iter().map(&name_of).collect(),
+            can_turn: could_turn.contains(&track.participant),
             through: way.way.clone().unwrap_or_default(),
             path: {
                 let names = way.way.as_ref().map(|way| {
@@ -994,7 +1002,7 @@ impl Wiring {
 }
 
 /// One link of the meeting as the machine `from` measures it over the last minute,
-/// with what that machine says it can upload, in kbit/s.
+/// with what that machine says it can upload, in bit/s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingLink {
     pub from: String,
@@ -1122,7 +1130,7 @@ fn refresh(
         sent: gauges.history.sent(),
         shown: gauges.history.shown(),
         map: Map::of(status, participant.control().me(), name_of, &rewired),
-        ways: way_lines(&gauges.ways, status, name_of),
+        ways: way_lines(&gauges.ways, &gauges.could_turn, status, name_of),
         meeting_links: meeting_links(&gauges.told, name_of),
         upload: gauges.told.first().map_or(0, |own| own.upload),
         room: status.room,
@@ -1190,7 +1198,7 @@ async fn asked_of_the_meeting(participant: &Participant, order: Order, view: &Mu
             let said = rewire(participant).await;
             set(view, |view| view.moved = Some(said));
         }
-        Order::Upload(kilobits) => participant.control().set_upload(kilobits).await,
+        Order::Upload(bits) => participant.control().set_upload(bits).await,
         Order::Refuse(refusing) => participant.control().set_refusing(refusing).await,
         Order::AnotherWay(whose) => {
             let turned = participant.control().take_another_way(whose.clone()).await;
@@ -1607,7 +1615,7 @@ mod tests {
 
     #[test]
     fn every_link_of_the_meeting_is_sorted_by_the_column_asked_for() {
-        let link = |from: &str, to: &str, up: u32, upload: u64| MeetingLink {
+        let link = |from: &str, to: &str, up: u64, upload: u64| MeetingLink {
             from: from.to_owned(),
             to: to.to_owned(),
             rates: LinkRates {

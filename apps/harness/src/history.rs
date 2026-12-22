@@ -560,9 +560,11 @@ impl History {
         }
         let (again, sound) = (self.again.take(), self.sound_arrived.take());
         let of_sound = again.saturating_mul(100).checked_div(sound).unwrap_or(0);
-        let again = kilobits(again, over);
+        // In bit/s: it is often less than a thousand of them.
+        let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
+        let again = count(again.saturating_mul(8_000) / millis);
         let arrives: u32 = self.links.values().map(|link| link.line.down).sum();
-        let of_all = again.saturating_mul(100).checked_div(arrives).unwrap_or(0);
+        let of_all = (again / 10).checked_div(arrives).unwrap_or(0);
         self.again_now = (again, count(of_sound.min(100)), of_all.min(100));
     }
 
@@ -614,7 +616,7 @@ impl History {
         self.sound_arrived.now = of;
     }
 
-    /// The sound that came by a second way: in kbit/s, in hundredths of the sound
+    /// The sound that came by a second way: in bit/s, in hundredths of the sound
     /// that arrives, and in hundredths of all that arrives by every connection.
     #[must_use]
     pub const fn again(&self) -> (u32, u32, u32) {
@@ -799,7 +801,7 @@ mod tests {
         history.note(seconds(1), ms(0), ms(0), vec![], vec![arrived(165_000)]);
         // Of a million bits that arrived in the second, a hundred thousand were sound
         // that had come already: a quarter of the sound.
-        assert_eq!(history.again(), (100, 25, 10));
+        assert_eq!(history.again(), (100_000, 25, 10));
     }
 
     #[test]

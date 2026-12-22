@@ -1,5 +1,5 @@
 //! What a link has carried over the last minute: the least, the mean and the most of
-//! its bit rates, from its byte counts taken a second apart.
+//! its bit rates in bit/s, from its byte counts taken a second apart.
 
 use palaver_proto::{LinkRates, Span};
 use std::collections::VecDeque;
@@ -13,8 +13,8 @@ pub const REMEMBERED: usize = 60;
 pub struct Minute {
     /// Bytes sent, of them passed on for others, and received, when last taken.
     taken: Option<[u64; 3]>,
-    /// The same three as rates in kbit/s, for each stretch between two takings.
-    past: VecDeque<[u32; 3]>,
+    /// The same three as rates in bit/s, for each stretch between two takings.
+    past: VecDeque<[u64; 3]>,
 }
 
 impl Minute {
@@ -27,7 +27,7 @@ impl Minute {
             let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
             let rate = |n: usize| {
                 let bytes = now[n].saturating_sub(was[n]);
-                u32::try_from(bytes.saturating_mul(8) / millis).unwrap_or(u32::MAX)
+                bytes.saturating_mul(8_000) / millis
             };
             if self.past.len() == REMEMBERED {
                 self.past.pop_front();
@@ -36,13 +36,13 @@ impl Minute {
         }
     }
 
-    /// What was sent over the last `takings` of them, as a mean in kbit/s: nothing
+    /// What was sent over the last `takings` of them, as a mean in bit/s: nothing
     /// before there is any.
     #[must_use]
     pub fn sending(&self, takings: usize) -> u64 {
         let last = self.past.iter().rev().take(takings);
         let (sum, count) = last.fold((0u64, 0u64), |(sum, count), rates| {
-            (sum.saturating_add(u64::from(rates[0])), count + 1)
+            (sum.saturating_add(rates[0]), count + 1)
         });
         sum.checked_div(count).unwrap_or(0)
     }
@@ -53,10 +53,10 @@ impl Minute {
         let count = u64::try_from(self.past.len()).ok().filter(|n| *n > 0)?;
         let span = |n: usize| {
             let all = self.past.iter().map(|rates| rates[n]);
-            let sum: u64 = all.clone().map(u64::from).sum();
+            let sum: u64 = all.clone().sum();
             Span {
                 least: all.clone().min().unwrap_or(0),
-                mean: u32::try_from(sum / count).unwrap_or(u32::MAX),
+                mean: sum / count,
                 most: all.max().unwrap_or(0),
             }
         };
@@ -85,9 +85,9 @@ mod tests {
         minute.note(1_500_000, 625_000, 50_000, SECOND);
         let rates = minute.rates().unwrap();
         let span = |least, mean, most| Span { least, mean, most };
-        assert_eq!(rates.up, span(1_000, 2_000, 3_000));
-        assert_eq!(rates.others, span(0, 500, 1_000));
-        assert_eq!(rates.down, span(200, 200, 200));
+        assert_eq!(rates.up, span(1_000_000, 2_000_000, 3_000_000));
+        assert_eq!(rates.others, span(0, 500_000, 1_000_000));
+        assert_eq!(rates.down, span(200_000, 200_000, 200_000));
     }
 
     #[test]
@@ -99,7 +99,7 @@ mod tests {
             minute.note(1_000_000 + second * 125, 0, 0, SECOND);
         }
         // The second that carried eight megabits is forgotten.
-        assert_eq!(minute.rates().unwrap().up.most, 1);
+        assert_eq!(minute.rates().unwrap().up.most, 1_000);
         // A link that came up again counts from nothing: no rate out of the difference.
         minute.note(10, 0, 0, SECOND);
         assert_eq!(minute.rates().unwrap().up.least, 0);
