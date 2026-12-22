@@ -423,7 +423,11 @@ fn a_watcher_takes_a_picture_by_another_neighbour_when_asked_and_loses_no_frame(
         for of in (0..12).filter(|of| *of != watcher) {
             assert!(m.watch(watcher, of, true));
             m.run_for(Duration::from_millis(300));
-            if let Some([was, is]) = m.another_way(watcher, of) {
+            // Whether there is another is known before it is asked for.
+            let could = m.could_turn(watcher, of);
+            let turned = m.another_way(watcher, of);
+            assert_eq!(could, turned.is_some(), "{watcher} of {of}");
+            if let Some([was, is]) = turned {
                 found = Some((watcher, of, was, is));
                 break 'pairs;
             }

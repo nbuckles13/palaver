@@ -106,7 +106,7 @@ struct LinkInfo {
     since: Timestamp,
 }
 
-/// The room a node has that may send `upload` kbit/s in all (nothing for no limit)
+/// The room a node has that may send `upload` bit/s in all (nothing for no limit)
 /// and sends `sending`, when it last said `was`.
 ///
 /// None from nine tenths of what it may send and some from six; and less is said
@@ -185,7 +185,7 @@ pub struct Node<S, V> {
     /// For a node of the meeting, a neighbour the way to it is not to go by while
     /// there is another as short: asked for from the Lab, to see a way turn.
     avoided: BTreeMap<ParticipantId, ParticipantId>,
-    /// The most this node is to send in all and what it sends now, in kbit/s: what
+    /// The most this node is to send in all and what it sends now, in bit/s: what
     /// its word to its neighbours of the room it has is made of.
     upload: u64,
     sending: u64,
@@ -450,14 +450,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.control.set_rates(rates);
     }
 
-    /// How much this node can upload in all, in kbit/s; nothing for not known.
+    /// How much this node can upload in all, in bit/s; nothing for not known.
     pub fn set_upload(&mut self, upload: u64, now: Timestamp) {
         self.control.set_upload(upload);
         self.upload = upload;
         self.say_room(now);
     }
 
-    /// How much this node is sending in all now, in kbit/s. With what it can upload,
+    /// How much this node is sending in all now, in bit/s. With what it can upload,
     /// it is what the node tells its neighbours of the room it has: see [`room`].
     pub fn set_sending(&mut self, sending: u64, now: Timestamp) {
         self.sending = sending;
@@ -1078,6 +1078,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         &self,
         overlay: &[Edge],
         me: &ParticipantId,
+        avoided: &BTreeMap<ParticipantId, ParticipantId>,
     ) -> (
         BTreeMap<ParticipantId, ParticipantId>,
         BTreeSet<ParticipantId>,
@@ -1123,7 +1124,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 let kept = nearer.iter().copied().filter(|near| *near != avoid);
                 kept.collect()
             };
-            let nearer = match self.avoided.get(*to).map(others) {
+            let nearer = match avoided.get(*to).map(others) {
                 Some(others) if !others.is_empty() => others,
                 _ => nearer,
             };
@@ -1165,6 +1166,40 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             }
         }
         (hops, round)
+    }
+
+    /// The links pictures may go by: the plan's; and for a node that is leaving,
+    /// which is not of the plan's graph, those on their way out as well, so that
+    /// what crossed it goes on crossing it until the plan names none.
+    fn links_for_pictures(&self, plan: &Plan, me: &ParticipantId) -> Vec<Edge> {
+        let mut links = plan.audio_overlay.clone();
+        if plan.member(me, &self.verifier).is_none() {
+            links.extend(plan.audio_retiring.iter().cloned());
+        }
+        links
+    }
+
+    /// The nodes whose pictures could be taken by another neighbour than now: for
+    /// whom [`Node::take_another_way`] would find one. Worked out as that would,
+    /// without doing it.
+    #[must_use]
+    pub fn could_turn(&self) -> BTreeSet<ParticipantId> {
+        let Some(plan) = self.control.plan() else {
+            return BTreeSet::new();
+        };
+        if !matches!(self.state, State::In(_)) {
+            return BTreeSet::new();
+        }
+        let me = self.control.me();
+        let links = self.links_for_pictures(plan, me);
+        let other = |(to, was): (&ParticipantId, &ParticipantId)| {
+            let mut avoided = self.avoided.clone();
+            avoided.insert(to.clone(), was.clone());
+            let (hops, _) = self.first_hops(&links, me, &avoided);
+            hops.get(to).is_some_and(|is| is != was)
+        };
+        let ways = self.ways.iter().filter(|way| other(*way));
+        ways.map(|(to, _)| to.clone()).collect()
     }
 
     /// Whether `near` has said no to `to`'s pictures of late.
@@ -1273,13 +1308,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     ) {
         // A node that is leaving is not of the tree: what crossed it goes on crossing
         // it by the links on their way out, until the plan names none.
-        let (hops, round) = if plan.member(me, &self.verifier).is_some() {
-            self.first_hops(&plan.audio_overlay, me)
-        } else {
-            let mut ways = plan.audio_overlay.clone();
-            ways.extend(plan.audio_retiring.iter().cloned());
-            self.first_hops(&ways, me)
-        };
+        let links = self.links_for_pictures(plan, me);
+        let (hops, round) = self.first_hops(&links, me, &self.avoided);
         let mut video = VideoPlan::default();
         let mut listed = Vec::new();
         for member in &plan.roster {

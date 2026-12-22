@@ -39,15 +39,16 @@ const LINK_RTT_MS: u64 = 4;
 const LINK_HIDDEN: u64 = 6;
 const LINK_AUDIO: u64 = 8;
 const LINK_PICTURES: u64 = 10;
-const LINK_RATES: u64 = 11;
-const UPLOAD: u64 = 10;
+// 11 in a link and 10 in a report were these two in kbit/s, and are not used again.
+const LINK_RATES: u64 = 13;
+const UPLOAD: u64 = 12;
 
-/// The least, the mean and the most of a bit rate over the last minute, in kbit/s.
+/// The least, the mean and the most of a bit rate over the last minute, in bit/s.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Span {
-    pub least: u32,
-    pub mean: u32,
-    pub most: u32,
+    pub least: u64,
+    pub mean: u64,
+    pub most: u64,
 }
 
 /// What a link has carried over the last minute, as the node at this end measures it.
@@ -71,7 +72,7 @@ impl LinkRates {
         let mut field = 2;
         for span in self.spans() {
             for value in [span.least, span.mean, span.most] {
-                w.int(field, u64::from(value));
+                w.int(field, value);
                 field += 2;
             }
         }
@@ -79,7 +80,7 @@ impl LinkRates {
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let mut values = [0u32; 9];
+        let mut values = [0u64; 9];
         for pair in fields(bytes) {
             let pair = pair?;
             if let Value::Int(v) = pair.value
@@ -89,7 +90,7 @@ impl LinkRates {
                     .and_then(|n| n.checked_sub(1))
                     .and_then(|n| values.get_mut(n))
             {
-                *slot = u32::try_from(v).unwrap_or(u32::MAX);
+                *slot = v;
             }
         }
         let span = |first: usize| Span {
@@ -168,7 +169,7 @@ pub struct Report {
     /// It is leaving the meeting: it offers nothing more, and passes on what crosses
     /// it only until the meeting is wired round it. Nobody looks for it once it is gone.
     pub leaving: bool,
-    /// How much the node can send to the meeting in all, in kbit/s: what its user's
+    /// How much the node can send to the meeting in all, in bit/s: what its user's
     /// connection carries upward. Nothing where it has not been said.
     pub upload: u64,
 }

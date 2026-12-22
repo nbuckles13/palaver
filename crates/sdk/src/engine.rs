@@ -156,7 +156,7 @@ pub struct Status {
 
 /// What one node says of itself to the meeting.
 ///
-/// How much it can upload in all, in kbit/s (nothing for not said), and what each of
+/// How much it can upload in all, in bit/s (nothing for not said), and what each of
 /// its links has carried over the last minute, by the peer. A link it has not
 /// measured yet is not listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,6 +267,7 @@ enum Command {
     Upload(u64),
     Refusing(bool),
     Ways(oneshot::Sender<Vec<VideoWay<ParticipantId>>>),
+    CouldTurn(oneshot::Sender<BTreeSet<ParticipantId>>),
     AnotherWay(ParticipantId, oneshot::Sender<Option<[ParticipantId; 2]>>),
     Told(oneshot::Sender<Vec<Told>>),
     Twice(oneshot::Sender<Twice>),
@@ -643,6 +644,21 @@ impl Controller {
         answered.await.unwrap_or_default()
     }
 
+    /// Whose pictures could be taken by another neighbour than they are now: for
+    /// whom [`Controller::take_another_way`] would find one.
+    pub async fn could_turn(&self) -> BTreeSet<ParticipantId> {
+        let (answer, answered) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::CouldTurn(answer))
+            .await
+            .is_err()
+        {
+            return BTreeSet::new();
+        }
+        answered.await.unwrap_or_default()
+    }
+
     /// Take the pictures of `whose` by another neighbour that is as near to them,
     /// for the sake of doing it; nothing is lost on the way. Says by whom they came
     /// and by whom they come now, or `None` if there is no other.
@@ -653,7 +669,7 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
-    /// Say how much this node can upload in all, in kbit/s; nothing for not known.
+    /// Say how much this node can upload in all, in bit/s; nothing for not known.
     /// The meeting is told in its next report.
     pub async fn set_upload(&self, upload: u64) {
         let _ = self.commands.send(Command::Upload(upload)).await;
@@ -1003,6 +1019,9 @@ impl<E: Endpoint> Run<E> {
             Command::Refusing(refusing) => self.node.set_refusing(refusing),
             Command::Ways(answer) => {
                 let _ = answer.send(self.node.video_ways());
+            }
+            Command::CouldTurn(answer) => {
+                let _ = answer.send(self.node.could_turn());
             }
             Command::AnotherWay(whose, answer) => {
                 let _ = answer.send(self.node.take_another_way(&whose, now));
