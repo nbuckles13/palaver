@@ -1309,6 +1309,9 @@ fn only_whoever_conducts_can_have_someone_moved_in_the_wiring() {
     assert!(!desk.shows(&words::conductor_only(Some("Bo"))));
     desk.click(words::REWIRE);
     assert!(matches!(desk.order(), Some(Order::Rewire)));
+    // And to wire the whole meeting afresh.
+    desk.click(words::WIRE_AFRESH);
+    assert!(matches!(desk.order(), Some(Order::WireAfresh)));
     let said = words::rewired_said("Cy", "Bo", "Ana");
     assert_eq!(
         said,

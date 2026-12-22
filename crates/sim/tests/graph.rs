@@ -280,3 +280,39 @@ fn a_khef_tells_its_neighbours_how_much_room_it_has_and_nobody_farther() {
     m.run_for(Duration::from_millis(200));
     short(&m, Room::Tight);
 }
+
+#[test]
+fn a_meeting_rewired_by_hand_is_wired_afresh_when_asked_and_nobody_loses_a_frame() {
+    let mut m = gathered(12, 5);
+    rest(&mut m, 30 * SECOND);
+    let wiring = |m: &Meeting| -> BTreeSet<(u32, u32)> {
+        let links = (0..12).flat_map(|node| m.links_of(node).into_iter().map(move |to| (node, to)));
+        links.filter(|(a, b)| a < b).collect()
+    };
+    assert!(!m.wire_afresh(4), "only the conductor can");
+    // Rewired by hand a few times.
+    let mut frame = 0;
+    for _ in 0..3 {
+        talk(&mut m, 7, &mut frame, 25);
+        assert!(m.rewire(0).is_some());
+        talk(&mut m, 7, &mut frame, 50);
+        rest(&mut m, 30 * SECOND);
+    }
+    // Each plan keeps what it can of the last, so it stays as it was left: until it
+    // is wired afresh, which draws the graph the rule would for these twelve from
+    // nothing (by how near each is to each as measured now, so not always the same
+    // one), within the links each may have.
+    let by_hand = wiring(&m);
+    talk(&mut m, 7, &mut frame, 25);
+    assert!(m.wire_afresh(0));
+    talk(&mut m, 7, &mut frame, 100);
+    rest(&mut m, 30 * SECOND);
+    assert_ne!(wiring(&m), by_hand);
+    let (fewest, most) = spread(&m);
+    assert!(fewest >= 2 && most <= 5, "{fewest} to {most} links");
+    m.run_for(Duration::from_millis(300));
+    let all: Vec<u64> = (0..frame).collect();
+    for node in (0..12).filter(|node| *node != 7) {
+        assert_eq!(heard(&m, node, 7), all, "{node}");
+    }
+}

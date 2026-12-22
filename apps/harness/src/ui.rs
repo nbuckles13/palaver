@@ -2308,6 +2308,7 @@ impl Window {
                 crate::check::try_speaker(self.bench.devices().speaker);
             }
             Some(details::Ask::Rewire) => self.session.order(Order::Rewire),
+            Some(details::Ask::WireAfresh) => self.session.order(Order::WireAfresh),
             Some(details::Ask::HandOver) => self.session.order(Order::HandOver),
             Some(details::Ask::AnotherWay(whose)) => {
                 self.session.order(Order::AnotherWay(whose));

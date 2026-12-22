@@ -823,6 +823,10 @@ everything working:
    link". (Done. With it: the control logic rests between a poll that found nothing
    to do and the next thing put to it, since a denser graph brings each report by
    more ways; and a way for pictures is kept while it is still among the shortest.)
+   (Since, 2026-12-22: "Wire afresh" beside it. Each plan is drawn from the graph of
+   the last and keeps what it can, so a meeting rewired by hand, or grown as people
+   came and went, stays in a shape the rule would not choose today; this has the
+   conductor draw the next from nothing, links added before any is given up.)
 3a. What the app shows of it. (Done: what came twice is told apart for sound, where
    it is by design, and pictures; each link in the Lab's network page says how much
    of what it sends is passed on for others, and the bot prints the same; and
