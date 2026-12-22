@@ -37,7 +37,7 @@ use crate::{Event, StreamId};
 use palaver_moq_wire::{
     FullTrackName, ObjectPrefix, PrefixBody, Reader, SubgroupHeader, SubgroupWriter,
 };
-use palaver_proto::Timestamp;
+use palaver_proto::{ParticipantId, Timestamp};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
@@ -115,6 +115,9 @@ pub struct VideoWay<N> {
     pub leaving: Option<N>,
     /// The neighbours that asked for it here.
     pub to: Vec<N>,
+    /// Every khef it has passed through, from the one whose camera it is to this
+    /// one: `None` while the neighbour it is taken from has not said.
+    pub way: Option<Vec<ParticipantId>>,
 }
 
 /// What a group being passed on is a copy of.
@@ -552,6 +555,20 @@ impl<N: PartialEq> Watched<N> {
     }
 }
 
+impl<N: Ord> Watched<N> {
+    /// Whether `peer` asked for the track here.
+    pub(super) fn sent_to(&self, peer: &N) -> bool {
+        self.links.contains_key(peer)
+    }
+
+    /// The neighbour the track is asked of, and the one it still comes from while
+    /// the way to it changes.
+    pub(super) fn taken_from(&self) -> (Option<&N>, Option<&N>) {
+        let is = self.upstream.as_ref().map(|(peer, _)| peer);
+        (is, self.leaving.as_ref().map(|(peer, _)| peer))
+    }
+}
+
 impl<N> Watched<N> {
     /// The group that would be new to someone who has none of those begun so far: what a
     /// request for a key frame names. Zero if no group has been seen.
@@ -589,6 +606,7 @@ impl<N: Ord + Clone> Khef<N> {
             // Only what has none of the track on its way needs a group to begin.
             self.feed(alias, false, now);
         }
+        self.tell(now);
     }
 
     /// Every video track this khef has to do with: its own that someone takes, those
@@ -604,6 +622,7 @@ impl<N: Ord + Clone> Khef<N> {
                 from: watched.upstream.as_ref().map(|(peer, _)| peer.clone()),
                 leaving: watched.leaving.as_ref().map(|(peer, _)| peer.clone()),
                 to: watched.links.keys().cloned().collect(),
+                way: self.way_of(*alias),
             }
         });
         ways.filter(|way| way.client || !way.to.is_empty())

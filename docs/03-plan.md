@@ -886,6 +886,10 @@ everything working:
      a khef in the middle turns, by hand or because it is short: those behind it
      would go on believing the old way, the map would draw it, and a khef asked by
      one that is, unknown to it, on its own way would say yes.)
+     (Done, of knowing the way: the word of step 8 carries it for each track sent
+     over the link, each khef adds itself and tells those behind it when it changes,
+     the Video tab says the whole way of each picture watched and the map draws it.
+     Nobody refuses anything by it yet.)
    - No count of hops is kept by default: a longer way that holds is better than a
      shorter that does not, sound does not go by these ways, and a khef that takes
      a request only with room to spare is limit enough to what a long way costs

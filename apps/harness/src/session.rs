@@ -892,6 +892,11 @@ pub struct WayLine {
     pub via: Option<ParticipantId>,
     /// The neighbours it goes to from here.
     pub to: Vec<String>,
+    /// Every machine it has passed through, from the one whose camera it is to this
+    /// one, as each said to the next: empty while that is not known. And the same
+    /// in words.
+    pub through: Vec<ParticipantId>,
+    pub path: String,
 }
 
 fn way_lines(
@@ -914,6 +919,14 @@ fn way_lines(
             by: by.map(&name_of).collect(),
             via: way.from.clone(),
             to: way.to.iter().map(&name_of).collect(),
+            through: way.way.clone().unwrap_or_default(),
+            path: {
+                let names = way.way.as_ref().map(|way| {
+                    let but_here = way.split_last().map_or(&[][..], |(_, rest)| rest);
+                    but_here.iter().map(&name_of).collect::<Vec<String>>()
+                });
+                crate::words::whole_way(names.as_deref())
+            },
         })
     });
     lines.collect()

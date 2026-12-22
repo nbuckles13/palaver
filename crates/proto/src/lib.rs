@@ -24,4 +24,4 @@ pub use sensitive::{Redacted, Secret};
 pub use sign::{PublicKey, SIGNATURE_BYTES, Signature, Signer, Verifier};
 pub use ticket::{EntryPoint, MAX_ENTRY_POINTS, SECRET_BYTES, Ticket, TicketError};
 pub use time::Timestamp;
-pub use word::{Room, Word};
+pub use word::{MAX_HOPS, Room, Way, Word};

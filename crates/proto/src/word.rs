@@ -5,10 +5,58 @@
 //! it stands; a report goes round the whole meeting. A word is sent on the link when
 //! it changes, is not signed (the link says who it is from) and is not passed on.
 
-use crate::fields::{DecodeError, Writer, fields};
+use crate::ParticipantId;
+use crate::fields::{DecodeError, Writer, fields, push};
 use palaver_moq_wire::Value;
 
 const ROOM: u64 = 2;
+const WAY: u64 = 3;
+const WAY_THROUGH: u64 = 1;
+const WAY_ALIAS: u64 = 2;
+
+/// The most khefs a way may name: far more than any track passes through.
+pub const MAX_HOPS: usize = 64;
+
+/// The way one track comes to the khef that says so: every khef it has passed
+/// through, from the one whose camera it is to the one that says so, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Way {
+    /// The track, by the alias the plan gives it.
+    pub alias: u64,
+    pub through: Vec<ParticipantId>,
+}
+
+impl Way {
+    fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.int(WAY_ALIAS, self.alias);
+        for khef in &self.through {
+            w.bytes(WAY_THROUGH, khef.as_bytes());
+        }
+        w.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let (mut alias, mut through) = (None, Vec::new());
+        for pair in fields(bytes) {
+            let pair = pair?;
+            match (pair.ty, pair.value) {
+                (WAY_ALIAS, Value::Int(v)) => alias = Some(v),
+                (WAY_THROUGH, Value::Bytes(b)) => {
+                    if through.len() >= MAX_HOPS {
+                        return Err(DecodeError::Invalid("way"));
+                    }
+                    through.push(ParticipantId::new(b).ok_or(DecodeError::Invalid("way"))?);
+                }
+                _ => {}
+            }
+        }
+        Ok(Self {
+            alias: alias.ok_or(DecodeError::Missing("way alias"))?,
+            through,
+        })
+    }
+}
 
 /// How much more a khef can send, against the most it is to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -23,9 +71,12 @@ pub enum Room {
 }
 
 /// What a khef says to a neighbour of how it stands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Word {
     pub room: Room,
+    /// For each track the khef sends over this link, the way it comes: left out
+    /// while the khef does not know it.
+    pub ways: Vec<Way>,
 }
 
 impl Word {
@@ -40,6 +91,10 @@ impl Word {
                 Room::Full => 2,
             },
         );
+        let ways: Vec<Vec<u8>> = self.ways.iter().map(Way::encode).collect();
+        for way in &ways {
+            w.bytes(WAY, way);
+        }
         w.finish()
     }
 
@@ -48,17 +103,21 @@ impl Word {
     ///
     /// # Errors
     ///
-    /// When the bytes are not well-formed fields.
+    /// When the bytes are not well-formed fields, or a way is longer than any is.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut word = Self::default();
         for pair in fields(bytes) {
             let pair = pair?;
-            if let (ROOM, Value::Int(room)) = (pair.ty, pair.value) {
-                word.room = match room {
-                    0 => Room::Ample,
-                    1 => Room::Tight,
-                    _ => Room::Full,
-                };
+            match (pair.ty, pair.value) {
+                (ROOM, Value::Int(room)) => {
+                    word.room = match room {
+                        0 => Room::Ample,
+                        1 => Room::Tight,
+                        _ => Room::Full,
+                    };
+                }
+                (WAY, Value::Bytes(way)) => push(&mut word.ways, Way::decode(way)?, "ways")?,
+                _ => {}
             }
         }
         Ok(word)
@@ -71,8 +130,19 @@ mod tests {
 
     #[test]
     fn a_word_is_read_as_it_was_written_and_what_is_not_known_is_passed_over() {
+        let id = |seed: u8| ParticipantId::new(&[seed; 16]).unwrap();
         for room in [Room::Ample, Room::Tight, Room::Full] {
-            let word = Word { room };
+            let ways = vec![
+                Way {
+                    alias: 7,
+                    through: vec![id(1), id(2), id(3)],
+                },
+                Way {
+                    alias: 9,
+                    through: vec![id(4)],
+                },
+            ];
+            let word = Word { room, ways };
             assert_eq!(Word::decode(&word.encode()), Ok(word));
         }
         assert_eq!(Word::decode(&[]), Ok(Word::default()));
@@ -81,7 +151,24 @@ mod tests {
         w.int(ROOM, 9);
         w.int(40, 1);
         w.bytes(41, b"later");
-        assert_eq!(Word::decode(&w.finish()), Ok(Word { room: Room::Full }));
+        let later = Word {
+            room: Room::Full,
+            ways: Vec::new(),
+        };
+        assert_eq!(Word::decode(&w.finish()), Ok(later));
+        // A way longer than any is, is not taken.
+        let long = Way {
+            alias: 1,
+            through: vec![id(1); MAX_HOPS + 1],
+        };
+        let word = Word {
+            room: Room::Ample,
+            ways: vec![long],
+        };
+        assert_eq!(
+            Word::decode(&word.encode()),
+            Err(DecodeError::Invalid("way"))
+        );
         assert_eq!(Word::decode(&[0xff]), Err(DecodeError::Malformed));
     }
 }

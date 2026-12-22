@@ -672,6 +672,7 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
                 ui.label(number(words::shortened(&way.whose, 12)));
                 ui.label(number(way.size.as_str()));
                 ui.label(number(names(&way.by)));
+                ui.label(number(way.path.as_str()));
                 let button = ui
                     .small_button(words::ANOTHER_WAY)
                     .on_hover_text(words::ANOTHER_WAY_SAID);
