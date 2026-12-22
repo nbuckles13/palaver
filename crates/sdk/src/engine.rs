@@ -262,6 +262,7 @@ enum Command {
     Stop,
     Links(oneshot::Sender<Vec<LinkGauge>>),
     Rewire(oneshot::Sender<Option<[ParticipantId; 3]>>),
+    WireAfresh(oneshot::Sender<bool>),
     HandOver(oneshot::Sender<Option<ParticipantId>>),
     LinkCeiling(u64, oneshot::Sender<Option<u64>>),
     Upload(u64),
@@ -724,6 +725,23 @@ impl Controller {
         answered.await.ok().flatten()
     }
 
+    /// As conductor: wire the meeting afresh, as the rule would wire those here now
+    /// from nothing, in place of keeping what it can of the graph as it is. Links
+    /// are added before any is given up. Says whether it will: not if this node
+    /// does not conduct, or a change is still under way.
+    pub async fn wire_afresh(&self) -> bool {
+        let (answer, answered) = oneshot::channel();
+        if self
+            .commands
+            .send(Command::WireAfresh(answer))
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        answered.await.unwrap_or(false)
+    }
+
     /// As conductor: ask the first successor to conduct in this node's place. Nothing
     /// of the wiring changes. Says whom; `None` if this node does not conduct, or
     /// conducts a meeting with nobody to hand it to.
@@ -1006,6 +1024,7 @@ impl<E: Endpoint> Run<E> {
             Command::Twice(answer) => {
                 let _ = answer.send(self.node.twice());
             }
+            Command::WireAfresh(answer) => drop(answer.send(self.node.wire_afresh(now))),
             Command::Rewire(answer) => {
                 let _ = answer.send(self.node.rewire(now));
             }

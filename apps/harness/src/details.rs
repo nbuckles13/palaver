@@ -136,6 +136,8 @@ pub enum Ask {
     TrySpeaker,
     /// Of whoever conducts, in the Lab: to put another link in the place of one.
     Rewire,
+    /// And to wire the meeting afresh, as it would from nothing.
+    WireAfresh,
     /// And to have whoever is next conduct in its place.
     HandOver,
     /// And to give everyone so many links at most.
@@ -1635,6 +1637,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     ui.horizontal_wrapped(|ui| {
         let asks = [
             (words::REWIRE, words::REWIRE_SAID, Ask::Rewire),
+            (words::WIRE_AFRESH, words::WIRE_AFRESH_SAID, Ask::WireAfresh),
             (words::HAND_OVER, words::HAND_OVER_SAID, Ask::HandOver),
         ];
         for (label, said, ask) in asks {

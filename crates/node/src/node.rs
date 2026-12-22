@@ -354,6 +354,17 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         rewired
     }
 
+    /// As conductor: wire the meeting afresh, as the rule would from nothing. See
+    /// [`palaver_control::Node::wire_afresh`].
+    pub fn wire_afresh(&mut self, now: Timestamp) -> bool {
+        if !matches!(self.state, State::In(_)) {
+            return false;
+        }
+        let will = self.control.wire_afresh();
+        self.service(now);
+        will
+    }
+
     /// Take the pictures of `whose` by another neighbour, for the sake of doing it:
     /// one from which they are as few links away. The old way carries until the new
     /// one does, and nothing is lost. Says by whom they came and by whom they come
