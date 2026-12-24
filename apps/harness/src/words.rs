@@ -67,7 +67,7 @@ pub const LAB_BUTTON_SAID: &str =
 pub const REWIRE: &str = "Rewire a link";
 pub const REWIRE_SAID: &str = "Gives someone a link to somebody it had none to, and takes one of its others away, for the sake of it. Nobody should hear or see a thing: watch the Map.";
 pub const WIRE_AFRESH: &str = "Wire afresh";
-pub const WIRE_AFRESH_SAID: &str = "Has the conductor wire the meeting as it would from nothing, for those here now. Each new plan otherwise keeps what it can of the links as they are, so a meeting rewired by hand, or one that grew as people came and went, stays in a shape the conductor would not choose today. Links are added before any is given up: nobody should hear or see a thing.";
+pub const WIRE_AFRESH_SAID: &str = "Has the conductor wire the meeting as it would from nothing, for those here now. The conductor chose every link there is, but one change at a time: each new plan keeps the links of the last wherever it can, so that as few as possible move when someone comes or goes. After many such changes, or a link rewired by hand, the meeting is wired well enough but not always as it would be if drawn in one go for those here now. This draws it in one go. Links are added before any is given up: nobody should hear or see a thing.";
 /// What came of asking for that.
 #[must_use]
 pub const fn wired_afresh_said(will: bool) -> &'static str {
@@ -943,7 +943,7 @@ pub fn own_upload_line(bits: u64, limit: u64, room: Room) -> String {
         ),
     }
 }
-pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the Load column.";
+pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the Their load column of the table below.";
 /// How loaded the upload of a machine linked to this one is, as it says, in a cell.
 #[must_use]
 pub const fn room_cell(room: Option<Room>) -> &'static str {
@@ -1329,8 +1329,8 @@ pub const LINK_HEADS: [(&str, &str); 9] = [
         "What is arriving on the link, in thousands of bits a second, over the last second.",
     ),
     (
-        "Load",
-        "How loaded that machine says its upload is, against its own limit: light, busy from six tenths of it, or full from nine. Of the whole machine, not of this link. It tells only the machines linked to it, and only when it changes.",
+        "Their load",
+        "Of the machine at the other end of the link, not of this one: how loaded that machine says its upload is, against its own limit: light, busy from six tenths of it, or full from nine. Of the whole machine, not of this link. It tells only the machines linked to it, and only when it changes.",
     ),
     (
         "2 min",
