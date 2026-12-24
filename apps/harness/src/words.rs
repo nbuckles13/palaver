@@ -1100,10 +1100,11 @@ pub fn map_route_through(places: &[Option<usize>]) -> Option<Vec<(usize, usize)>
 }
 pub const REFUSE: &str = "Refuse new pictures here";
 pub const REFUSE_SAID: &str = "This machine says no to whoever asks it for pictures it is not sending them already, as it would with no room left, for the sake of seeing them come another way. Its own camera is still sent to the first who asks, since nobody else has it to pass on. What is being sent already goes on.";
-/// How often this machine was told no and asked another.
+/// How often a request of this machine's for a picture was refused, and it tried
+/// another route.
 #[must_use]
 pub fn refused_line(times: u64) -> String {
-    format!("Told no by a machine it asked, and asked another: {times} times")
+    format!("Video requests refused, and another route tried: {times}")
 }
 pub const REFUSED_SAID: &str = "A machine with no room to send more, or one the picture would have come round to, says no to whoever asks it. This machine then asks another linked to it: one as near to the camera if there is one, and otherwise one that is no nearer, by a longer way. The Whole way column says which way each comes now.";
 /// How many links a picture crosses to get here, in a cell.
