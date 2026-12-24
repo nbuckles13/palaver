@@ -149,6 +149,8 @@ pub struct Status {
     pub room: Room,
     /// How often a neighbour would not send pictures this node asked it for.
     pub video_refused: u64,
+    /// Of those, how often there was no other neighbour left to ask.
+    pub video_nowhere: u64,
     /// Where the node stands with its meeting: told nothing yet, joining, in,
     /// leaving, or gone, when it may be stopped.
     pub phase: Phase,
@@ -1323,6 +1325,7 @@ impl<E: Endpoint> Run<E> {
             asked_afresh: self.node.asked_afresh(),
             room: self.node.room(),
             video_refused: self.node.counters().video_refused,
+            video_nowhere: self.node.counters().video_nowhere,
             phase: self.node.phase(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),

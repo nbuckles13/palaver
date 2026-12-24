@@ -564,3 +564,35 @@ fn when_every_nearer_neighbour_says_no_the_picture_comes_a_longer_way_round() {
     }
     assert!(longest > shortest, "{longest} after {refusing:?} refused");
 }
+
+#[test]
+fn when_everyone_says_no_it_is_counted_and_the_picture_comes_once_someone_will_send_it() {
+    // Three, each linked to the others. 2 watches 1's camera, which 1 then sends
+    // nobody else; and 2 will pass nothing on.
+    let mut m = gathered(3, 4);
+    assert!(m.watch(2, 1, true));
+    m.run_for(SECOND);
+    m.refuse(1, true);
+    m.refuse(2, true);
+    assert_eq!(m.refusals(0), (0, 0));
+    // 0 asks the camera, then the only other there is, and is left with nobody.
+    assert!(m.watch(0, 1, true));
+    m.run_for(SECOND);
+    let (refused, nowhere) = m.refusals(0);
+    assert!(
+        refused >= 2 && nowhere >= 1,
+        "{refused} refused, {nowhere} nowhere"
+    );
+    assert!(m.film(1, 0, &[b"for 2 alone"], true));
+    m.run_for(SECOND);
+    assert_eq!(shown(&m, 0, 1), []);
+    // It goes on asking; and once 2 will pass it on, and its no is forgotten, the
+    // picture comes that way.
+    m.refuse(2, false);
+    m.run_for(12 * SECOND);
+    assert!(m.film(1, 1, &[b"for both"], true));
+    m.run_for(SECOND);
+    assert_eq!(shown(&m, 0, 1).last(), Some(&(1, b"for both".to_vec())));
+    let alias = m.camera_alias(0, 1).unwrap();
+    assert_eq!(m.way_of(0, alias), Some(vec![1, 2, 0]));
+}
