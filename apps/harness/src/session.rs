@@ -202,8 +202,9 @@ pub struct Details {
     /// How often this machine gave up what it had asked of a neighbour and asked for
     /// it afresh: control, sound, pictures.
     pub afresh: (u64, u64, u64),
-    /// How often a machine linked to this one would not send pictures asked of it.
-    pub refused: u64,
+    /// How often a machine linked to this one would not send pictures asked of it,
+    /// and how often of those there was no other to ask.
+    pub refused: (u64, u64),
     /// Every change of conductor since this machine came in, oldest first.
     pub changes: Vec<Changed>,
     /// Who dropped out and is looked for, if anyone is.
@@ -1139,7 +1140,7 @@ fn refresh(
         twice_sound: gauges.history.again(),
         twice_pictures: gauges.twice.video_bytes,
         afresh: afresh(status),
-        refused: status.video_refused,
+        refused: (status.video_refused, status.video_nowhere),
         changes: gauges.changes.clone(),
         looking,
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),

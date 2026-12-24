@@ -1416,7 +1416,7 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         assert!(desk.shows(none), "{none}");
     }
     assert!(!desk.shows(words::ANOTHER_WAY));
-    assert!(!desk.shows(&words::refused_line(2)));
+    assert!(!desk.shows(&words::refused_line(2, 1)));
     let cy = palaver_proto::ParticipantId::from_key_hash([3; 16]);
     let way = |whose: &str, size: &str, by: &[&str], to: &[&str]| WayLine {
         id: cy.clone(),
@@ -1460,8 +1460,8 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
         assert!(desk.shows(cell), "{cell}");
     }
     // How often it was told no and asked another is said under what it watches.
-    desk.show(|view| view.details.refused = 2);
-    assert!(desk.shows(&words::refused_line(2)));
+    desk.show(|view| view.details.refused = (2, 1));
+    assert!(desk.shows("Video requests refused: 2. Another route tried: 1. No other route: 1."));
     desk.click(words::ANOTHER_WAY);
     assert!(matches!(desk.order(), Some(Order::AnotherWay(whose)) if whose == cy));
     let said = words::another_way_said("Cy", Some(("Bo", "Eve")));

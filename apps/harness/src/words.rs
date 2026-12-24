@@ -1103,10 +1103,13 @@ pub const REFUSE_SAID: &str = "This machine says no to whoever asks it for pictu
 /// How often a request of this machine's for a picture was refused, and it tried
 /// another route.
 #[must_use]
-pub fn refused_line(times: u64) -> String {
-    format!("Video requests refused, and another route tried: {times}")
+pub fn refused_line(times: u64, nowhere: u64) -> String {
+    format!(
+        "Video requests refused: {times}. Another route tried: {}. No other route: {nowhere}.",
+        times.saturating_sub(nowhere)
+    )
 }
-pub const REFUSED_SAID: &str = "A machine with no room to send more, or one the picture would have come round to, says no to whoever asks it. This machine then asks another linked to it: one as near to the camera if there is one, and otherwise one that is no nearer, by a longer way. The Whole way column says which way each comes now.";
+pub const REFUSED_SAID: &str = "A machine with no room to send more, or one the picture would have come round to, says no to whoever asks it. This machine then asks another linked to it: one as near to the camera if there is one, and otherwise one that is no nearer, by a longer way. The Whole way column says which way each comes now. When every machine linked to this one has said no there is no other route: the picture does not come, and the same machines are asked again in a while.";
 /// How many links a picture crosses to get here, in a cell.
 ///
 /// From how many machines it passes through, this one counted (none where that is

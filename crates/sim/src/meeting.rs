@@ -402,6 +402,14 @@ impl Meeting {
         }
     }
 
+    /// How often `node` was refused pictures it asked a neighbour for, and how
+    /// often of those it had nobody else to ask.
+    #[must_use]
+    pub fn refusals(&self, node: NodeId) -> (u64, u64) {
+        let counters = self.nodes.get(&node).map(|member| member.node.counters());
+        counters.map_or((0, 0), |c| (c.video_refused, c.video_nowhere))
+    }
+
     /// How much room each neighbour of `node` has told it they have, by node number.
     #[must_use]
     pub fn rooms(&self, node: NodeId) -> Vec<(NodeId, palaver_proto::Room)> {

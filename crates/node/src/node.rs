@@ -158,6 +158,9 @@ pub struct Counters {
     /// How often a neighbour would not send pictures asked of it, for want of room
     /// or because they would have come round to themselves.
     pub video_refused: u64,
+    /// Of those, how often nobody else was left to ask: every neighbour had said
+    /// no, and the one that said so last is asked again in a while.
+    pub video_nowhere: u64,
 }
 
 /// One node.
@@ -1043,9 +1046,14 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                 if let Some(whose) = track.map(|track| track.participant.clone()) {
                     self.counters.video_refused = self.counters.video_refused.saturating_add(1);
                     let until = now.saturating_add(REFUSED_FOR);
-                    self.refused.insert((whose, by), until);
+                    self.refused.insert((whose.clone(), by), until);
                     self.routed = None;
                     self.route(now);
+                    // Still by one that has said no: there was nobody else to ask.
+                    let by = self.ways.get(&whose);
+                    if by.is_none_or(|by| self.said_no(&whose, by)) {
+                        self.counters.video_nowhere = self.counters.video_nowhere.saturating_add(1);
+                    }
                 }
             }
             KhefOutput::LinkDead { peer } => {

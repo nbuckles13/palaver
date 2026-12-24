@@ -714,7 +714,8 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         if let Some(moved) = &view.moved {
             ui.label(RichText::new(moved).small().color(ember::QUIET));
         }
-        ui.label(dim(&words::refused_line(view.details.refused)))
+        let (refused, nowhere) = view.details.refused;
+        ui.label(number(words::refused_line(refused, nowhere)))
             .on_hover_text(words::REFUSED_SAID);
     }
     let passed: Vec<&WayLine> = ways
