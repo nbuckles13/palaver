@@ -926,6 +926,9 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let using: u64 = links.iter().map(|link| u64::from(link.up) * 1_000).sum();
     let own = words::own_upload_line(using, view.details.upload, view.details.room);
     ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);
+    let said: Vec<(&str, _)> = links.iter().map(|l| (l.name.as_str(), l.room)).collect();
+    ui.label(number(words::own_downloads_line(&said)))
+        .on_hover_text(words::OWN_DOWNLOADS_SAID);
     if links.is_empty() {
         ui.label(dim("No links yet."));
         return;
@@ -949,7 +952,6 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             ui.label(number(link.up.to_string()));
             ui.label(number(link.others.to_string()));
             ui.label(number(link.down.to_string()));
-            ui.label(number(words::room_cell(link.room)));
             spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
@@ -963,7 +965,6 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
             Some(up.to_string()),
             Some(others.to_string()),
             Some(down.to_string()),
-            None,
         ];
         if total_row(ui, Some("links"), &cells) {
             chosen.all_links = true;
