@@ -943,15 +943,32 @@ pub fn own_upload_line(bits: u64, limit: u64, room: Room) -> String {
         ),
     }
 }
-pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the Their load column of the table below.";
-/// How loaded the upload of a machine linked to this one is, as it says, in a cell.
+pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the line below.";
+/// From whom this machine can download more, in a line: each machine linked to it
+/// by the room that machine says its upload has, those with most first.
 #[must_use]
-pub const fn room_cell(room: Option<Room>) -> &'static str {
-    match room {
-        None => "—",
-        Some(room) => load_name(room),
+pub fn own_downloads_line(said: &[(&str, Option<Room>)]) -> String {
+    let those = |room: Room| -> Vec<&str> {
+        let named = said.iter().filter(|(_, theirs)| *theirs == Some(room));
+        named.map(|(name, _)| *name).collect()
+    };
+    let parts = [
+        ("room for more from", those(Room::Ample)),
+        ("a little room from", those(Room::Tight)),
+        ("no room from", those(Room::Full)),
+    ];
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|(_, names)| !names.is_empty())
+        .map(|(what, names)| format!("{what} {}", names.join(", ")))
+        .collect();
+    if parts.is_empty() {
+        String::from("Your downloads: nobody has said yet")
+    } else {
+        format!("Your downloads: {}", parts.join("; "))
     }
 }
+pub const OWN_DOWNLOADS_SAID: &str = "Whether you can download more from each machine linked to this one: another picture asked of it. What you download is what it uploads, so it is that machine's upload that has to have the room, and this is what each says of its own. Where one has none, this machine asks another for the picture.";
 /// What a press would say.
 #[must_use]
 pub fn upload_to(bits: u64) -> String {
@@ -1299,7 +1316,7 @@ pub fn voice_said(delay: Duration, pace: u32) -> String {
 /// The columns of the table of this machine's links, likewise.
 /// Said under the table of links.
 pub const LINKS_UNITS: &str = "Up, for others and down are in kbit/s. For others is the part of Up that is other people's sound and pictures, passed on.";
-pub const LINK_HEADS: [(&str, &str); 9] = [
+pub const LINK_HEADS: [(&str, &str); 8] = [
     (
         "Link to",
         "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its lines below.",
@@ -1327,10 +1344,6 @@ pub const LINK_HEADS: [(&str, &str); 9] = [
     (
         "Down",
         "What is arriving on the link, in thousands of bits a second, over the last second.",
-    ),
-    (
-        "Their load",
-        "Of the machine at the other end of the link, not of this one: how loaded that machine says its upload is, against its own limit: light, busy from six tenths of it, or full from nine. Of the whole machine, not of this link. It tells only the machines linked to it, and only when it changes.",
     ),
     (
         "2 min",
@@ -2059,8 +2072,20 @@ mod tests {
             own_upload_line(700_000, 0, Room::Ample),
             "Your upload: light (700 kbit/s, no limit)"
         );
-        assert_eq!(room_cell(None), "—");
-        assert_eq!(room_cell(Some(Room::Full)), "full");
+        let said = [
+            ("Bo", Some(Room::Ample)),
+            ("Cy", Some(Room::Full)),
+            ("Dee", Some(Room::Ample)),
+            ("Eve", None),
+        ];
+        assert_eq!(
+            own_downloads_line(&said),
+            "Your downloads: room for more from Bo, Dee; no room from Cy"
+        );
+        assert_eq!(
+            own_downloads_line(&[("Eve", None)]),
+            "Your downloads: nobody has said yet"
+        );
         assert_eq!(upload_to(1_000_000), "Set the limit: 1 Mbit/s");
         assert_eq!(span_cell(40_000, 900_000, 2_400_000), "40 / 900 / 2400");
         assert_eq!(span_cell(0, 640, 9_400), "0 / 0.6 / 9.4");

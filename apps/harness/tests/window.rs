@@ -976,8 +976,7 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "For others",
         // This machine's own upload, and how loaded each it is linked to says it is.
         "Your upload: light (640 kbit/s, no limit)",
-        "Their load",
-        "busy",
+        "Your downloads: a little room from Bo",
         words::LINKS_UNITS,
     ] {
         assert!(desk.shows(cell), "{cell}");
