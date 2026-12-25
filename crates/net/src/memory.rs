@@ -337,14 +337,7 @@ impl Connection for MemoryConnection {
     }
 
     fn path(&self) -> Path {
-        Path {
-            rtt: Duration::ZERO,
-            sent: 0,
-            lost: 0,
-            bytes_sent: 0,
-            bytes_received: 0,
-            remote: None,
-        }
+        Path::default()
     }
 
     async fn open_uni(&self) -> Result<MemorySend, Closed> {

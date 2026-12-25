@@ -58,7 +58,7 @@ async fn a_bot_given_only_a_ticket_joins_and_hears_the_one_who_talks() {
     for bot in &bots {
         let links = bot.participant().control().links().await;
         assert_eq!(links.len(), 1);
-        assert!(links[0].bytes_sent > 0 && links[0].bytes_received > 0);
+        assert!(links[0].up.bytes > 0 && links[0].down.bytes > 0);
     }
 }
 

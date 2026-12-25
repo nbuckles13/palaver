@@ -8,7 +8,7 @@ use crate::show::Counted;
 use crate::words::heard_after;
 use palaver_media::jitter::Stats;
 use palaver_proto::ParticipantId;
-use palaver_sdk::{Reach, Room};
+use palaver_sdk::{Reach, Received, Room, Sent};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -100,13 +100,16 @@ pub struct Linked {
     pub peer: ParticipantId,
     pub name: String,
     pub rtt: Duration,
-    pub sent: u64,
-    pub lost: u64,
-    /// Bytes sent and received on it so far.
-    pub bytes_sent: u64,
-    pub bytes_received: u64,
+    pub rtt_least: Duration,
+    /// The largest packet the way carries, in bytes.
+    pub mtu: u16,
+    /// What has been sent and received on it so far, as the transport counts.
+    pub up: Sent,
+    pub down: Received,
     /// Of the bytes sent, those of other people's sound and pictures, passed on.
     pub passed_on: u64,
+    /// Of the bytes received, those passed on to another.
+    pub taken_on: u64,
     /// How the peer is reached, and whether this machine opened the connection.
     pub path: Path,
     /// How much room the peer says it has, once it has said.
@@ -222,6 +225,13 @@ fn a_second(many: u64, over: Duration) -> u32 {
     count(many.saturating_mul(1000).saturating_add(millis / 2) / millis)
 }
 
+/// So many bytes in so long, as bits a second.
+fn bits(bytes: u64, over: Duration) -> u64 {
+    let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
+    bytes.saturating_mul(8_000) / millis
+}
+
+/// So many bytes in so long, as thousands of bits a second.
 fn kilobits(bytes: u64, over: Duration) -> u32 {
     let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
     count(bytes.saturating_mul(8) / millis)
@@ -281,17 +291,26 @@ impl Since {
 pub struct LinkLine {
     pub name: String,
     pub rtt: Duration,
-    /// Packets sent on it, and how many of them were lost.
-    pub sent: u64,
-    pub lost: u64,
+    /// The least the round trip has been.
+    pub rtt_least: Duration,
+    /// The largest packet the way carries, in bytes.
+    pub mtu: u16,
+    /// What it has carried each way since it came up, as the transport counts.
+    pub sent: Sent,
+    pub received: Received,
     pub path: Path,
     /// How much room the machine it is to says it has, once it has said.
     pub room: Option<Room>,
-    /// What it carries each way now, in thousands of bits a second.
-    pub up: u32,
-    pub down: u32,
+    /// What it carries each way now, in bits a second.
+    pub up: u64,
+    pub down: u64,
     /// Of what it carries up: what is passed on of other people's sound and pictures.
-    pub others: u32,
+    /// And of what it carries down: what this machine passes on to another.
+    pub others: u64,
+    pub taken_on: u64,
+    /// The packets given up as lost, as bits a second: the most that had to be sent
+    /// again.
+    pub lost_rate: u64,
     /// The round trip, in milliseconds.
     pub rtt_past: Past,
     /// Packets lost in each second.
@@ -342,12 +361,15 @@ impl Voice {
 #[derive(Debug, Clone)]
 struct Link {
     line: LinkLine,
-    counted: u64,
-    /// The bytes it has carried each way, now and when last taken.
-    bytes: (u64, u64),
-    bytes_taken: (u64, u64),
-    /// The same, of what it passed on for others.
-    passed: (u64, u64),
+    /// The packets it has lost.
+    lost: Since,
+    /// The bytes it has carried each way, and those of them passed on.
+    up: Since,
+    down: Since,
+    passed: Since,
+    taken: Since,
+    /// The bytes of the packets it has lost.
+    lost_bytes: Since,
     rtt_past: Track,
     lost_past: Track,
     up_past: Track,
@@ -436,23 +458,33 @@ impl History {
         self.links
             .retain(|peer, _| linked.iter().any(|now| now.peer == *peer));
         for now in linked {
+            // What a link had carried before it was first seen is not this second's.
+            let from = |now: u64| Since { now, taken: now };
             let link = self.links.entry(now.peer).or_insert_with(|| Link {
                 line: LinkLine::default(),
-                counted: now.lost,
-                bytes: (0, 0),
-                bytes_taken: (now.bytes_sent, now.bytes_received),
-                passed: (0, now.passed_on),
+                lost: from(now.up.lost),
+                up: from(now.up.bytes),
+                down: from(now.down.bytes),
+                passed: from(now.passed_on),
+                taken: from(now.taken_on),
+                lost_bytes: from(now.up.lost_bytes),
                 rtt_past: Track::default(),
                 lost_past: Track::default(),
                 up_past: Track::default(),
                 down_past: Track::default(),
             });
-            link.bytes = (now.bytes_sent, now.bytes_received);
-            link.passed.0 = now.passed_on;
+            link.lost.now = now.up.lost;
+            link.up.now = now.up.bytes;
+            link.down.now = now.down.bytes;
+            link.passed.now = now.passed_on;
+            link.taken.now = now.taken_on;
+            link.lost_bytes.now = now.up.lost_bytes;
             link.line.name = now.name;
             link.line.rtt = now.rtt;
-            link.line.sent = now.sent;
-            link.line.lost = now.lost;
+            link.line.rtt_least = now.rtt_least;
+            link.line.mtu = now.mtu;
+            link.line.sent = now.up;
+            link.line.received = now.down;
             link.line.path = now.path;
             link.line.room = now.room;
         }
@@ -546,26 +578,28 @@ impl History {
         // A voice not played for as long as is remembered is forgotten.
         self.voices.retain(|_, voice| !voice.delay_past.empty());
         for link in self.links.values_mut() {
-            let new = link.line.lost.saturating_sub(link.counted);
-            link.counted = link.line.lost;
             link.rtt_past.push(Some(millis(link.line.rtt)));
-            link.lost_past.push(Some(count(new)));
-            link.line.up = kilobits(link.bytes.0.saturating_sub(link.bytes_taken.0), over);
-            link.line.down = kilobits(link.bytes.1.saturating_sub(link.bytes_taken.1), over);
-            link.bytes_taken = link.bytes;
-            link.line.others = kilobits(link.passed.0.saturating_sub(link.passed.1), over);
-            link.passed.1 = link.passed.0;
-            link.up_past.push(Some(link.line.up));
-            link.down_past.push(Some(link.line.down));
+            link.lost_past.push(Some(count(link.lost.take())));
+            link.line.up = bits(link.up.take(), over);
+            link.line.down = bits(link.down.take(), over);
+            link.line.others = bits(link.passed.take(), over);
+            link.line.taken_on = bits(link.taken.take(), over);
+            link.line.lost_rate = bits(link.lost_bytes.take(), over);
+            link.up_past.push(Some(count(link.line.up / 1_000)));
+            link.down_past.push(Some(count(link.line.down / 1_000)));
         }
         let (again, sound) = (self.again.take(), self.sound_arrived.take());
         let of_sound = again.saturating_mul(100).checked_div(sound).unwrap_or(0);
         // In bit/s: it is often less than a thousand of them.
         let millis = u64::try_from(over.as_millis()).unwrap_or(u64::MAX).max(1);
-        let again = count(again.saturating_mul(8_000) / millis);
-        let arrives: u32 = self.links.values().map(|link| link.line.down).sum();
-        let of_all = (again / 10).checked_div(arrives).unwrap_or(0);
-        self.again_now = (again, count(of_sound.min(100)), of_all.min(100));
+        let again = again.saturating_mul(8_000) / millis;
+        let arrives: u64 = self.links.values().map(|link| link.line.down).sum();
+        let of_all = again.saturating_mul(100).checked_div(arrives).unwrap_or(0);
+        self.again_now = (
+            count(again),
+            count(of_sound.min(100)),
+            count(of_all.min(100)),
+        );
     }
 
     /// The sound thread's longest wait in each second, in milliseconds.
@@ -714,16 +748,35 @@ mod tests {
         }
     }
 
+    fn sent(bytes: u64) -> Sent {
+        Sent {
+            bytes,
+            ..Sent::default()
+        }
+    }
+
+    fn received(bytes: u64) -> Received {
+        Received {
+            bytes,
+            ..Received::default()
+        }
+    }
+
     fn link(rtt_ms: u64, lost: u64) -> Linked {
         Linked {
             peer: ParticipantId::from_key_hash([4; 16]),
             name: String::from("Bo"),
             rtt: ms(rtt_ms),
-            sent: 1000,
-            lost,
-            bytes_sent: 0,
-            bytes_received: 0,
+            rtt_least: ms(rtt_ms),
+            mtu: 1200,
+            up: Sent {
+                packets: 1000,
+                lost,
+                ..Sent::default()
+            },
+            down: Received::default(),
             passed_on: 0,
+            taken_on: 0,
             path: Path::default(),
             room: None,
         }
@@ -733,8 +786,8 @@ mod tests {
     fn a_link_says_what_it_carries_each_way_a_second() {
         let mut history = History::default();
         let carried = |up, down| Linked {
-            bytes_sent: up,
-            bytes_received: down,
+            up: sent(up),
+            down: received(down),
             ..link(10, 0)
         };
         // What it had carried before it was first seen is not this second's.
@@ -754,7 +807,7 @@ mod tests {
         );
         let line = history.links().remove(0);
         // 125 000 bytes in a second are a million bits; 10 000 are eighty thousand.
-        assert_eq!((line.up, line.down), (1000, 80));
+        assert_eq!((line.up, line.down), (1_000_000, 80_000));
         assert_eq!(line.up_past, [Some(0), Some(1000)]);
         assert_eq!(line.down_past, [Some(0), Some(80)]);
     }
@@ -763,7 +816,7 @@ mod tests {
     fn a_link_says_how_much_of_what_it_sends_is_passed_on_for_others() {
         let mut history = History::default();
         let carried = |up, passed_on| Linked {
-            bytes_sent: up,
+            up: sent(up),
             passed_on,
             ..link(10, 0)
         };
@@ -784,14 +837,14 @@ mod tests {
         );
         let line = history.links().remove(0);
         // Of a million bits sent in the second, two hundred thousand were others'.
-        assert_eq!((line.up, line.others), (1000, 200));
+        assert_eq!((line.up, line.others), (1_000_000, 200_000));
     }
 
     #[test]
     fn sound_that_came_already_is_told_as_a_share_of_all_that_arrives() {
         let mut history = History::default();
         let arrived = |down| Linked {
-            bytes_received: down,
+            down: received(down),
             ..link(10, 0)
         };
         assert_eq!(history.again(), (0, 0, 0), "nothing yet, and no share");
@@ -978,7 +1031,7 @@ mod tests {
         let links = history.links();
         assert_eq!(links[0].rtt_past, [Some(7), Some(9)]);
         assert_eq!(links[0].lost_past, [Some(0), Some(4)]);
-        assert_eq!((links[0].rtt, links[0].lost), (ms(9), 34));
+        assert_eq!((links[0].rtt, links[0].sent.lost), (ms(9), 34));
         // Gone with its connection.
         history.note(seconds(2), ms(10), ms(20), vec![], vec![]);
         assert!(history.links().is_empty());

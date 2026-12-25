@@ -53,21 +53,61 @@ pub enum Side {
     Accepted,
 }
 
-/// How a connection reaches its peer at the moment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a connection reaches its peer at the moment, and what it has carried.
+///
+/// Every count is since the connection came up, and nought where the transport does
+/// not count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Path {
-    /// The round-trip time the transport measures.
+    /// The round-trip time the transport measures, and the least it has measured.
     pub rtt: Duration,
-    /// Packets sent on the connection so far, and how many of them the transport has
-    /// given up as lost. Nought where the transport does not count.
-    pub sent: u64,
-    pub lost: u64,
-    /// Bytes sent on the connection so far, and received, as they are on the wire.
-    /// Nought where the transport does not count.
-    pub bytes_sent: u64,
-    pub bytes_received: u64,
+    pub rtt_least: Duration,
+    /// The largest packet the way to the peer is known to carry, in bytes.
+    pub mtu: u16,
+    /// What this end has sent, and what it has received.
+    pub up: Sent,
+    pub down: Received,
     /// The address the peer's packets come from, where the transport has addresses.
     pub remote: Option<SocketAddr>,
+}
+
+/// What one end of a connection has sent on it, as the transport counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sent {
+    /// Packets sent, and those of them given up as lost: the peer did not say they
+    /// came. What was in them is sent again where it must arrive.
+    pub packets: u64,
+    pub lost: u64,
+    /// Bytes sent as they are on the wire, and the bytes of the packets lost.
+    pub bytes: u64,
+    pub lost_bytes: u64,
+    /// How many bytes the transport lets be on their way at once, unanswered: it
+    /// grows while all arrives and shrinks at each sign of congestion.
+    pub window: u64,
+    /// How often the transport has taken loss for congestion and slowed.
+    pub slowed: u64,
+    /// How often packets of full size stopped arriving and the size was brought down.
+    pub black_holes: u64,
+    /// Datagrams sent: packets that are not sent again if lost.
+    pub datagrams: u64,
+    /// Streams this end gave up sending, and those of them the peer had said to stop
+    /// sending.
+    pub resets: u64,
+    pub stops: u64,
+}
+
+/// What one end of a connection has received on it, as the transport counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Received {
+    /// Packets received, and their bytes as they were on the wire.
+    pub packets: u64,
+    pub bytes: u64,
+    /// Datagrams received.
+    pub datagrams: u64,
+    /// Streams the peer gave up sending, and those of them this end had said to stop
+    /// sending.
+    pub resets: u64,
+    pub stops: u64,
 }
 
 /// Why a dial did not give a connection.

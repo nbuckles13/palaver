@@ -105,12 +105,16 @@ fn each_passes_a_frame_on_once_to_every_link_but_the_one_it_came_by() {
         if node == 7 {
             assert_eq!(sent.own.audio_packets, 100 * has, "its own, on every link");
             assert_eq!(sent.others.audio_packets, 0);
+            assert_eq!(sent.taken_on, 0, "nothing of another's came to pass on");
         } else {
             assert_eq!(sent.own.audio_packets, 0, "{node} said nothing");
             assert_eq!(sent.others.audio_packets, 100 * (has - 1), "{node}");
             // What comes again is at most a copy by each other link: none by a link
             // to whoever had the frame from this node first.
             assert!(m.twice(node).audio_packets <= 100 * (has - 1), "{node}");
+            // What it took in to pass on is counted once, however many it went to.
+            let (taken, passed) = (sent.taken_on, sent.others.audio_bytes);
+            assert_eq!(taken * (has - 1), passed, "{node}");
         }
     }
 }
@@ -171,6 +175,12 @@ fn pictures_come_whole_from_someone_hops_away() {
     assert!(sending.len() <= 3, "only those on the one way: {sending:?}");
     assert!(m.sent(far).own.video_bytes > 0);
     assert_eq!(m.sent(far).others.video_bytes, 0);
+    // What each between took in to pass on is what it passed on, to the one beyond.
+    for node in sending {
+        let sent = m.sent(node);
+        assert_eq!(sent.taken_on, sent.others.video_bytes, "{node}");
+    }
+    assert_eq!((m.sent(far).taken_on, m.sent(0).taken_on), (0, 0));
     assert_eq!(m.sent(0).own.video_bytes, 0);
 }
 

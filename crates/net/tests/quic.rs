@@ -261,6 +261,43 @@ async fn a_datagram_arrives_whole_and_one_too_large_is_refused() {
 }
 
 #[tokio::test]
+async fn each_end_counts_what_it_has_sent_and_received() {
+    let (_a, _b, ours, theirs) = connected().await;
+    for _ in 0..3 {
+        ours.send_datagram(bytes("frame")).unwrap();
+        theirs.read_datagram().await.unwrap();
+    }
+    // A stream given up by whoever sends it.
+    let mut send = ours.open_uni().await.unwrap();
+    send.write(bytes("lost")).await.unwrap();
+    send.reset(7);
+    let mut recv = theirs.accept_uni().await.unwrap();
+    while let Ok(Some(_)) = recv.read().await {}
+    let (here, there) = (ours.path(), theirs.path());
+    assert_eq!((here.up.datagrams, there.down.datagrams), (3, 3));
+    assert_eq!((here.up.resets, there.down.resets), (1, 1));
+    assert_eq!((here.up.lost, here.up.stops, there.down.stops), (0, 0, 0));
+
+    // And one that whoever receives it said to stop: the sender then gives it up.
+    let mut send = ours.open_uni().await.unwrap();
+    send.write(bytes("first")).await.unwrap();
+    let mut recv = theirs.accept_uni().await.unwrap();
+    recv.stop(9);
+    while send.write(bytes("more")).await.is_ok() {
+        tokio::task::yield_now().await;
+    }
+    drop(send);
+    ours.send_datagram(bytes("after")).unwrap();
+    theirs.read_datagram().await.unwrap();
+    let (here, there) = (ours.path(), theirs.path());
+    assert_eq!((here.up.stops, there.down.stops), (1, 1));
+    assert_eq!((here.up.resets, there.down.resets), (2, 2));
+    assert!(here.up.packets >= 4 && there.down.packets >= 4);
+    assert!(here.up.bytes > 0 && there.down.bytes > 0 && here.up.window > 0);
+    assert!(here.mtu >= 1200 && here.rtt_least <= here.rtt.max(here.rtt_least));
+}
+
+#[tokio::test]
 async fn a_close_is_seen_by_both_ends_and_ends_what_was_waiting() {
     let (_a, _b, ours, theirs) = connected().await;
     let waiting = {

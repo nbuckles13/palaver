@@ -757,16 +757,33 @@ fn details_of_two_voices_and_a_link() -> Details {
             room: Some(palaver_sdk::Room::Tight),
             name: String::from("Bo"),
             rtt: Duration::from_millis(7),
-            sent: 2000,
-            lost: 3,
+            rtt_least: Duration::from_millis(5),
+            mtu: 1452,
+            sent: palaver_sdk::Sent {
+                packets: 2000,
+                lost: 3,
+                window: 48_000,
+                slowed: 2,
+                resets: 40,
+                stops: 4,
+                ..palaver_sdk::Sent::default()
+            },
+            received: palaver_sdk::Received {
+                packets: 1777,
+                datagrams: 1500,
+                resets: 66,
+                ..palaver_sdk::Received::default()
+            },
             path: Path {
                 reach: Some(Reach::Routed),
                 ipv6: false,
                 opened_here: true,
             },
-            up: 640,
-            down: 86,
-            others: 210,
+            up: 640_000,
+            down: 86_000,
+            others: 210_000,
+            taken_on: 31_000,
+            lost_rate: 2_400,
             rtt_past: vec![Some(7), Some(9)],
             lost_past: vec![Some(0), Some(1)],
             up_past: vec![Some(600), Some(640)],
@@ -972,12 +989,19 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "round trip, ms · now 9 · most 9",
         "packets lost a second · now 1 · most 1",
         "up, kbit/s · now 640 · most 640",
-        // What is passed on for others has a column of its own.
-        "For others",
-        // This machine's own upload, and how loaded each it is linked to says it is.
+        // The round trip beside the least it has been, and the largest packet.
+        "5 ms",
+        "48 kB",
+        "Slowed",
+        // This machine's own upload, and what it sends on each link: the rate and
+        // what of it is for others, what is lost, and how the transport holds back.
         "Your upload: light (640 kbit/s, no limit)",
+        "40",
+        // What arrives on each: the rate, what of it goes on to others, and counts.
         "Your downloads: a little room from Bo",
-        words::LINKS_UNITS,
+        "1777",
+        "1500",
+        "66",
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
@@ -1134,10 +1158,27 @@ fn busy(view: &mut View) {
         .map(|number| LinkLine {
             name: format!("Bartholomew the {number}th"),
             rtt: Duration::from_millis(1117),
-            sent: 2_000_000,
-            lost: 30_000,
-            up: 12_640,
-            down: 12_686,
+            rtt_least: Duration::from_millis(1017),
+            mtu: 65_535,
+            sent: palaver_sdk::Sent {
+                packets: 2_000_000,
+                lost: 30_000,
+                window: 9_999_000,
+                slowed: 12_345,
+                resets: 12_345,
+                ..palaver_sdk::Sent::default()
+            },
+            received: palaver_sdk::Received {
+                packets: 123_456_789,
+                datagrams: 123_456_789,
+                resets: 12_345,
+                ..palaver_sdk::Received::default()
+            },
+            up: 12_640_000,
+            down: 12_686_000,
+            others: 12_640_000,
+            taken_on: 12_686_000,
+            lost_rate: 12_640_000,
             rtt_past: past(1117),
             lost_past: past(100),
             up_past: past(12_640),
