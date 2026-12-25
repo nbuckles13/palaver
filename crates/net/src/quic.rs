@@ -23,8 +23,8 @@
 use crate::identity::Identity;
 use crate::stun::StunSocket;
 use crate::transport::{
-    Closed, ClosedBy, Connection, DatagramError, DialError, Endpoint, Path, Peer, RecvStream,
-    SendStream, Side, StreamError,
+    Closed, ClosedBy, Connection, DatagramError, DialError, Endpoint, Path, Peer, Received,
+    RecvStream, SendStream, Sent, Side, StreamError,
 };
 use bytes::Bytes;
 use palaver_proto::{PublicKey, Signer};
@@ -583,12 +583,31 @@ impl Connection for QuicConnection {
     fn path(&self) -> Path {
         let stats = self.connection.stats();
         let counted = stats.path;
+        let (sent, received) = (stats.frame_tx, stats.frame_rx);
         Path {
-            rtt: self.connection.rtt(),
-            sent: counted.sent_packets,
-            lost: counted.lost_packets,
-            bytes_sent: stats.udp_tx.bytes,
-            bytes_received: stats.udp_rx.bytes,
+            rtt: counted.rtt,
+            rtt_least: counted.min_rtt,
+            mtu: counted.current_mtu,
+            up: Sent {
+                packets: counted.sent_packets,
+                lost: counted.lost_packets,
+                bytes: stats.udp_tx.bytes,
+                lost_bytes: counted.lost_bytes,
+                window: counted.cwnd,
+                slowed: counted.congestion_events,
+                black_holes: counted.black_holes_detected,
+                datagrams: sent.datagram,
+                resets: sent.reset_stream,
+                stops: received.stop_sending,
+            },
+            down: Received {
+                // After the handshake a datagram of the network holds one packet.
+                packets: stats.udp_rx.datagrams,
+                bytes: stats.udp_rx.bytes,
+                datagrams: received.datagram,
+                resets: received.reset_stream,
+                stops: sent.stop_sending,
+            },
             remote: Some(self.connection.remote_address()),
         }
     }

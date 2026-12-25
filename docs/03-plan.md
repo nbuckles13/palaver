@@ -493,8 +493,17 @@ the session and only read by the window.
   second, time to encode, or that it is not being made), and a row for each picture shown (its size, rate,
   pictures a second, time to decode, key frames asked for).
 - Network: who conducts and how many links the plan has; the meeting's wiring as a
-  small map, this machine at the bottom; a row for each of this machine's links (how
-  it reaches its peer, round trip, loss, kbit/s each way). How a link reaches its peer
+  small map, this machine at the bottom; and this machine's links in three tables,
+  from what the QUIC library counts for each connection. The links themselves: how
+  each reaches its peer, the round trip beside the least it has been (the gap is
+  packets queued on the way), the congestion window and how often loss slowed the
+  sending. What is sent on each: the rate, what of it is other people's, the share of
+  packets lost (and the rate lost now, under the pointer), and streams cut short.
+  What arrives on each: the rate, what of it is passed on to others, packets and
+  datagrams received, and streams cut short. A link's loss is counted by the end
+  that sends, from the other's acknowledgements: the receiving end has no count of
+  its own, so what is lost on the way here is not shown until each end tells the
+  other what it sent. How a link reaches its peer
   is said as Local (the same network), Public (at the address of an end that is not
   behind a router) or Via routing (a router at each end, and each reached out to get
   through), with more under the pointer, and Pending until both ends have said. An
