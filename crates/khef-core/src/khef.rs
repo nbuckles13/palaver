@@ -148,6 +148,9 @@ pub struct Amount {
 pub struct Sent {
     pub own: Amount,
     pub others: Amount,
+    /// Bytes of sound and pictures that came from this neighbour and were passed on
+    /// to another: counted once however many they went to.
+    pub taken_on: u64,
 }
 
 impl Sent {
@@ -164,6 +167,11 @@ impl Sent {
     pub(crate) const fn video(&mut self, own: bool, bytes: usize) {
         let amount = self.of(own);
         amount.video_bytes = amount.video_bytes.saturating_add(bytes as u64);
+    }
+
+    /// So many bytes that came from the neighbour went on to someone else.
+    pub(crate) const fn took_on(&mut self, bytes: usize) {
+        self.taken_on = self.taken_on.saturating_add(bytes as u64);
     }
 }
 
@@ -974,6 +982,11 @@ impl<N: Ord + Clone> Khef<N> {
                 link.sent.audio(from.is_none(), payload.end);
                 forward_to.push(peer.clone());
             }
+        }
+        if let Some(link) = from.and_then(|from| self.links.get_mut(from))
+            && !forward_to.is_empty()
+        {
+            link.sent.took_on(payload.end);
         }
         let for_client =
             !self.audio.own.contains(&alias) && self.client.on_packet(alias, level, now);

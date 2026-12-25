@@ -920,17 +920,61 @@ fn meeting_map(ui: &mut Ui, view: &View) {
     small_map(ui, map);
 }
 
+/// What this machine sends on each link. Returns whether the total was clicked.
+fn upload_rows(ui: &mut Ui, links: &[LinkLine], pick: &mut impl FnMut(&mut Ui, &str)) -> bool {
+    let mut all = false;
+    table_said(ui, "upload", &words::UPLOAD_HEADS, |ui| {
+        for link in links {
+            let sent = link.sent;
+            pick(ui, &link.name);
+            ui.label(number(words::rate_shown(link.up)));
+            ui.label(number(words::rate_shown(link.others)));
+            ui.label(number(words::lost_share(sent.packets, sent.lost)))
+                .on_hover_text(words::lost_now_said(link.lost_rate));
+            ui.label(number(words::count_shown(sent.resets)))
+                .on_hover_text(words::cut_up_said(sent.resets, sent.stops));
+            ui.end_row();
+        }
+        let sum = |of: fn(&LinkLine) -> u64| words::rate_shown(links.iter().map(of).sum());
+        let cells = [Some(sum(|link| link.up)), Some(sum(|link| link.others))];
+        all = total_row(ui, Some("links"), &cells);
+    });
+    all
+}
+
+/// What arrives on each link. Returns whether the total was clicked.
+fn download_rows(ui: &mut Ui, links: &[LinkLine], pick: &mut impl FnMut(&mut Ui, &str)) -> bool {
+    let mut all = false;
+    table_said(ui, "downloads", &words::DOWNLOAD_HEADS, |ui| {
+        for link in links {
+            let received = link.received;
+            pick(ui, &link.name);
+            ui.label(number(words::rate_shown(link.down)));
+            ui.label(number(words::rate_shown(link.taken_on)));
+            ui.label(number(words::count_shown(received.packets)));
+            ui.label(number(words::count_shown(received.datagrams)));
+            ui.label(number(words::count_shown(received.resets)))
+                .on_hover_text(words::cut_down_said(received.resets, received.stops));
+            ui.end_row();
+        }
+        let sum = |of: fn(&LinkLine) -> u64| words::rate_shown(links.iter().map(of).sum());
+        let cells = [Some(sum(|link| link.down)), Some(sum(|link| link.taken_on))];
+        all = total_row(ui, Some("links"), &cells);
+    });
+    all
+}
+
 /// Each link of this machine, and one of them or all together over two minutes.
 fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
     // How loaded this machine's own upload is, beside what the others say of theirs.
-    let using: u64 = links.iter().map(|link| u64::from(link.up) * 1_000).sum();
+    let using: u64 = links.iter().map(|link| link.up).sum();
     let own = words::own_upload_line(using, view.details.upload, view.details.room);
-    ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);
     let said: Vec<(&str, _)> = links.iter().map(|l| (l.name.as_str(), l.room)).collect();
-    ui.label(number(words::own_downloads_line(&said)))
-        .on_hover_text(words::OWN_DOWNLOADS_SAID);
     if links.is_empty() {
+        ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);
+        ui.label(number(words::own_downloads_line(&said)))
+            .on_hover_text(words::OWN_DOWNLOADS_SAID);
         ui.label(dim("No links yet."));
         return;
     }
@@ -939,39 +983,37 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         .clone()
         .filter(|name| links.iter().any(|link| link.name == *name))
         .or_else(|| links.first().map(|link| link.name.clone()));
+    let mut pick = |ui: &mut Ui, name: &str| {
+        let is_picked = !chosen.all_links && Some(name) == picked.as_deref();
+        if name_cell(ui, name, is_picked) {
+            chosen.link = Some(name.to_owned());
+            chosen.all_links = false;
+        }
+    };
     table_said(ui, "links", &words::LINK_HEADS, |ui| {
         for link in links {
-            let is_picked = !chosen.all_links && Some(&link.name) == picked.as_ref();
-            if name_cell(ui, &link.name, is_picked) {
-                chosen.link = Some(link.name.clone());
-                chosen.all_links = false;
-            }
+            pick(ui, &link.name);
+            let way = words::path_said(link.path, &link.name);
             ui.label(number(words::path_name(link.path)))
-                .on_hover_text(words::path_said(link.path, &link.name));
+                .on_hover_text(words::path_and_packet_said(&way, link.mtu));
             ui.label(number(words::millis(link.rtt)));
-            ui.label(number(words::lost_share(link.sent, link.lost)));
-            ui.label(number(link.up.to_string()));
-            ui.label(number(link.others.to_string()));
-            ui.label(number(link.down.to_string()));
+            ui.label(number(words::millis(link.rtt_least)));
+            ui.label(number(words::bytes_shown(link.sent.window)));
+            ui.label(number(words::count_shown(link.sent.slowed)));
             spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
-        let up: u32 = links.iter().map(|link| link.up).sum();
-        let others: u32 = links.iter().map(|link| link.others).sum();
-        let down: u32 = links.iter().map(|link| link.down).sum();
-        let cells = [
-            None,
-            None,
-            None,
-            Some(up.to_string()),
-            Some(others.to_string()),
-            Some(down.to_string()),
-        ];
-        if total_row(ui, Some("links"), &cells) {
-            chosen.all_links = true;
-        }
     });
-    ui.label(dim(words::LINKS_UNITS));
+    ui.add_space(6.0);
+    ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);
+    let all = upload_rows(ui, links, &mut pick);
+    ui.add_space(6.0);
+    ui.label(number(words::own_downloads_line(&said)))
+        .on_hover_text(words::OWN_DOWNLOADS_SAID);
+    let all = download_rows(ui, links, &mut pick) || all;
+    if all {
+        chosen.all_links = true;
+    }
     choosing_hint(ui, true);
     if chosen.all_links {
         let ups: Vec<&[Option<u32>]> = links.iter().map(|l| l.up_past.as_slice()).collect();
@@ -1677,7 +1719,7 @@ fn lab_wiring(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     // What this machine sends now, and the most it is to: a step down or a step up
     // at a press. Anyone may.
     let sent = view.details.links.iter();
-    let using: u64 = sent.map(|link| u64::from(link.up) * 1_000).sum();
+    let using: u64 = sent.map(|link| link.up).sum();
     ui.horizontal(|ui| {
         let now = view.details.upload;
         ui.label(words::UPLOAD).on_hover_text(words::UPLOAD_SAID);

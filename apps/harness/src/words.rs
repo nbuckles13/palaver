@@ -1319,11 +1319,10 @@ pub fn voice_said(delay: Duration, pace: u32) -> String {
 
 /// The columns of the table of this machine's links, likewise.
 /// Said under the table of links.
-pub const LINKS_UNITS: &str = "Up, for others and down are in kbit/s. For others is the part of Up that is other people's sound and pictures, passed on.";
-pub const LINK_HEADS: [(&str, &str); 8] = [
+pub const LINK_HEADS: [(&str, &str); 7] = [
     (
         "Link to",
-        "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its lines below.",
+        "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its graphs below.",
     ),
     (
         "Path",
@@ -1331,29 +1330,132 @@ pub const LINK_HEADS: [(&str, &str); 8] = [
     ),
     (
         "Round trip",
-        "How long a packet takes to go there and an answer to come back, in milliseconds.",
+        "How long a packet takes to go there and an answer to come back, as it stands now.",
     ),
     (
-        "Lost",
-        "Of the packets sent on this link since it came up, the share that did not arrive.",
+        "Least",
+        "The shortest round trip this link has had. When Round trip stands well above it, packets are waiting in a queue somewhere on the way: the first sign that the link is asked to carry more than it can, before anything is lost.",
     ),
     (
-        "Up",
-        "What this machine is sending on the link, in thousands of bits a second, over the last second: your own sound and pictures, and what it passes on for others.",
+        "Window",
+        "How much this machine lets be on its way to the other end at once, before it waits for an answer. It grows while everything arrives and is cut at each sign of congestion: a small window on a link with much to carry is what holds pictures back.",
     ),
     (
-        "For others",
-        "Of Up, what is not yours: sound and pictures of other people that this machine passes on, because it is on the way from them to someone. Sound goes round by every link, so there is always some; pictures only where someone beyond watches them.",
-    ),
-    (
-        "Down",
-        "What is arriving on the link, in thousands of bits a second, over the last second.",
+        "Slowed",
+        "How many times loss on this link was taken for congestion and the sending slowed, since the link came up.",
     ),
     (
         "2 min",
         "The round trip over the last two minutes. Point at it for the number at a moment.",
     ),
 ];
+/// What this machine sends on each link, as the transport under it counts.
+pub const UPLOAD_HEADS: [(&str, &str); 5] = [
+    (
+        "To",
+        "Who the link is to. Click a name to see its graphs below.",
+    ),
+    (
+        "Rate",
+        "What this machine is sending on the link, over the last second: your own sound and pictures, what it passes on for others, and what keeps the meeting together.",
+    ),
+    (
+        "For others",
+        "Of Rate, what is not yours: sound and pictures of other people that this machine passes on, because it is on the way from them to someone. Sound goes round by every link, so there is always some; pictures only where someone beyond watches them.",
+    ),
+    (
+        "Lost",
+        "Of the packets sent on this link since it came up, the share the other end never said it got. This is loss before anything is done about it: lost pictures are sent again, lost sound is made up for at the other end. Point at a number for what is being lost now.",
+    ),
+    (
+        "Cut",
+        "Streams of pictures to this machine that were not sent to their end, since the link came up. Point at a number for who cut them.",
+    ),
+];
+/// What arrives on each link, as the transport under it counts.
+pub const DOWNLOAD_HEADS: [(&str, &str); 6] = [
+    (
+        "From",
+        "Who the link is to. Click a name to see its graphs below.",
+    ),
+    (
+        "Rate",
+        "What is arriving on the link, over the last second.",
+    ),
+    (
+        "For others",
+        "Of Rate, what this machine passes on to someone else: sound and pictures that reach others through it.",
+    ),
+    (
+        "Packets",
+        "Packets that have arrived on this link since it came up. How many were lost on the way here is known to the machine that sent them, which is told by this one what came: see Lost in its own upload.",
+    ),
+    (
+        "Sound",
+        "Of those, packets of sound and of what fills the gaps in it. Sound is never sent again: one that is lost is made up for from the next, or from another link.",
+    ),
+    (
+        "Cut",
+        "Streams of pictures from this machine that did not come to their end, since the link came up. Point at a number for who cut them.",
+    ),
+];
+/// What is said of the way a link takes, with the largest packet it carries.
+#[must_use]
+pub fn path_and_packet_said(path: &str, mtu: u16) -> String {
+    format!("{path} The largest packet this way carries is {mtu} bytes.")
+}
+/// A count as it is shown in a narrow cell: whole while it is short, then in
+/// thousands or millions.
+#[must_use]
+pub fn count_shown(count: u64) -> String {
+    let (unit, per) = match count {
+        n if n < 10_000 => return n.to_string(),
+        n if n < 1_000_000 => ("k", 1_000),
+        _ => ("M", 1_000_000),
+    };
+    let (whole, tenth) = (count / per, count % per * 10 / per);
+    if whole >= 100 {
+        format!("{whole}{unit}")
+    } else {
+        format!("{whole}.{tenth}{unit}")
+    }
+}
+/// What a link is losing now, for under the pointer: the packets given up as lost
+/// over the last second, as a rate.
+#[must_use]
+pub fn lost_now_said(bits: u64) -> String {
+    format!(
+        "Lost over the last second: {}. Lost pictures are sent again and lost sound is not, so this is the most that sending again is costing.",
+        rate_shown(bits)
+    )
+}
+/// A count of bytes as it is shown.
+#[must_use]
+pub fn bytes_shown(bytes: u64) -> String {
+    match bytes {
+        n if n < 10_000 => format!("{n} B"),
+        n if n < 10_000_000 => format!("{} kB", n / 1_000),
+        n => format!("{} MB", n / 1_000_000),
+    }
+}
+/// Who cut streams short, of those this machine was sending: for under the pointer.
+/// A stream the other end says to stop is given up here too, so `stops` are among
+/// the `resets`.
+#[must_use]
+pub fn cut_up_said(resets: u64, stops: u64) -> String {
+    let here = resets.saturating_sub(stops);
+    format!(
+        "{here} given up here, as too late to be worth sending. {stops} the other end said to stop."
+    )
+}
+/// The same, of those that were arriving.
+#[must_use]
+pub fn cut_down_said(resets: u64, stops: u64) -> String {
+    let there = resets.saturating_sub(stops);
+    format!(
+        "{there} the other end gave up, as too late to be worth sending. {stops} this machine said to stop."
+    )
+}
 
 /// Key frames that have come, and in brackets how many this machine asked for.
 #[must_use]
@@ -2453,5 +2555,34 @@ mod tests {
         // Alone, and with nobody at all, the place is the bottom.
         assert!(near(ring(0, 1, 0), (0.0, 1.0)));
         assert!(near(ring(0, 0, 0), (0.0, 1.0)));
+    }
+
+    #[test]
+    fn what_a_link_has_counted_is_shown_short_and_says_who_cut_what() {
+        for (count, shown) in [
+            (0, "0"),
+            (9_999, "9999"),
+            (12_345, "12.3k"),
+            (540_000, "540k"),
+            (2_340_000, "2.3M"),
+            (123_456_789, "123M"),
+        ] {
+            assert_eq!(count_shown(count), shown);
+        }
+        for (bytes, shown) in [(1_452, "1452 B"), (48_000, "48 kB"), (12_000_000, "12 MB")] {
+            assert_eq!(bytes_shown(bytes), shown);
+        }
+        // A stream the other end said to stop was given up here too: it is counted
+        // as stopped, not as both.
+        assert_eq!(
+            cut_up_said(40, 4),
+            "36 given up here, as too late to be worth sending. 4 the other end said to stop."
+        );
+        assert_eq!(
+            cut_down_said(66, 0),
+            "66 the other end gave up, as too late to be worth sending. 0 this machine said to stop."
+        );
+        assert!(lost_now_said(2_400).starts_with("Lost over the last second: 2.4 kbit/s."));
+        assert!(path_and_packet_said("Same network.", 1452).ends_with("is 1452 bytes."));
     }
 }

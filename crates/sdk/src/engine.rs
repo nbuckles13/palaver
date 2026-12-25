@@ -32,7 +32,8 @@ use palaver_moq_wire::{PalaverExtensions, Setup};
 use palaver_net::identity::{Ed25519, Identity, participant_id};
 use palaver_net::reach::is_public;
 use palaver_net::transport::{
-    Connection, DialError, Endpoint, Peer, RecvStream, SendStream, Side, StreamError,
+    Connection, DialError, Endpoint, Peer, Received, RecvStream, SendStream, Sent, Side,
+    StreamError,
 };
 use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Phase, Succession, VideoTrack};
 use palaver_proto::{
@@ -172,19 +173,21 @@ pub struct Told {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkGauge {
     pub peer: ParticipantId,
-    /// The round-trip time.
+    /// The round-trip time, and the least it has been.
     pub rtt: Duration,
-    /// Packets sent to the peer since the connection came up, and how many of them were
-    /// given up as lost.
-    pub sent: u64,
-    pub lost: u64,
-    /// Bytes sent to the peer since the connection came up, and received from it, as
-    /// they are on the wire.
-    pub bytes_sent: u64,
-    pub bytes_received: u64,
+    pub rtt_least: Duration,
+    /// The largest packet the way to the peer is known to carry, in bytes.
+    pub mtu: u16,
+    /// What has been sent to the peer since the connection came up, and received
+    /// from it, as the transport counts.
+    pub up: Sent,
+    pub down: Received,
     /// Of the bytes sent, those of other people's sound and pictures, which this node
     /// passed on: not of its own client's.
     pub passed_on: u64,
+    /// Of the bytes received, those of sound and pictures this node passed on to
+    /// another.
+    pub taken_on: u64,
     /// How the peer is reached; `None` where the transport has no addresses.
     pub reach: Option<Reach>,
     /// Whether the address is an IPv6 one.
@@ -951,15 +954,13 @@ impl<E: Endpoint> Run<E> {
 
     /// How each connection is faring, and what has been passed on by it for others.
     fn link_gauges(&self) -> Vec<LinkGauge> {
-        let passed_on: BTreeMap<ParticipantId, u64> = self
+        let passed_on: BTreeMap<ParticipantId, (u64, u64)> = self
             .node
             .sent()
             .map(|(peer, sent)| {
                 let others = sent.others;
-                (
-                    peer.clone(),
-                    others.audio_bytes.saturating_add(others.video_bytes),
-                )
+                let others = others.audio_bytes.saturating_add(others.video_bytes);
+                (peer.clone(), (others, sent.taken_on))
             })
             .collect();
         let rooms = self.node.rooms();
@@ -967,15 +968,16 @@ impl<E: Endpoint> Run<E> {
             .iter()
             .map(|(peer, link)| {
                 let path = link.connection.path();
-                let others = passed_on.get(peer).copied().unwrap_or(0);
+                let (others, taken_on) = passed_on.get(peer).copied().unwrap_or((0, 0));
                 LinkGauge {
                     peer: peer.clone(),
                     rtt: path.rtt,
-                    sent: path.sent,
-                    lost: path.lost,
-                    bytes_sent: path.bytes_sent,
-                    bytes_received: path.bytes_received,
+                    rtt_least: path.rtt_least,
+                    mtu: path.mtu,
+                    up: path.up,
+                    down: path.down,
                     passed_on: others,
+                    taken_on,
                     reach: path.remote.map(|remote| {
                         let ours = link.hidden.map(|(_, hidden)| hidden);
                         let theirs = link_from(&self.node, peer).and_then(|link| link.hidden);
@@ -1000,12 +1002,7 @@ impl<E: Endpoint> Run<E> {
         let mut sending = 0u64;
         for gauge in gauges {
             let minute = self.minutes.entry(gauge.peer.clone()).or_default();
-            minute.note(
-                gauge.bytes_sent,
-                gauge.passed_on,
-                gauge.bytes_received,
-                over,
-            );
+            minute.note(gauge.up.bytes, gauge.passed_on, gauge.down.bytes, over);
             sending = sending.saturating_add(minute.sending(SENDING_OVER));
             if let Some(told) = minute.rates() {
                 rates.insert(gauge.peer, told);

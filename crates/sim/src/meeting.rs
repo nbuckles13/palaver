@@ -362,6 +362,7 @@ impl Meeting {
                 sum.audio_bytes = sum.audio_bytes.saturating_add(part.audio_bytes);
                 sum.video_bytes = sum.video_bytes.saturating_add(part.video_bytes);
             }
+            all.taken_on = all.taken_on.saturating_add(sent.taken_on);
         }
         all
     }

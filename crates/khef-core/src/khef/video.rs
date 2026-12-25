@@ -427,15 +427,16 @@ impl<N: Ord + Clone> Open<N> {
     }
 
     /// Send what is waiting to go, and end the streams if `fin`. Returns the
-    /// neighbours something was sent to.
+    /// neighbours something was sent to, and the most bytes any of them was sent.
     fn flush(
         &mut self,
         (alias, group): (u64, u64),
         fin: bool,
         links: &mut BTreeMap<N, Link>,
         outputs: &mut VecDeque<Output<N>>,
-    ) -> Vec<N> {
+    ) -> (Vec<N>, usize) {
         let mut sent = Vec::new();
+        let mut most = 0;
         for down in &mut self.to {
             if down.out.is_empty() && !fin {
                 continue;
@@ -444,6 +445,7 @@ impl<N: Ord + Clone> Open<N> {
                 let bytes = core::mem::take(&mut down.out);
                 let own = matches!(self.feeder, Some(Origin::Local(_)));
                 link.sent.video(own, bytes.len());
+                most = most.max(bytes.len());
                 link.session.pass(down.stream, bytes, fin);
                 sent.push(down.peer.clone());
             }
@@ -460,7 +462,7 @@ impl<N: Ord + Clone> Open<N> {
             });
             client.started = true;
         }
-        sent
+        (sent, most)
     }
 
     /// Call the old way's streams the new way's, or the other way about.
@@ -1299,7 +1301,18 @@ impl<N: Ord + Clone> Khef<N> {
             .feeder
             .and_then(|feeder| open.feeds.get(&feeder))
             .is_some_and(|feed| feed.fin);
-        let sent = open.flush((alias, group), fin, links, outputs);
+        // What came from a neighbour and went on to another is counted against the
+        // link it came by.
+        let from = match open.feeder {
+            Some(Origin::Stream(_)) => watched.upstream.as_ref(),
+            Some(Origin::Leaving(_)) => watched.leaving.as_ref(),
+            Some(Origin::Local(_)) | None => None,
+        };
+        let from = from.map(|(peer, _)| peer.clone());
+        let (sent, most) = open.flush((alias, group), fin, links, outputs);
+        if let Some(link) = from.and_then(|from| links.get_mut(&from)) {
+            link.sent.took_on(most);
+        }
         if fin {
             watched.open.remove(&group);
         }
