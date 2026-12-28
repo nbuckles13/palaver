@@ -1319,7 +1319,7 @@ pub fn voice_said(delay: Duration, pace: u32) -> String {
 
 /// The columns of the table of this machine's links, likewise.
 /// Said under the table of links.
-pub const LINK_HEADS: [(&str, &str); 7] = [
+pub const LINK_HEADS: [(&str, &str); 8] = [
     (
         "Link to",
         "Who the link is to. This machine is linked to a few of the meeting, not to everyone; the rest are reached through these. Click a name to see its graphs below.",
@@ -1345,12 +1345,16 @@ pub const LINK_HEADS: [(&str, &str); 7] = [
         "How many times loss on this link was taken for congestion and the sending slowed, since the link came up.",
     ),
     (
+        "Packet",
+        "The largest packet the way to this machine is known to carry, in bytes.",
+    ),
+    (
         "2 min",
         "The round trip over the last two minutes. Point at it for the number at a moment.",
     ),
 ];
 /// What this machine sends on each link, as the transport under it counts.
-pub const UPLOAD_HEADS: [(&str, &str); 5] = [
+pub const UPLOAD_HEADS: [(&str, &str); 6] = [
     (
         "To",
         "Who the link is to. Click a name to see its graphs below.",
@@ -1365,7 +1369,11 @@ pub const UPLOAD_HEADS: [(&str, &str); 5] = [
     ),
     (
         "Lost",
-        "Of the packets sent on this link since it came up, the share the other end never said it got. This is loss before anything is done about it: lost pictures are sent again, lost sound is made up for at the other end. Point at a number for what is being lost now.",
+        "Of the packets sent on this link since it came up, the share the other end never said it got. This is loss before anything is done about it: lost pictures are sent again, lost sound is made up for at the other end.",
+    ),
+    (
+        "Lost rate",
+        "The packets lost over the last second, as a rate. Lost pictures are sent again and lost sound is not, so this is the most that sending again is costing.",
     ),
     (
         "Cut",
@@ -1399,11 +1407,6 @@ pub const DOWNLOAD_HEADS: [(&str, &str); 6] = [
         "Streams of pictures from this machine that did not come to their end, since the link came up. Point at a number for who cut them.",
     ),
 ];
-/// What is said of the way a link takes, with the largest packet it carries.
-#[must_use]
-pub fn path_and_packet_said(path: &str, mtu: u16) -> String {
-    format!("{path} The largest packet this way carries is {mtu} bytes.")
-}
 /// A count as it is shown in a narrow cell: whole while it is short, then in
 /// thousands or millions.
 #[must_use]
@@ -1419,15 +1422,6 @@ pub fn count_shown(count: u64) -> String {
     } else {
         format!("{whole}.{tenth}{unit}")
     }
-}
-/// What a link is losing now, for under the pointer: the packets given up as lost
-/// over the last second, as a rate.
-#[must_use]
-pub fn lost_now_said(bits: u64) -> String {
-    format!(
-        "Lost over the last second: {}. Lost pictures are sent again and lost sound is not, so this is the most that sending again is costing.",
-        rate_shown(bits)
-    )
 }
 /// A count of bytes as it is shown.
 #[must_use]
@@ -2582,7 +2576,5 @@ mod tests {
             cut_down_said(66, 0),
             "66 the other end gave up, as too late to be worth sending. 0 this machine said to stop."
         );
-        assert!(lost_now_said(2_400).starts_with("Lost over the last second: 2.4 kbit/s."));
-        assert!(path_and_packet_said("Same network.", 1452).ends_with("is 1452 bytes."));
     }
 }
