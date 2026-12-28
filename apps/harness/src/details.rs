@@ -929,8 +929,8 @@ fn upload_rows(ui: &mut Ui, links: &[LinkLine], pick: &mut impl FnMut(&mut Ui, &
             pick(ui, &link.name);
             ui.label(number(words::rate_shown(link.up)));
             ui.label(number(words::rate_shown(link.others)));
-            ui.label(number(words::lost_share(sent.packets, sent.lost)))
-                .on_hover_text(words::lost_now_said(link.lost_rate));
+            ui.label(number(words::lost_share(sent.packets, sent.lost)));
+            ui.label(number(words::rate_shown(link.lost_rate)));
             ui.label(number(words::count_shown(sent.resets)))
                 .on_hover_text(words::cut_up_said(sent.resets, sent.stops));
             ui.end_row();
@@ -993,13 +993,13 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     table_said(ui, "links", &words::LINK_HEADS, |ui| {
         for link in links {
             pick(ui, &link.name);
-            let way = words::path_said(link.path, &link.name);
             ui.label(number(words::path_name(link.path)))
-                .on_hover_text(words::path_and_packet_said(&way, link.mtu));
+                .on_hover_text(words::path_said(link.path, &link.name));
             ui.label(number(words::millis(link.rtt)));
             ui.label(number(words::millis(link.rtt_least)));
             ui.label(number(words::bytes_shown(link.sent.window)));
             ui.label(number(words::count_shown(link.sent.slowed)));
+            ui.label(number(link.mtu.to_string()));
             spark(ui, ("Round trip", "ms"), &link.rtt_past, 50);
             ui.end_row();
         }
