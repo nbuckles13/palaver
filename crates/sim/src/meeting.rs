@@ -24,7 +24,7 @@ use palaver_khef_core::{
     Twice,
 };
 use palaver_moq_wire::{PalaverExtensions, Setup};
-use palaver_node::{Config, Counters, Node, Output, Phase};
+use palaver_node::{Config, Counters, LinkLoad, Node, Output, Phase};
 use palaver_proto::sign::fake::{FakeIdentity, FakeVerifier};
 use palaver_proto::{
     MediaTrack, MeetingTag, ParticipantId, Plan, Redacted, Signer, Source, Timestamp, Verifier,
@@ -393,6 +393,41 @@ impl Meeting {
             member.node.set_sending(sending, now);
         }
         self.carry_out(node);
+    }
+
+    /// Tell `node` that it may send `upload` bit/s in all, and what each of its links
+    /// to these nodes carries now: all it sends is the sum of them.
+    pub fn loads(&mut self, node: NodeId, upload: u64, loads: &[(NodeId, LinkLoad)]) {
+        let now = self.world.now();
+        let sending = loads.iter().map(|(_, load)| load.sending).sum();
+        let loads = loads.iter().map(|(peer, load)| (Self::id_of(*peer), *load));
+        if let Some(member) = self.nodes.get_mut(&node) {
+            member.node.set_upload(upload, now);
+            member.node.measured(sending, &loads.collect(), now);
+        }
+        self.carry_out(node);
+    }
+
+    /// How much more each neighbour of `node` has told it they can send it, or below
+    /// nought how much less they are to, in order of node number.
+    #[must_use]
+    pub fn spares(&self, node: NodeId) -> Vec<(NodeId, Option<i64>)> {
+        let Some(member) = self.nodes.get(&node) else {
+            return Vec::new();
+        };
+        let spares = member.node.spares().into_iter();
+        let spares = spares.filter_map(|(peer, spare)| Some((self.node_of(&peer)?, spare)));
+        let mut spares: Vec<(NodeId, Option<i64>)> = spares.collect();
+        spares.sort_unstable();
+        spares
+    }
+
+    /// How often `node` took pictures by another neighbour because the one they came
+    /// by said it was to be sent less.
+    #[must_use]
+    pub fn moved(&self, node: NodeId) -> u64 {
+        let counters = self.nodes.get(&node).map(|member| member.node.counters());
+        counters.map_or(0, |counters| counters.video_moved)
     }
 
     /// Have `node` say no to whoever asks it for pictures it does not send them

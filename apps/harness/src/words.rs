@@ -932,18 +932,36 @@ pub fn upload_using(bits: u64, limit: u64, room: Room) -> String {
 }
 /// The same in short, over this machine's links.
 #[must_use]
-pub fn own_upload_line(bits: u64, limit: u64, room: Room) -> String {
+pub fn own_upload_line(bits: u64, (limit, found): (u64, Option<u64>), room: Room) -> String {
     let load = load_name(room);
-    match limit {
-        0 => format!("Your upload: {load} ({}, no limit)", rate_shown(bits)),
-        limit => format!(
-            "Your upload: {load} ({} of {})",
-            rate_shown(bits),
-            rate_shown(limit)
+    let sending = rate_shown(bits);
+    match (limit, found) {
+        (limit, Some(found)) if limit == 0 || found < limit => format!(
+            "Your upload: {load} ({sending} of {}, found when the network slowed)",
+            rate_shown(found)
         ),
+        (0, _) => format!("Your upload: {load} ({sending}, no limit)"),
+        (limit, _) => format!("Your upload: {load} ({sending} of {})", rate_shown(limit)),
     }
 }
-pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against its upload limit, which is set in the Lab: light, busy from six tenths of the limit, full from nine. Each machine tells those linked to it, and they tell it theirs: the line below.";
+pub const OWN_UPLOAD_SAID: &str = "What this machine sends in all against the most it may: light, busy from six tenths of that, full from nine. The most is the upload limit set in the Lab, or less where the network showed it could carry no more: every link slowed for loss or its packets waited, two seconds running, and what was being sent then is held to for half a minute. Each machine tells those linked to it, and they tell it theirs: the line below.";
+/// How much more a machine says it can send on a link, in a cell: below nought, how
+/// much less it is to, and a dash where it knows no limit.
+#[must_use]
+pub fn spare_shown(spare: Option<i64>) -> String {
+    match spare {
+        None => String::from("—"),
+        Some(0) => String::from("none"),
+        Some(spare) if spare < 0 => format!("-{}", rate_shown(spare.unsigned_abs())),
+        Some(spare) => rate_shown(spare.unsigned_abs()),
+    }
+}
+/// How often pictures were moved because a machine said it was to be sent less.
+#[must_use]
+pub fn asked_less_line(times: u64) -> String {
+    format!("Videos moved because a machine had to send less: {times}.")
+}
+pub const ASKED_LESS_SAID: &str = "A machine that sends more than it may, or whose link here shows it can carry no more, tells this one how much less to take from it: the Spare column of Downloads, below nought. This machine then takes one person's pictures by another machine linked to it, if one has something spare, and another a few seconds later while less is still asked. The old route carries until the new one does, so nothing is lost. Nothing is moved where there is nowhere else to take it from.";
 /// From whom this machine can download more, in a line: each machine linked to it
 /// by the room that machine says its upload has, those with most first.
 #[must_use]
@@ -1354,7 +1372,7 @@ pub const LINK_HEADS: [(&str, &str); 8] = [
     ),
 ];
 /// What this machine sends on each link, as the transport under it counts.
-pub const UPLOAD_HEADS: [(&str, &str); 6] = [
+pub const UPLOAD_HEADS: [(&str, &str); 7] = [
     (
         "To",
         "Who the link is to. Click a name to see its graphs below.",
@@ -1366,6 +1384,10 @@ pub const UPLOAD_HEADS: [(&str, &str); 6] = [
     (
         "For others",
         "Of Rate, what is not yours: sound and pictures of other people that this machine passes on, because it is on the way from them to someone. Sound goes round by every link, so there is always some; pictures only where someone beyond watches them.",
+    ),
+    (
+        "Spare",
+        "How much more this machine tells the one at the other end it could send it: what is left under the most it may send, or under what this link was found to carry. None: it is to ask for nothing new here, and is refused if it does. Below nought: it is told to take that much less, and moves pictures to another machine if it can. A dash: no limit is known.",
     ),
     (
         "Lost",
@@ -1381,7 +1403,7 @@ pub const UPLOAD_HEADS: [(&str, &str); 6] = [
     ),
 ];
 /// What arrives on each link, as the transport under it counts.
-pub const DOWNLOAD_HEADS: [(&str, &str); 6] = [
+pub const DOWNLOAD_HEADS: [(&str, &str); 7] = [
     (
         "From",
         "Who the link is to. Click a name to see its graphs below.",
@@ -1393,6 +1415,10 @@ pub const DOWNLOAD_HEADS: [(&str, &str); 6] = [
     (
         "For others",
         "Of Rate, what this machine passes on to someone else: sound and pictures that reach others through it.",
+    ),
+    (
+        "Spare",
+        "How much more the machine at the other end says it could send here. None: nothing new is asked of it. Below nought: it is to be sent that much less, and this machine moves pictures it takes from it to another, one person's at a time. A dash: it knows no limit.",
     ),
     (
         "Packets",
@@ -2165,12 +2191,35 @@ mod tests {
             "This machine is sending 2.4 Mbit/s of its 3.5 Mbit/s limit: busy. It tells the machines linked to it, and refuses new pictures while full."
         );
         assert_eq!(
-            own_upload_line(700_000, 500_000, Room::Full),
+            own_upload_line(700_000, (500_000, None), Room::Full),
             "Your upload: full (700 kbit/s of 500 kbit/s)"
         );
         assert_eq!(
-            own_upload_line(700_000, 0, Room::Ample),
+            own_upload_line(700_000, (0, None), Room::Ample),
             "Your upload: light (700 kbit/s, no limit)"
+        );
+        // What the network was found to carry stands where it is the less.
+        let found = "Your upload: full (700 kbit/s of 650 kbit/s, found when the network slowed)";
+        assert_eq!(
+            own_upload_line(700_000, (0, Some(650_000)), Room::Full),
+            found
+        );
+        assert_eq!(
+            own_upload_line(700_000, (900_000, Some(650_000)), Room::Full),
+            found
+        );
+        assert_eq!(
+            own_upload_line(700_000, (500_000, Some(650_000)), Room::Full),
+            "Your upload: full (700 kbit/s of 500 kbit/s)"
+        );
+        let spares = [None, Some(0), Some(-300_000), Some(1_200_000)];
+        assert_eq!(
+            spares.map(spare_shown),
+            ["—", "none", "-300 kbit/s", "1.2 Mbit/s"]
+        );
+        assert_eq!(
+            asked_less_line(2),
+            "Videos moved because a machine had to send less: 2."
         );
         let said = [
             ("Bo", Some(Room::Ample)),

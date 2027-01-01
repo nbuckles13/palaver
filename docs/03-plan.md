@@ -930,6 +930,26 @@ everything working:
    khef takes new requests only with room to spare and pushes only when it is over:
    two marks, so that it does not swing. The Lab: "Push one away"; and the upload
    limit, set under what is being sent, then moves pictures.
+   (Done, and not as first thought. The one that is short says how much, and
+   whoever takes from it chooses what: the word of step 8 carries, for the link it
+   is sent on, how much more could be sent there in bit/s, and below nought how much
+   less is to be. Nought or less, and a request for something new is refused;
+   below nought, whoever is told takes one person's pictures by another neighbour
+   that has something spare and does not take them from it, the old way carrying
+   until the new does, and another four seconds later while less is still asked.
+   Neighbours told at one moment wait different parts of two seconds first, and one
+   of two that would each turn to the other stays. More than nought steers nothing:
+   a way is not left because another has more room. The most a khef can send is the
+   lower of the upload limit and what it was found to carry: signs on a link that
+   it carries no more (the transport slowed for loss, or the round trip a tenth of a
+   second over its least) for two seconds of three hold that link to what it
+   carried, and for three to 85 hundredths of it; on every link at once, the khef
+   as a whole. What was found is forgotten after half a minute without a sign. Over
+   a limit in all, the excess is shared among the links as each carries pictures.
+   The Network page says what is told each way, link by link, what was found, and
+   how often pictures were moved. Not yet: finding what more could be carried before
+   it is tried, by sending filler; and a relay passing on downstream that it is
+   short.)
 11. What the app is told, and what it does. For each track it asked for, the node
    says whether it comes and which sizes of that camera can be had now; what to do
    is the app's: a size down, somebody else shown in its place, or the avatar. The

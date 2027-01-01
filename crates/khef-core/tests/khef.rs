@@ -191,6 +191,8 @@ impl Node {
                 self.resets.push((alias, group));
             }
             Output::VideoRefused { alias, by } => self.refused.push((alias, by)),
+            // What a neighbour says of how it stands is read from the khef.
+            Output::Said { .. } => {}
             _ => panic!("not about video"),
         }
     }
@@ -1636,6 +1638,41 @@ fn a_khef_that_refuses_says_no_to_what_it_does_not_send_but_sends_its_own_camera
     assert_eq!(net.nodes[&3].refused, [(cam(1), 1)]);
     net.film(1, 0, true, &[b"once"], true);
     assert_eq!((net.frames(2).len(), net.frames(3).len()), (1, 0));
+}
+
+#[test]
+fn a_khef_tells_each_neighbour_what_is_spare_for_it_and_refuses_one_it_has_none_for() {
+    // 2 passes 1's camera on, to 3 and to 4: and has nothing spare to send 3.
+    let mut net = Net::new(&[1, 2, 3, 4]);
+    for (a, b) in [(1, 2), (2, 3), (2, 4)] {
+        net.link(a, b);
+    }
+    net.video_tree(&[(1, 2), (2, 3), (2, 4)]);
+    let now = net.now;
+    let spares = BTreeMap::from([(3, Some(0)), (4, Some(500_000))]);
+    net.khef(2).set_spares(&spares, now);
+    net.settle();
+    // Each is told its own, and 1, of which nothing was said, of no limit.
+    let told = |net: &mut Net, node: Id| -> Vec<(Id, Option<i64>)> {
+        let spares = net.khef(node).spares();
+        spares.map(|(peer, spare)| (*peer, spare)).collect()
+    };
+    assert_eq!(told(&mut net, 3), [(2, Some(0))]);
+    assert_eq!(told(&mut net, 4), [(2, Some(500_000))]);
+    assert_eq!(told(&mut net, 1), [(2, None)]);
+    // Whoever there is nothing spare for is told to ask another; the other is sent.
+    net.watch(3, 1);
+    assert_eq!(net.nodes[&3].refused, [(cam(1), 2)]);
+    assert_eq!(net.produce(1), []);
+    net.watch(4, 1);
+    assert_eq!(net.nodes[&4].refused, []);
+    assert_eq!(net.produce(1), [(cam(1), true)]);
+    // Less than nothing is told as it is, for the neighbour to take that much elsewhere.
+    net.khef(2)
+        .set_spares(&BTreeMap::from([(4, Some(-300_000))]), now);
+    net.settle();
+    assert_eq!(told(&mut net, 4), [(2, Some(-300_000))]);
+    assert_eq!(told(&mut net, 3), [(2, None)]);
 }
 
 #[test]

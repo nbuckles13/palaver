@@ -220,6 +220,9 @@ pub enum Output<N> {
     /// would come round to itself. Ask another neighbour for it, if there is one:
     /// [`Khef::set_video_plan`]. Left as it is, `by` is asked again in a while.
     VideoRefused { alias: u64, by: N },
+    /// `from` has said anew how it stands: what it can send more of, or is to be
+    /// sent less of. See [`Khef::spares`].
+    Said { from: N },
     /// Somebody watches this node's own video track `alias` (`wanted`), or nobody does any
     /// more. Make it only while it is wanted, beginning with a key frame, and give it to
     /// [`Khef::local_video`].
@@ -284,6 +287,8 @@ struct Link {
     their_word: Option<(u64, Word)>,
     /// What the peer was last told.
     said: Option<Word>,
+    /// How much more can be sent to the peer, for its word: see [`Khef::set_spares`].
+    spare: Option<i64>,
 }
 
 /// A neighbour that asks for control tracks afresh is told how this khef stands
@@ -421,6 +426,7 @@ impl<N: Ord + Clone> Khef<N> {
             sent: Sent::default(),
             their_word: None,
             said: None,
+            spare: None,
         };
         self.wire_audio(&peer, &mut link);
         self.links.insert(peer.clone(), link);
@@ -626,6 +632,30 @@ impl<N: Ord + Clone> Khef<N> {
         }
     }
 
+    /// How much more this khef can send to each neighbour, in bit/s, for that
+    /// neighbour to know: see [`Word::spare`]. One not named is told of no limit.
+    /// A neighbour with nothing spare is refused what it is not sent already.
+    pub fn set_spares(&mut self, spares: &BTreeMap<N, Option<i64>>, now: Timestamp) {
+        for (peer, link) in &mut self.links {
+            link.spare = spares.get(peer).copied().flatten();
+        }
+        self.tell(now);
+    }
+
+    /// What each neighbour last said it can send more of to this khef, or is to be
+    /// sent less of: those that have said anything, `None` where one knows no limit.
+    pub fn spares(&self) -> impl Iterator<Item = (&N, Option<i64>)> {
+        self.links.iter().filter_map(|(peer, link)| {
+            let (_, word) = link.their_word.as_ref()?;
+            Some((peer, word.spare))
+        })
+    }
+
+    /// What this khef tells each neighbour of the same.
+    pub fn spares_said(&self) -> impl Iterator<Item = (&N, Option<i64>)> {
+        self.links.iter().map(|(peer, link)| (peer, link.spare))
+    }
+
     /// Say no to whoever asks for a track it does not have from here already,
     /// whatever room there is: for the sake of seeing them go elsewhere.
     pub const fn set_refusing(&mut self, refusing: bool) {
@@ -691,6 +721,7 @@ impl<N: Ord + Clone> Khef<N> {
         Word {
             from: Some(self.config.me.clone()),
             room: self.room,
+            spare: self.links.get(peer).and_then(|link| link.spare),
             ways: ways.collect(),
         }
     }
@@ -1050,6 +1081,7 @@ impl<N: Ord + Clone> Khef<N> {
                     // track from here.
                     self.shun_loops(peer, now);
                     self.tell(now);
+                    self.outputs.push_back(Output::Said { from: peer.clone() });
                 }
             }
             _ => {}

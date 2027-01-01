@@ -204,6 +204,11 @@ catalog track lists each participant's available tracks.
   track of its own under `(m, ctl)`, sent on a link when the neighbour first asks for
   control tracks and whenever the word changes, and it is not among what floods: only
   whoever is linked to a khef can ask it for anything, so only they need to know.
+  Since 2026-12-31 it also says, for the link it is sent on, how much more the khef
+  could send there in bit/s: under the lower of the upload limit and what the link or
+  the khef was found to carry when the transport showed it carried no more. Nought
+  means ask for nothing new; below nought, take that much elsewhere, which whoever is
+  told does one person's pictures at a time. More than nought steers nothing.
   It also says, for each video track the khef sends over that link, the way the track
   has come: every khef it has passed through, the camera's first and the sayer's last.
   A khef makes its own way of a track from what the neighbour it takes the track from

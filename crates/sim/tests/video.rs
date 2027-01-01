@@ -5,6 +5,7 @@
     reason = "a test may stop where it stands"
 )]
 
+use palaver_node::{LinkLoad, MOVE_EVERY};
 use palaver_sim::NodeId;
 use palaver_sim::meeting::Meeting;
 use std::time::Duration;
@@ -595,4 +596,107 @@ fn when_everyone_says_no_it_is_counted_and_the_picture_comes_once_someone_will_s
     assert_eq!(shown(&m, 0, 1).last(), Some(&(1, b"for both".to_vec())));
     let alias = m.camera_alias(0, 1).unwrap();
     assert_eq!(m.way_of(0, alias), Some(vec![1, 2, 0]));
+}
+
+/// What a link carries, for a node to be told.
+const fn carries(sending: u64, congested: bool) -> LinkLoad {
+    LinkLoad {
+        sending,
+        video: sending,
+        congested,
+    }
+}
+
+#[test]
+fn a_node_that_sends_more_than_it_may_is_taken_less_from_and_no_picture_stops() {
+    // Three, each linked to the others; 0 and 2 both watch 1's camera, from 1.
+    let mut m = gathered(3, 4);
+    assert!(m.watch(0, 1, true) && m.watch(2, 1, true));
+    m.run_for(SECOND);
+    let alias = m.camera_alias(0, 1).unwrap();
+    assert_eq!(m.way_of(0, alias), Some(vec![1, 0]));
+    assert_eq!(m.way_of(2, alias), Some(vec![1, 2]));
+    assert!(m.film(1, 0, &[b"to both"], true));
+    m.run_for(SECOND);
+    // 1 may send a megabit and sends two: each is told to take half a megabit less.
+    let over = [
+        (0, carries(1_000_000, false)),
+        (2, carries(1_000_000, false)),
+    ];
+    m.loads(1, 1_000_000, &over);
+    m.run_for(Duration::from_millis(200));
+    assert_eq!(m.spares(0), [(1, Some(-500_000)), (2, None)]);
+    assert_eq!(m.spares(2), [(0, None), (1, Some(-500_000))]);
+    // One of them takes the camera through the other, which has it from 1 still:
+    // not both, for then it would come to each through the other.
+    m.run_for(2 * MOVE_EVERY);
+    let ways = [m.way_of(0, alias).unwrap(), m.way_of(2, alias).unwrap()];
+    assert!(
+        ways == [vec![1, 2, 0], vec![1, 2]] || ways == [vec![1, 0], vec![1, 0, 2]],
+        "{ways:?}"
+    );
+    assert_eq!(m.moved(0) + m.moved(2), 1, "one was enough");
+    assert_eq!((m.refusals(0), m.refusals(2)), ((0, 0), (0, 0)));
+    // The pictures never stopped: the old way carried till the new one did.
+    assert!(m.film(1, 1, &[b"by the new way"], true));
+    m.run_for(SECOND);
+    for watcher in [0, 2] {
+        let seen = shown(&m, watcher, 1);
+        let groups: Vec<u64> = seen.iter().map(|(group, _)| *group).collect();
+        assert_eq!(groups, [0, 1], "{watcher}");
+    }
+    // 1 now sends one of them and is within what it may: nothing more is moved, and
+    // the way that was taken holds.
+    let (to_0, to_2) = if ways[0].len() == 2 {
+        (1_000_000, 0)
+    } else {
+        (0, 1_000_000)
+    };
+    let within = [(0, carries(to_0, false)), (2, carries(to_2, false))];
+    m.loads(1, 1_000_000, &within);
+    m.run_for(3 * MOVE_EVERY);
+    assert_eq!(m.moved(0) + m.moved(2), 1);
+    assert_eq!(
+        [m.way_of(0, alias).unwrap(), m.way_of(2, alias).unwrap()],
+        ways
+    );
+}
+
+#[test]
+fn signs_that_one_link_carries_no_more_move_what_comes_by_it_and_nothing_else() {
+    // Three, each linked to the others; 0 and 2 both watch 1's camera, from 1,
+    // which has been given no limit.
+    let mut m = gathered(3, 4);
+    assert!(m.watch(0, 1, true) && m.watch(2, 1, true));
+    m.run_for(SECOND);
+    let alias = m.camera_alias(0, 1).unwrap();
+    assert!(m.film(1, 0, &[b"to both"], true));
+    m.run_for(SECOND);
+    // The link from 1 to 0 shows signs once, which is nothing to go by; and again:
+    // 0 is to ask for no more, and stays.
+    let signs = [
+        (0, carries(1_000_000, true)),
+        (2, carries(1_000_000, false)),
+    ];
+    m.loads(1, 0, &signs);
+    m.run_for(SECOND);
+    assert_eq!(m.spares(0), [(1, None), (2, None)]);
+    m.loads(1, 0, &signs);
+    m.run_for(MOVE_EVERY);
+    assert_eq!(m.spares(0), [(1, Some(0)), (2, None)]);
+    assert_eq!((m.moved(0), m.way_of(0, alias)), (0, Some(vec![1, 0])));
+    // They stay: 0 is to take less, and takes the camera through 2. 2, on whose
+    // link there was no sign, is told nothing and goes on as it was.
+    m.loads(1, 0, &signs);
+    m.run_for(Duration::from_millis(200));
+    assert_eq!(m.spares(0), [(1, Some(-200_000)), (2, None)]);
+    assert_eq!(m.spares(2), [(0, None), (1, None)]);
+    m.run_for(MOVE_EVERY);
+    assert_eq!((m.moved(0), m.moved(2)), (1, 0));
+    assert_eq!(m.way_of(0, alias), Some(vec![1, 2, 0]));
+    assert_eq!(m.way_of(2, alias), Some(vec![1, 2]));
+    assert_eq!((m.refusals(0), m.refusals(2)), ((0, 0), (0, 0)));
+    assert!(m.film(1, 1, &[b"round by 2"], true));
+    m.run_for(SECOND);
+    assert_eq!(shown(&m, 0, 1).last(), Some(&(1, b"round by 2".to_vec())));
 }

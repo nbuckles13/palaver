@@ -755,6 +755,8 @@ fn details_of_two_voices_and_a_link() -> Details {
         ],
         links: vec![LinkLine {
             room: Some(palaver_sdk::Room::Tight),
+            spare: Some(-300_000),
+            spare_said: Some(1_200_000),
             name: String::from("Bo"),
             rtt: Duration::from_millis(7),
             rtt_least: Duration::from_millis(5),
@@ -999,11 +1001,15 @@ fn the_details_are_closed_until_asked_for_and_then_say_how_each_voice_is_faring(
         "Your upload: light (640 kbit/s, no limit)",
         "2.4 kbit/s",
         "40",
+        // And how much more it tells the other end it could send it.
+        "1.2 Mbit/s",
         // What arrives on each: the rate, what of it goes on to others, and counts.
         "Your downloads: a little room from Bo",
         "1777",
         "1500",
         "66",
+        // Bo says it is to be sent less.
+        "-300 kbit/s",
     ] {
         assert!(desk.shows(cell), "{cell}");
     }
@@ -1507,6 +1513,9 @@ fn the_video_tab_says_the_way_each_picture_takes_and_can_have_one_turned() {
     // How often it was told no and asked another is said under what it watches.
     desk.show(|view| view.details.refused = (2, 1));
     assert!(desk.shows("Video requests refused: 2. Another route tried: 1. No other route: 1."));
+    // And how often it took pictures from elsewhere because one had to send less.
+    desk.show(|view| view.details.asked_less = 3);
+    assert!(desk.shows("Videos moved because a machine had to send less: 3."));
     desk.click(words::ANOTHER_WAY);
     assert!(matches!(desk.order(), Some(Order::AnotherWay(whose)) if whose == cy));
     let said = words::another_way_said("Cy", Some(("Bo", "Eve")));
