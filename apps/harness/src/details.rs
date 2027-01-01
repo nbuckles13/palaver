@@ -717,6 +717,8 @@ fn ways(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
         let (refused, nowhere) = view.details.refused;
         ui.label(number(words::refused_line(refused, nowhere)))
             .on_hover_text(words::REFUSED_SAID);
+        ui.label(number(words::asked_less_line(view.details.asked_less)))
+            .on_hover_text(words::ASKED_LESS_SAID);
     }
     let passed: Vec<&WayLine> = ways
         .iter()
@@ -929,6 +931,7 @@ fn upload_rows(ui: &mut Ui, links: &[LinkLine], pick: &mut impl FnMut(&mut Ui, &
             pick(ui, &link.name);
             ui.label(number(words::rate_shown(link.up)));
             ui.label(number(words::rate_shown(link.others)));
+            ui.label(number(words::spare_shown(link.spare_said)));
             ui.label(number(words::lost_share(sent.packets, sent.lost)));
             ui.label(number(words::rate_shown(link.lost_rate)));
             ui.label(number(words::count_shown(sent.resets)))
@@ -951,6 +954,7 @@ fn download_rows(ui: &mut Ui, links: &[LinkLine], pick: &mut impl FnMut(&mut Ui,
             pick(ui, &link.name);
             ui.label(number(words::rate_shown(link.down)));
             ui.label(number(words::rate_shown(link.taken_on)));
+            ui.label(number(words::spare_shown(link.spare)));
             ui.label(number(words::count_shown(received.packets)));
             ui.label(number(words::count_shown(received.datagrams)));
             ui.label(number(words::count_shown(received.resets)))
@@ -969,7 +973,8 @@ fn your_links(ui: &mut Ui, view: &View, chosen: &mut Chosen) {
     let links = &view.details.links;
     // How loaded this machine's own upload is, beside what the others say of theirs.
     let using: u64 = links.iter().map(|link| link.up).sum();
-    let own = words::own_upload_line(using, view.details.upload, view.details.room);
+    let limits = (view.details.upload, view.details.found);
+    let own = words::own_upload_line(using, limits, view.details.room);
     let said: Vec<(&str, _)> = links.iter().map(|l| (l.name.as_str(), l.room)).collect();
     if links.is_empty() {
         ui.label(number(own)).on_hover_text(words::OWN_UPLOAD_SAID);

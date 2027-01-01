@@ -114,6 +114,10 @@ pub struct Linked {
     pub path: Path,
     /// How much room the peer says it has, once it has said.
     pub room: Option<Room>,
+    /// How much more the peer says it can send here, in bit/s, or below nought how
+    /// much less it is to; and what this machine tells the peer of the same.
+    pub spare: Option<i64>,
+    pub spare_said: Option<i64>,
 }
 
 /// How a link reaches its peer.
@@ -301,6 +305,10 @@ pub struct LinkLine {
     pub path: Path,
     /// How much room the machine it is to says it has, once it has said.
     pub room: Option<Room>,
+    /// How much more the peer says it can send here, in bit/s, or below nought how
+    /// much less it is to; and what this machine tells the peer of the same.
+    pub spare: Option<i64>,
+    pub spare_said: Option<i64>,
     /// What it carries each way now, in bits a second.
     pub up: u64,
     pub down: u64,
@@ -487,6 +495,8 @@ impl History {
             link.line.received = now.down;
             link.line.path = now.path;
             link.line.room = now.room;
+            link.line.spare = now.spare;
+            link.line.spare_said = now.spare_said;
         }
         if self
             .taken
@@ -779,6 +789,8 @@ mod tests {
             taken_on: 0,
             path: Path::default(),
             room: None,
+            spare: None,
+            spare_said: None,
         }
     }
 

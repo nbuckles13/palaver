@@ -1003,8 +1003,8 @@ impl<N: Ord + Clone> Khef<N> {
     /// Whether `peer` is refused a track this khef could send it, and why; and
     /// whether only for now.
     ///
-    /// For want of room: when it has none, or refuses all (see
-    /// [`Khef::set_refusing`]). But a camera of its own is sent once whatever room
+    /// For want of room: when it has none, or nothing spare to send `peer` (see
+    /// [`Khef::set_spares`]), or refuses all (see [`Khef::set_refusing`]). But a camera of its own is sent once whatever room
     /// there is, since nobody else has it to pass on. And so that no track comes
     /// round to itself: when the track comes to this khef through `peer`. While
     /// either end of that is not known (who `peer` is, or the way the track comes),
@@ -1017,7 +1017,9 @@ impl<N: Ord + Clone> Khef<N> {
             .is_some_and(|route| route.from == VideoFrom::Here);
         let watched = self.watching.get(&alias);
         let sent = watched.is_some_and(|watched| !watched.links.is_empty());
-        if (self.refusing || self.room == Room::Full) && (!own || sent) {
+        let spare = self.links.get(peer).and_then(|link| link.spare);
+        let none_spare = spare.is_some_and(|spare| spare <= 0);
+        if (self.refusing || self.room == Room::Full || none_spare) && (!own || sent) {
             return Some((NO_ROOM, false));
         }
         let taken = watched.is_some_and(|w| w.upstream.is_some() || w.leaving.is_some());

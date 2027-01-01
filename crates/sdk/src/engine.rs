@@ -24,7 +24,7 @@
 //! the endpoint's business: wrap it in [`palaver_net::admission::Admitted`] and only
 //! holders of the meeting secret get that far.
 
-use crate::rates::Minute;
+use crate::rates::{Counts, Minute};
 use bytes::Bytes;
 use palaver_khef_core::{Action, LinkWatchConfig, Role, StreamId, StreamKind, VideoWay};
 pub use palaver_khef_core::{Afresh, Twice};
@@ -35,7 +35,9 @@ use palaver_net::transport::{
     Connection, DialError, Endpoint, Peer, Received, RecvStream, SendStream, Sent, Side,
     StreamError,
 };
-use palaver_node::{Config as NodeConfig, LEAVE_MOST, Node, Output, Phase, Succession, VideoTrack};
+use palaver_node::{
+    Config as NodeConfig, LEAVE_MOST, LinkLoad, Node, Output, Phase, Succession, VideoTrack,
+};
 use palaver_proto::{
     Edge, LinkRates, MediaTrack, MeetingTag, ParticipantId, PlanStamp, Redacted, Room, Timestamp,
 };
@@ -73,6 +75,9 @@ const MEASURE_EVERY: Duration = Duration::from_secs(1);
 /// Over how many of those takings what a node is sending is told as a mean, for the
 /// room it says it has: a key frame is not a second of everything being short.
 const SENDING_OVER: usize = 3;
+/// How much longer than the least it has been a round trip has to be for packets to
+/// be taken as waiting on the way: the link is asked to carry more than it can.
+const QUEUED: Duration = Duration::from_millis(100);
 
 /// What the engine is told once, at start.
 #[derive(Debug, Clone)]
@@ -152,6 +157,12 @@ pub struct Status {
     pub video_refused: u64,
     /// Of those, how often there was no other neighbour left to ask.
     pub video_nowhere: u64,
+    /// How often a node's pictures were taken by another neighbour because the one
+    /// they came by said it was to be sent less.
+    pub video_moved: u64,
+    /// What this node was found to carry in all, in bit/s, when the network showed
+    /// it could carry no more: held to for a while, and `None` otherwise.
+    pub found: Option<u64>,
     /// Where the node stands with its meeting: told nothing yet, joining, in,
     /// leaving, or gone, when it may be stopped.
     pub phase: Phase,
@@ -196,6 +207,11 @@ pub struct LinkGauge {
     pub opened_here: bool,
     /// How much room the peer says it has, once it has said.
     pub room: Option<Room>,
+    /// How much more the peer says it can send here, in bit/s, or below nought how
+    /// much less it is to; and what this node tells the peer of the same. `None`
+    /// where no limit is known.
+    pub spare: Option<i64>,
+    pub spare_said: Option<i64>,
 }
 
 /// Which end of a link can be reached from outside its own network.
@@ -473,6 +489,7 @@ impl Engine {
             inputs,
             started: Instant::now(),
             minutes: BTreeMap::new(),
+            slowed: BTreeMap::new(),
             measured: Instant::now(),
             audio_out,
             video_out,
@@ -901,6 +918,8 @@ struct Run<E: Endpoint> {
     started: Instant,
     /// What each link has carried, taken a second apart; and when last.
     minutes: BTreeMap<ParticipantId, Minute>,
+    /// How often each link had slowed for loss when it was last measured.
+    slowed: BTreeMap<ParticipantId, u64>,
     measured: Instant,
     audio_out: mpsc::Sender<AudioIn>,
     video_out: mpsc::UnboundedSender<VideoIn>,
@@ -964,6 +983,7 @@ impl<E: Endpoint> Run<E> {
             })
             .collect();
         let rooms = self.node.rooms();
+        let (spares, said) = (self.node.spares(), self.node.spares_said());
         self.links
             .iter()
             .map(|(peer, link)| {
@@ -986,6 +1006,8 @@ impl<E: Endpoint> Run<E> {
                     ipv6: path.remote.is_some_and(|remote| remote.is_ipv6()),
                     opened_here: link.connection.side() == Side::Dialled,
                     room: rooms.get(peer).copied(),
+                    spare: spares.get(peer).copied().flatten(),
+                    spare_said: said.get(peer).copied().flatten(),
                 }
             })
             .collect()
@@ -998,19 +1020,45 @@ impl<E: Endpoint> Run<E> {
         let gauges = self.link_gauges();
         self.minutes
             .retain(|peer, _| gauges.iter().any(|gauge| gauge.peer == *peer));
+        self.slowed
+            .retain(|peer, _| gauges.iter().any(|gauge| gauge.peer == *peer));
+        let pictures: BTreeMap<ParticipantId, u64> = self
+            .node
+            .sent()
+            .map(|(peer, sent)| {
+                let (own, others) = (sent.own.video_bytes, sent.others.video_bytes);
+                (peer.clone(), own.saturating_add(others))
+            })
+            .collect();
         let mut rates = BTreeMap::new();
+        let mut loads = BTreeMap::new();
         let mut sending = 0u64;
         for gauge in gauges {
             let minute = self.minutes.entry(gauge.peer.clone()).or_default();
-            minute.note(gauge.up.bytes, gauge.passed_on, gauge.down.bytes, over);
-            sending = sending.saturating_add(minute.sending(SENDING_OVER));
+            let counts = Counts {
+                sent: gauge.up.bytes,
+                received: gauge.down.bytes,
+                passed_on: gauge.passed_on,
+                video: pictures.get(&gauge.peer).copied().unwrap_or(0),
+            };
+            minute.note(counts, over);
+            // It slowed for loss since last time, or packets wait on the way.
+            let slowed = self.slowed.insert(gauge.peer.clone(), gauge.up.slowed);
+            let slowed = slowed.is_some_and(|before| gauge.up.slowed > before);
+            let load = LinkLoad {
+                sending: minute.sending(SENDING_OVER),
+                video: minute.video(SENDING_OVER),
+                congested: slowed || gauge.rtt.saturating_sub(gauge.rtt_least) > QUEUED,
+            };
+            sending = sending.saturating_add(load.sending);
             if let Some(told) = minute.rates() {
-                rates.insert(gauge.peer, told);
+                rates.insert(gauge.peer.clone(), told);
             }
+            loads.insert(gauge.peer, load);
         }
         self.node.set_link_rates(rates);
         let now = self.now();
-        self.node.set_sending(sending, now);
+        self.node.measured(sending, &loads, now);
     }
 
     fn command(&mut self, command: Command) {
@@ -1323,6 +1371,8 @@ impl<E: Endpoint> Run<E> {
             room: self.node.room(),
             video_refused: self.node.counters().video_refused,
             video_nowhere: self.node.counters().video_nowhere,
+            video_moved: self.node.counters().video_moved,
+            found: self.node.found(),
             phase: self.node.phase(),
             plan: self.node.plan().map(|plan| plan.stamp),
             conductor: self.node.is_conductor(),

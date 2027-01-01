@@ -12,6 +12,7 @@ use palaver_moq_wire::Value;
 const ROOM: u64 = 2;
 const WAY: u64 = 3;
 const FROM: u64 = 5;
+const SPARE: u64 = 6;
 const WAY_THROUGH: u64 = 1;
 const WAY_ALIAS: u64 = 2;
 
@@ -78,6 +79,11 @@ pub struct Word {
     /// the other end of each of its links.
     pub from: Option<ParticipantId>,
     pub room: Room,
+    /// How much more the khef can send over this link, in bit/s: nothing spare at
+    /// nought, and below it, how much less the neighbour is to take. `None` while
+    /// the khef knows of no limit to what it sends. Whoever is told takes any more
+    /// than nought alike: it is for the khef to say no.
+    pub spare: Option<i64>,
     /// For each track the khef sends over this link, the way it comes: left out
     /// while the khef does not know it.
     pub ways: Vec<Way>,
@@ -97,6 +103,10 @@ impl Word {
         );
         if let Some(from) = &self.from {
             w.bytes(FROM, from.as_bytes());
+        }
+        if let Some(spare) = self.spare {
+            // Less than nought is odd, so that small numbers either side are short.
+            w.int(SPARE, (spare.unsigned_abs() << 1) | u64::from(spare < 0));
         }
         let ways: Vec<Vec<u8>> = self.ways.iter().map(Way::encode).collect();
         for way in &ways {
@@ -126,6 +136,10 @@ impl Word {
                 (FROM, Value::Bytes(from)) => {
                     word.from = Some(ParticipantId::new(from).ok_or(DecodeError::Invalid("from"))?);
                 }
+                (SPARE, Value::Int(spare)) => {
+                    let size = i64::try_from(spare >> 1).unwrap_or(i64::MAX);
+                    word.spare = Some(if spare & 1 == 1 { -size } else { size });
+                }
                 (WAY, Value::Bytes(way)) => push(&mut word.ways, Way::decode(way)?, "ways")?,
                 _ => {}
             }
@@ -153,8 +167,16 @@ mod tests {
                 },
             ];
             let from = Some(id(9));
-            let word = Word { from, room, ways };
-            assert_eq!(Word::decode(&word.encode()), Ok(word));
+            for spare in [None, Some(0), Some(2_000_000), Some(-300_000)] {
+                let (from, ways) = (from.clone(), ways.clone());
+                let word = Word {
+                    from,
+                    room,
+                    spare,
+                    ways,
+                };
+                assert_eq!(Word::decode(&word.encode()), Ok(word));
+            }
         }
         assert_eq!(Word::decode(&[]), Ok(Word::default()));
         // A room from a later program is none; a field from one is passed over.
@@ -165,6 +187,7 @@ mod tests {
         let later = Word {
             from: None,
             room: Room::Full,
+            spare: None,
             ways: Vec::new(),
         };
         assert_eq!(Word::decode(&w.finish()), Ok(later));
@@ -176,6 +199,7 @@ mod tests {
         let word = Word {
             from: None,
             room: Room::Ample,
+            spare: None,
             ways: vec![long],
         };
         assert_eq!(

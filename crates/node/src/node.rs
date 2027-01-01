@@ -1,3 +1,4 @@
+use crate::uplink::{LinkLoad, Uplink};
 use palaver_control::{
     LocalView, Output as ControlOutput, PlanVerdict, REPORT_TIMEOUT, ReportVerdict,
 };
@@ -16,9 +17,11 @@ use std::time::Duration;
 
 mod leave;
 mod seek;
+mod shed;
 mod state;
 pub use leave::{LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD};
 pub use seek::{SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP};
+pub use shed::MOVE_EVERY;
 pub use state::Phase;
 use state::{Dialler, Seen, State};
 
@@ -161,6 +164,9 @@ pub struct Counters {
     /// Of those, how often nobody else was left to ask: every neighbour had said
     /// no, and the one that said so last is asked again in a while.
     pub video_nowhere: u64,
+    /// How often a node's pictures were taken by another neighbour because the one
+    /// they came by said it was to be sent less.
+    pub video_moved: u64,
 }
 
 /// One node.
@@ -188,10 +194,12 @@ pub struct Node<S, V> {
     /// For a node of the meeting, a neighbour the way to it is not to go by while
     /// there is another as short: asked for from the Lab, to see a way turn.
     avoided: BTreeMap<ParticipantId, ParticipantId>,
-    /// The most this node is to send in all and what it sends now, in bit/s: what
-    /// its word to its neighbours of the room it has is made of.
-    upload: u64,
-    sending: u64,
+    /// What this node sends against what it can: what its word to its neighbours
+    /// is made of.
+    uplink: Uplink,
+    /// The neighbours that say they are to be sent less, and when pictures are next
+    /// moved away from each.
+    moving: BTreeMap<ParticipantId, Timestamp>,
     /// The plan and the links from which the khef was last told where sound and
     /// pictures go.
     routed: Option<(palaver_proto::PlanStamp, Vec<ParticipantId>)>,
@@ -249,8 +257,8 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
             detours: BTreeSet::new(),
             refused: BTreeMap::new(),
             avoided: BTreeMap::new(),
-            upload: 0,
-            sending: 0,
+            uplink: Uplink::default(),
+            moving: BTreeMap::new(),
             routed: None,
             video: VideoPlan::default(),
             video_tracks: Vec::new(),
@@ -336,6 +344,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         [
             control,
             self.khef.next_wake(),
+            self.move_wake(),
             self.seek_wake(),
             self.leave_wake(),
         ]
@@ -467,21 +476,57 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
     /// How much this node can upload in all, in bit/s; nothing for not known.
     pub fn set_upload(&mut self, upload: u64, now: Timestamp) {
         self.control.set_upload(upload);
-        self.upload = upload;
+        self.uplink.set_upload(upload);
+        self.uplink.set_sending(self.uplink.sending(), now);
         self.say_room(now);
     }
 
     /// How much this node is sending in all now, in bit/s. With what it can upload,
     /// it is what the node tells its neighbours of the room it has: see [`room`].
     pub fn set_sending(&mut self, sending: u64, now: Timestamp) {
-        self.sending = sending;
+        self.uplink.set_sending(sending, now);
+        self.say_room(now);
+    }
+
+    /// The same, with what each link carries and whether it shows signs of carrying
+    /// all it can: from which a limit nobody gave is found, and each neighbour told
+    /// how much more it can be sent. See [`crate::uplink`].
+    pub fn measured(
+        &mut self,
+        sending: u64,
+        links: &BTreeMap<ParticipantId, LinkLoad>,
+        now: Timestamp,
+    ) {
+        self.uplink.measured(sending, links, now);
         self.say_room(now);
     }
 
     fn say_room(&mut self, now: Timestamp) {
-        let room = room(self.upload, self.sending, self.khef.room());
-        self.khef.set_room(room, now);
+        self.khef.set_room(self.uplink.room(), now);
+        self.khef.set_spares(&self.uplink.spares(), now);
         self.service(now);
+    }
+
+    /// What this node was found to carry in all, while that is held to: see
+    /// [`crate::uplink`].
+    #[must_use]
+    pub fn found(&self) -> Option<u64> {
+        self.uplink.found()
+    }
+
+    /// How much more each neighbour says it can send here, or below nought how much
+    /// less it is to: those that have said, `None` where one knows no limit.
+    #[must_use]
+    pub fn spares(&self) -> BTreeMap<ParticipantId, Option<i64>> {
+        let spares = self.khef.spares();
+        spares.map(|(peer, spare)| (peer.clone(), spare)).collect()
+    }
+
+    /// What this node tells each neighbour of the same.
+    #[must_use]
+    pub fn spares_said(&self) -> BTreeMap<ParticipantId, Option<i64>> {
+        let spares = self.khef.spares_said();
+        spares.map(|(peer, spare)| (peer.clone(), spare)).collect()
     }
 
     /// Have this node say no to whoever asks it for pictures it does not send them
@@ -824,6 +869,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         self.khef.set_elsewhere(self.elsewhere());
         self.khef.poll(now);
         self.seek(now);
+        self.move_due(now);
         self.service(now);
     }
 
@@ -1056,6 +1102,7 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
                     }
                 }
             }
+            KhefOutput::Said { from } => self.heard(from, now),
             KhefOutput::LinkDead { peer } => {
                 self.links.remove(&peer);
                 self.outputs.push_back(Output::Hangup { peer });
@@ -1250,8 +1297,10 @@ impl<S: Signer, V: Verifier + Clone> Node<S, V> {
         if !none_nearer {
             return None;
         }
-        let rooms = self.rooms();
-        let full = |near: &ParticipantId| rooms.get(near) == Some(&Room::Full);
+        let (rooms, none_spare) = (self.rooms(), self.none_spare());
+        let full = |near: &ParticipantId| {
+            rooms.get(near) == Some(&Room::Full) || none_spare.contains(near)
+        };
         let others = others.filter(|(near, _)| usable(near));
         let best = others.min_by_key(|(near, far)| (full(near), *far, (*near).clone()));
         best.map(|(near, _)| near.clone())

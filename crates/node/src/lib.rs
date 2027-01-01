@@ -27,9 +27,12 @@
 //! Sans-IO: the caller owns the connections and the clock.
 
 mod node;
+mod uplink;
 
+pub use node::MOVE_EVERY;
 pub use node::{
     Config, Counters, LEAVE_GRACE, LEAVE_MOST, LEAVE_WORD, LOOK_AT_ONCE, Node, Output, Phase,
     SEEK_FIRST, SEEK_FOR, SEEK_MOST, SEEK_ONCE_AFTER, SEEK_ONCE_STEP, VideoTrack, room,
 };
 pub use palaver_control::{Passing, Succession};
+pub use uplink::{FOUND_FOR, LinkLoad};

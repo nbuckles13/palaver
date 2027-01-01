@@ -205,6 +205,12 @@ pub struct Details {
     /// How often a machine linked to this one would not send pictures asked of it,
     /// and how often of those there was no other to ask.
     pub refused: (u64, u64),
+    /// How often pictures were taken by another machine because the one they came
+    /// by said it was to be sent less.
+    pub asked_less: u64,
+    /// What this machine was found to send in all when the network could carry no
+    /// more, in bit/s, while that is held to.
+    pub found: Option<u64>,
     /// Every change of conductor since this machine came in, oldest first.
     pub changes: Vec<Changed>,
     /// Who dropped out and is looked for, if anyone is.
@@ -877,6 +883,8 @@ fn linked(links: Vec<LinkGauge>, name_of: impl Fn(&ParticipantId) -> String) -> 
                 opened_here: link.opened_here,
             },
             room: link.room,
+            spare: link.spare,
+            spare_said: link.spare_said,
         })
         .collect()
 }
@@ -1142,6 +1150,8 @@ fn refresh(
         twice_pictures: gauges.twice.video_bytes,
         afresh: afresh(status),
         refused: (status.video_refused, status.video_nowhere),
+        asked_less: status.video_moved,
+        found: status.found,
         changes: gauges.changes.clone(),
         looking,
         picture_trouble: gauges.meter.as_ref().and_then(|meter| meter.failed()),
